@@ -476,14 +476,10 @@
   "verdict": "passed"
  },
  "test_derivative_hoisting_dxbc": {
-  "verdict": "failed",
-  "failed": 2,
-  "first": "test_derivative_hoisting_dxbc:14585: Test failed: (0, 0): Expected (11.000000, -14.000000, 1.000000, 1.000000), got (6.000000, -6.500000, 1.000000, 1.000000)"
+  "verdict": "passed"
  },
  "test_derivative_hoisting_dxil": {
-  "verdict": "failed",
-  "failed": 2,
-  "first": "test_derivative_hoisting_dxil:14585: Test failed: (0, 0): Expected (11.000000, -14.000000, 1.000000, 1.000000), got (6.000000, -6.500000, 1.000000, 1.000000)"
+  "verdict": "passed"
  },
  "test_descriptor_heap_broken_table_va": {
   "verdict": "passed"
