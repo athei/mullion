@@ -35,24 +35,35 @@ class MTLD3D12PipelineState;
 template <typename Base> class MTLD3D12PipelineObject : public MTLD3D12Object<ComObject<Base, ID3DDestructionNotifier>> {
 protected:
   MTLD3D12Device *device_;
+  // made by the pipeline replay, which no application reference reaches: it holds the device privately
+  const bool replayed_;
 
 public:
-  MTLD3D12PipelineObject(MTLD3D12Device *device) : device_(device) {}
+  MTLD3D12PipelineObject(MTLD3D12Device *device) : device_(device), replayed_(replay::Replaying()) {}
 
   ULONG STDMETHODCALLTYPE
   AddRef() override {
     auto count = ComObject<Base, ID3DDestructionNotifier>::AddRef();
-    if (count == 1)
-      device_->AddRef();
+    if (count == 1) {
+      if (replayed_)
+        device_->AddRefPrivate();
+      else
+        device_->AddRef();
+    }
     return count;
   }
 
   ULONG STDMETHODCALLTYPE
   Release() override {
     auto device = device_;
+    bool replayed = replayed_;
     auto count = ComObject<Base, ID3DDestructionNotifier>::Release();
-    if (!count)
-      device->Release();
+    if (!count) {
+      if (replayed)
+        device->ReleasePrivate();
+      else
+        device->Release();
+    }
     return count;
   }
 
