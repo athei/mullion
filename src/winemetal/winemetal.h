@@ -2274,7 +2274,12 @@ WINEMETAL_API obj_handle_t MTLDevice_newSharedTexture(obj_handle_t device, struc
 // look up; the name lasts while object, or an object WMTBootstrapKeep gave it, does (winemetal_unix.c, shared_name)
 WINEMETAL_API bool WMTBootstrapRegister(const char *name, obj_handle_t object, mach_port_t mach_port);
 
-// a send right to the port registered under `name`; each success is followed by WMTBootstrapKeep
+// publishes `mach_port`, the port of `object`, as DXMT publishes a shared resource's port (winemetal_unix.c,
+// shared_name): under a new name it writes to `name`, or under `name` when it is an unused name of this process's
+// broker. the name lasts while object, or an object WMTBootstrapKeep gave it, does. WMTBootstrapLookUp opens it
+WINEMETAL_API bool WMTSharedPortPublish(char *name, uint32_t name_size, obj_handle_t object, mach_port_t mach_port);
+
+// a send right to the port registered or published under `name`; each success is followed by WMTBootstrapKeep
 WINEMETAL_API bool WMTBootstrapLookUp(const char *name, mach_port_t *mach_port);
 
 // `object`, made from the port WMTBootstrapLookUp gave, keeps the name too when this process registered it; 0 when no

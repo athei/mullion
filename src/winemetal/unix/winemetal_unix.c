@@ -4004,14 +4004,19 @@ extern kern_return_t bootstrap_register2(mach_port_t bp, name_t service_name, ma
  * registered: its receive right lives in the GPU driver and never dies. The name holds a receive right of this
  * process's own instead, which answers each request sent to it with a copy of the object's port, and is destroyed
  * when the last object of this process made from that port goes; launchd then drops the name. An open after that, or
- * after this process exits, fails, where Windows keeps the object while any NT handle to it is open. */
+ * after this process exits, fails, where Windows keeps the object while any NT handle to it is open.
+ * A shared texture or keyed mutex event is published the way DXMT publishes its own (WMTSharedPortPublish), so that
+ * DXMT and mtld3d open what Mullion shares and the other way round: its name is DXMT_shared_v2_<broker>_<id>, and the
+ * one port of this process registered as DXMT_shared_v2_<broker> answers for every such name by its id. The name
+ * lasts as a launchd name does here, while an object of this process made from the port lives. */
 struct shared_name {
   struct shared_name *next;
   char name[128];
-  mach_port_t receive; /* registered under the name */
+  uint64_t id;         /* the broker's id for a published name, 0 for a name registered with launchd */
+  mach_port_t receive; /* registered under a launchd name */
   mach_port_t port;    /* a send right to the object's port, handed out */
   uint32_t objects;    /* objects of this process that keep the name, under shared_names_lock */
-  dispatch_source_t source;
+  dispatch_source_t source; /* answers a launchd name's requests */
 };
 
 /* the request an opener sends to the name's port, a bare header, and the answer it gets on its reply port */
@@ -4046,6 +4051,12 @@ shared_name_release(struct shared_name *entry) {
   pthread_mutex_unlock(&shared_names_lock);
   if (!last)
     return;
+  /* the broker answers under the lock, so no answer is using the entry's port any more */
+  if (!entry->source) {
+    mach_port_deallocate(mach_task_self(), entry->port);
+    free(entry);
+    return;
+  }
   /* the cancel handler runs after the last request handler, destroys the receive right and frees entry, which it can
    * do before dispatch_source_cancel returns */
   dispatch_source_t source = entry->source;
@@ -4119,6 +4130,204 @@ shared_name_queue(void) {
   return queue;
 }
 
+/* DXMT's protocol (src/winemetal/unix/shared_port.h there): a request is a simple message with the id after the
+ * header and a send-once reply right, the answer one port descriptor, MACH_PORT_NULL for an id nobody published */
+#define SHARED_PORT_PREFIX "DXMT_shared_v2_"
+#define SHARED_PORT_NAME_LENGTH (sizeof(SHARED_PORT_PREFIX) - 1 + 16 + 1 + 16)
+enum { shared_port_request_id = 0x44584d01, shared_port_reply_id = 0x44584d02 };
+enum { shared_port_timeout_ms = 2000 };
+struct shared_port_request {
+  mach_msg_header_t header;
+  uint64_t id;
+};
+
+/* under shared_names_lock */
+static mach_port_t broker_port;
+static uint64_t broker_id, broker_next_id = 1;
+
+static bool
+parse_hex16(const char *s, uint64_t *out) {
+  uint64_t value = 0;
+  for (int i = 0; i < 16; i++) {
+    char c = s[i];
+    value <<= 4;
+    if (c >= '0' && c <= '9')
+      value |= (uint64_t)(c - '0');
+    else if (c >= 'a' && c <= 'f')
+      value |= (uint64_t)(c - 'a' + 10);
+    else
+      return false;
+  }
+  *out = value;
+  return true;
+}
+
+/* the broker and the id a published name has */
+static bool
+shared_port_parse(const char *name, uint64_t *broker, uint64_t *port_id) {
+  size_t prefix = sizeof(SHARED_PORT_PREFIX) - 1;
+  if (strnlen(name, SHARED_PORT_NAME_LENGTH + 1) != SHARED_PORT_NAME_LENGTH ||
+      strncmp(name, SHARED_PORT_PREFIX, prefix))
+    return false;
+  name += prefix;
+  return parse_hex16(name, broker) && name[16] == '_' && parse_hex16(name + 17, port_id);
+}
+
+static struct shared_name *
+shared_port_find(uint64_t port_id) {
+  for (struct shared_name *entry = shared_names; entry; entry = entry->next)
+    if (entry->id == port_id)
+      return entry;
+  return NULL;
+}
+
+static void
+shared_port_answer(void *context) {
+  struct {
+    struct shared_port_request request;
+    mach_msg_trailer_t trailer;
+  } msg;
+  for (;;) {
+    memset(&msg, 0, sizeof(msg));
+    kern_return_t kr =
+        mach_msg(&msg.request.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(msg), broker_port, 0, MACH_PORT_NULL);
+    if (kr == MACH_RCV_TOO_LARGE)
+      continue;
+    if (kr != KERN_SUCCESS)
+      return;
+    mach_msg_header_t *header = &msg.request.header;
+    if (header->msgh_id != shared_port_request_id || header->msgh_size != sizeof(msg.request) ||
+        (header->msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
+        MACH_MSGH_BITS_REMOTE(header->msgh_bits) != MACH_MSG_TYPE_PORT_SEND_ONCE ||
+        !MACH_PORT_VALID(header->msgh_remote_port)) {
+      mach_msg_destroy(header);
+      continue;
+    }
+    struct shared_name_reply reply = {};
+    reply.header.msgh_bits = MACH_MSGH_BITS_COMPLEX | MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+    reply.header.msgh_size = sizeof(reply);
+    reply.header.msgh_remote_port = header->msgh_remote_port;
+    reply.header.msgh_id = shared_port_reply_id;
+    reply.body.msgh_descriptor_count = 1;
+    reply.port.disposition = MACH_MSG_TYPE_COPY_SEND;
+    reply.port.type = MACH_MSG_PORT_DESCRIPTOR;
+    /* held across the send, so that the entry's last object cannot deallocate the right while the kernel copies it;
+     * a send to a send-once right does not block */
+    pthread_mutex_lock(&shared_names_lock);
+    struct shared_name *entry = msg.request.id ? shared_port_find(msg.request.id) : NULL;
+    reply.port.name = entry ? entry->port : MACH_PORT_NULL;
+    kr =
+        mach_msg(&reply.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(reply), 0, MACH_PORT_NULL, 0, MACH_PORT_NULL);
+    pthread_mutex_unlock(&shared_names_lock);
+    if (kr == MACH_SEND_INVALID_DEST || kr == MACH_SEND_TIMED_OUT)
+      mach_msg_destroy(&reply.header);
+  }
+}
+
+/* the broker's port, registered once for the life of the process: launchd drops its name when the process exits.
+ * under shared_names_lock */
+static bool
+shared_port_start(void) {
+  mach_port_t port = MACH_PORT_NULL, bp = MACH_PORT_NULL;
+  if (MACH_PORT_VALID(broker_port))
+    return true;
+  if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &port) != KERN_SUCCESS)
+    return false;
+  if (mach_port_insert_right(mach_task_self(), port, port, MACH_MSG_TYPE_MAKE_SEND) != KERN_SUCCESS) {
+    mach_port_mod_refs(mach_task_self(), port, MACH_PORT_RIGHT_RECEIVE, -1);
+    return false;
+  }
+  uint64_t broker;
+  arc4random_buf(&broker, sizeof(broker));
+  name_t service;
+  snprintf(service, sizeof(service), SHARED_PORT_PREFIX "%016llx", (unsigned long long)broker);
+  kern_return_t kr = task_get_bootstrap_port(mach_task_self(), &bp);
+  if (kr == KERN_SUCCESS) {
+    kr = bootstrap_register2(bp, service, port, 0);
+    mach_port_deallocate(mach_task_self(), bp);
+  }
+  /* launchd keeps a send right of its own */
+  mach_port_deallocate(mach_task_self(), port);
+  dispatch_source_t source =
+      kr == KERN_SUCCESS ? dispatch_source_create(DISPATCH_SOURCE_TYPE_MACH_RECV, port, 0, shared_name_queue()) : NULL;
+  if (!source) {
+    mach_port_mod_refs(mach_task_self(), port, MACH_PORT_RIGHT_RECEIVE, -1);
+    return false;
+  }
+  broker_port = port;
+  broker_id = broker;
+  dispatch_source_set_event_handler_f(source, shared_port_answer);
+  dispatch_resume(source);
+  return true;
+}
+
+/* A send that fails after the kernel took the request in hands it back with the destination's disposition rewritten
+ * to MACH_MSG_TYPE_PORT_SEND, and its rights belong to this task again: mach_msg_destroy releases the destination but
+ * not the reply right, which the returned header carries under a new name (DXMT's shared_port.c) */
+static void
+shared_port_release_returned(kern_return_t kr, mach_msg_header_t *header) {
+  mach_msg_bits_t bits = header->msgh_bits;
+  mach_msg_type_name_t reply_type = MACH_MSGH_BITS_LOCAL(bits);
+  mach_port_t reply = header->msgh_local_port;
+  if ((kr & ~(MACH_MSG_MASK | 0xff)) != (MACH_SEND_IN_PROGRESS & ~0xff) ||
+      MACH_MSGH_BITS_REMOTE(bits) != MACH_MSG_TYPE_PORT_SEND)
+    return;
+  mach_msg_destroy(header);
+  if ((reply_type == MACH_MSG_TYPE_PORT_SEND || reply_type == MACH_MSG_TYPE_PORT_SEND_ONCE) && MACH_PORT_VALID(reply))
+    mach_port_deallocate(mach_task_self(), reply);
+}
+
+/* asks the broker of another process for the port published as `port_id`; a send right on success */
+static mach_port_t
+shared_port_open(uint64_t broker, uint64_t port_id) {
+  mach_port_t bp, broker_send = MACH_PORT_NULL, reply = MACH_PORT_NULL, port = MACH_PORT_NULL;
+  name_t service;
+  snprintf(service, sizeof(service), SHARED_PORT_PREFIX "%016llx", (unsigned long long)broker);
+  if (task_get_bootstrap_port(mach_task_self(), &bp) != KERN_SUCCESS)
+    return MACH_PORT_NULL;
+  kern_return_t kr = bootstrap_look_up(bp, service, &broker_send);
+  mach_port_deallocate(mach_task_self(), bp);
+  if (kr != KERN_SUCCESS)
+    return MACH_PORT_NULL;
+  if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS) {
+    mach_port_deallocate(mach_task_self(), broker_send);
+    return MACH_PORT_NULL;
+  }
+  union {
+    struct shared_port_request request;
+    struct {
+      struct shared_name_reply reply;
+      mach_msg_trailer_t trailer;
+    } received;
+  } msg = {};
+  mach_msg_header_t *header = &msg.request.header;
+  header->msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+  header->msgh_size = sizeof(msg.request);
+  header->msgh_remote_port = broker_send;
+  header->msgh_local_port = reply;
+  header->msgh_id = shared_port_request_id;
+  msg.request.id = port_id;
+  kr = mach_msg(
+      header, MACH_SEND_MSG | MACH_RCV_MSG | MACH_SEND_TIMEOUT | MACH_RCV_TIMEOUT, sizeof(msg.request), sizeof(msg),
+      reply, shared_port_timeout_ms, MACH_PORT_NULL
+  );
+  shared_port_release_returned(kr, header);
+  mach_port_deallocate(mach_task_self(), broker_send);
+  struct shared_name_reply *answer = &msg.received.reply;
+  if (kr == KERN_SUCCESS) {
+    if (header->msgh_id == shared_port_reply_id && (header->msgh_bits & MACH_MSGH_BITS_COMPLEX) &&
+        header->msgh_size == sizeof(*answer) && answer->body.msgh_descriptor_count == 1 &&
+        answer->port.type == MACH_MSG_PORT_DESCRIPTOR && answer->port.disposition == MACH_MSG_TYPE_PORT_SEND &&
+        MACH_PORT_VALID(answer->port.name))
+      port = answer->port.name;
+    else
+      mach_msg_destroy(header);
+  }
+  /* a reply that arrives later goes with the port */
+  mach_port_mod_refs(mach_task_self(), reply, MACH_PORT_RIGHT_RECEIVE, -1);
+  return port;
+}
+
 /* registers the name of `object`, whose port is `mach_port`; the name lasts while object does */
 static NTSTATUS
 _WMTBootstrapRegister(void *obj) {
@@ -4188,9 +4397,20 @@ _WMTBootstrapLookUp(void *obj) {
     entry->objects++;
     params->mach_port = entry->port;
   }
+  bool own_broker = MACH_PORT_VALID(broker_port);
+  uint64_t own_broker_id = broker_id;
   pthread_mutex_unlock(&shared_names_lock);
   if (entry)
     return params->mach_port ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+
+  /* a published name is its broker's to answer for; one of this process's own that is not in the table has gone */
+  uint64_t broker, port_id;
+  if (shared_port_parse(params->name, &broker, &port_id)) {
+    if (own_broker && broker == own_broker_id)
+      return STATUS_UNSUCCESSFUL;
+    params->mach_port = shared_port_open(broker, port_id);
+    return params->mach_port ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+  }
 
   if (task_get_bootstrap_port(mach_task_self(), &bp) != KERN_SUCCESS)
     return STATUS_UNSUCCESSFUL;
@@ -4247,6 +4467,47 @@ _WMTBootstrapKeep(void *obj) {
     shared_name_keep(entry, (id)params->object);
   else if (entry)
     shared_name_release(entry);
+  return STATUS_SUCCESS;
+}
+
+/* publishes `mach_port`, the port of `object`, through this process's broker under a new name, which it writes to
+ * `name`, or under `name` when it is one of this broker's names nothing has yet; the name lasts while object does */
+static NTSTATUS
+_WMTSharedPortPublish(void *obj) {
+  struct unixcall_bootstrap *params = obj;
+  params->name[sizeof(params->name) - 1] = 0;
+  if (!params->object || !MACH_PORT_VALID(params->mach_port))
+    return STATUS_UNSUCCESSFUL;
+  struct shared_name *entry = calloc(1, sizeof(*entry));
+  if (!entry)
+    return STATUS_UNSUCCESSFUL;
+  pthread_mutex_lock(&shared_names_lock);
+  uint64_t broker, port_id = 0;
+  if (shared_port_start()) {
+    if (!params->name[0])
+      port_id = broker_next_id++;
+    else if (!shared_port_parse(params->name, &broker, &port_id) || broker != broker_id || shared_port_find(port_id))
+      port_id = 0;
+  }
+  if (port_id && mach_port_mod_refs(mach_task_self(), params->mach_port, MACH_PORT_RIGHT_SEND, 1) != KERN_SUCCESS)
+    port_id = 0;
+  if (!port_id) {
+    pthread_mutex_unlock(&shared_names_lock);
+    free(entry);
+    return STATUS_UNSUCCESSFUL;
+  }
+  snprintf(
+      entry->name, sizeof(entry->name), SHARED_PORT_PREFIX "%016llx_%016llx", (unsigned long long)broker_id,
+      (unsigned long long)port_id
+  );
+  memcpy(params->name, entry->name, sizeof(params->name));
+  entry->id = port_id;
+  entry->port = params->mach_port;
+  entry->objects = 1;
+  entry->next = shared_names;
+  shared_names = entry;
+  pthread_mutex_unlock(&shared_names_lock);
+  shared_name_keep(entry, (id)params->object);
   return STATUS_SUCCESS;
 }
 

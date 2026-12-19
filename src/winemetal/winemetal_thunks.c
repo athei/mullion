@@ -1046,6 +1046,21 @@ WMTBootstrapRegister(const char *name, obj_handle_t object, mach_port_t mach_por
 }
 
 WINEMETAL_API bool
+WMTSharedPortPublish(char *name, uint32_t name_size, obj_handle_t object, mach_port_t mach_port) {
+  struct unixcall_bootstrap params = {};
+  params.object = object;
+  strncpy(params.name, name, sizeof(params.name) - 1);
+  params.mach_port = mach_port;
+  if (WINE_UNIX_CALL(WMTUnix_WMTSharedPortPublish, &params))
+    return false;
+  size_t length = strnlen(params.name, sizeof(params.name));
+  if (length >= name_size)
+    return false;
+  memcpy(name, params.name, length + 1);
+  return true;
+}
+
+WINEMETAL_API bool
 WMTBootstrapLookUp(const char *name, mach_port_t *mach_port) {
   struct unixcall_bootstrap params = {};
   params.object = 0;
