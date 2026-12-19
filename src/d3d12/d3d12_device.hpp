@@ -112,6 +112,10 @@ namespace mullion {
 
 class SpatialScaler;
 
+// the Agility SDK version this core implements, which D3D12Core.dll exports as D3D12SDKVersion (d3d12.cpp) and a
+// device's configuration gives as its SDKVersion
+inline constexpr UINT kAgilitySDKVersion = 616;
+
 bool ExperimentalShaderModelsEnabled();
 HRESULT DeserializeLibraryRootSignature(const void *Library, SIZE_T Size, LPCWSTR Name, REFIID riid, void **Deserializer);
 // the root signature a DXIL library defines as the global or local root signature subobject of a name
