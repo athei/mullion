@@ -865,8 +865,13 @@ public:
     // comparison sampling, no gather4 at 10_0 or below and no gather4_c at 10_1 or below, and below 10_0 only
     // the listed formats allow vertex buffers, index buffers, blending and display scan-out. 9_2 has no published
     // table and takes 9_1's lists (support is monotone across the published tables, so they promise no more).
+    // typed unordered access views are feature level 11_0's (10_x has raw and structured buffer views only,
+    // D3D11_FEATURE_DATA_D3D10_X_HARDWARE_OPTIONS), and stream output is 10_0's
+    if (feature_level_ < D3D_FEATURE_LEVEL_11_0)
+      support1 &= ~D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW;
     if (feature_level_ < D3D_FEATURE_LEVEL_10_0) {
-      support1 &= ~(D3D11_FORMAT_SUPPORT_BUFFER | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE_COMPARISON);
+      support1 &= ~(D3D11_FORMAT_SUPPORT_BUFFER | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE_COMPARISON |
+                    D3D11_FORMAT_SUPPORT_SO_BUFFER);
       if (Format == DXGI_FORMAT_R16G16B16A16_FLOAT || Format == DXGI_FORMAT_R10G10B10A2_UNORM ||
           Format == DXGI_FORMAT_R10G10B10_XR_BIAS_A2_UNORM)
         support1 &= ~D3D11_FORMAT_SUPPORT_DISPLAY;
@@ -924,6 +929,9 @@ public:
         support1 &= ~D3D11_FORMAT_SUPPORT_SHADER_GATHER;
       }
     }
+    // a format of no support at the feature level fails as an unknown one does (Wine's test_format_support)
+    if (SUCCEEDED(hr) && !support1)
+      hr = E_FAIL;
     if (pFormatSupport && SUCCEEDED(hr))
       *pFormatSupport = support1;
     return hr;
