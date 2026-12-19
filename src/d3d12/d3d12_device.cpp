@@ -1557,6 +1557,9 @@ public:
       for (uint32_t count = 1; count <= D3D12_MAX_MULTISAMPLE_SAMPLE_COUNT; count <<= 1)
         if (RasterSampleCount(GetMTLDevice(), count) == count)
           out->SupportedSampleCountsWithNoOutputs |= count;
+      // Apple GPUs take the texel a point sample's address falls in, never the next one a rounding of its fixed point
+      // address could give (vkd3d-proton's test_sampler_rounding)
+      out->PointSamplingAddressesNeverRoundUp = TRUE;
       out->MaxSamplerDescriptorHeapSize = D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE;
       out->MaxSamplerDescriptorHeapSizeWithStaticSamplers = D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE;
       // "For old drivers reporting D3D12_BINDING_TIER_3, requests for heaps larger than 1,000,000 will still be sent
