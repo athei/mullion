@@ -54,6 +54,48 @@ static bool NvidiaExtensionRequested() {
   return vendor == "10de" || vendor == "0x10de";
 }
 
+// whether a subkey of the display class key is an adapter's driver key, named by four digits: the adapter's index in
+// Wine's win32u ("%04X"), the first free number in Wine's setupapi and on Windows ("%04u"). a subkey of another name
+// belongs to no adapter, and its values are left alone
+static bool IsAdapterDriverKey(const WCHAR *name, DWORD length) {
+  if (length != 4)
+    return false;
+  for (DWORD i = 0; i < length; i++) {
+    WCHAR c = name[i];
+    if (!((c >= L'0' && c <= L'9') || (c >= L'A' && c <= L'F') || (c >= L'a' && c <= L'f')))
+      return false;
+  }
+  return true;
+}
+
+// with NVEXT the adapter reports NVIDIA's vendor ID, and a game compares the DriverVersion of the display adapter's
+// driver key with its minimum for NVIDIA's driver, converted to NVIDIA's numbering only when ProviderName says NVIDIA.
+// Wine writes the version of Apple's GPU and no ProviderName there, and writes the key again whenever a process
+// rebuilds its display devices; this covers the key as the process found it, built before this DXGI loaded. written in
+// DllMain, so that a program that only loads DXGI finds them too: registry calls only, which take no loader lock
+static void SetNvidiaDriverValues() {
+  static const WCHAR version[] = L"35.0.15.6094"; // Wine's for an NVIDIA GPU
+  static const WCHAR provider[] = L"NVIDIA";
+  HKEY klass, adapter;
+  WCHAR name[256];
+
+  if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                    L"SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}", 0,
+                    KEY_ENUMERATE_SUB_KEYS, &klass))
+    return;
+  for (DWORD i = 0;; i++) {
+    DWORD size = ARRAYSIZE(name);
+    if (RegEnumKeyExW(klass, i, name, &size, nullptr, nullptr, nullptr, nullptr))
+      break;
+    if (!IsAdapterDriverKey(name, size) || RegOpenKeyExW(klass, name, 0, KEY_SET_VALUE, &adapter))
+      continue;
+    RegSetValueExW(adapter, L"DriverVersion", 0, REG_SZ, (const BYTE *)version, sizeof(version));
+    RegSetValueExW(adapter, L"ProviderName", 0, REG_SZ, (const BYTE *)provider, sizeof(provider));
+    RegCloseKey(adapter);
+  }
+  RegCloseKey(klass);
+}
+
 static bool nvext_requested = false;
 static WCHAR nvext_folder[MAX_PATH] = L"C:\\Windows\\System32";
 
@@ -134,6 +176,8 @@ extern "C" BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason,
 
   InitializeMetalCachePath();
   DecideVendorExtensionNV(instance);
+  if (nvext_requested)
+    SetNvidiaDriverValues();
   return TRUE;
 }
 
