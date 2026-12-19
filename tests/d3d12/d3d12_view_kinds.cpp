@@ -4,7 +4,7 @@
 // the buffer's words at the view's elements, as Hogwarts Legacy's lighting reads its tile lists (written through
 // RWBuffer<uint>) through a typed view in a StructuredBuffer slot. each view starts past the buffer's start
 // (FirstElement), and each shader reads every element and its count. (a Buffer<uint> given a structured or raw view,
-// the other way, VKD3D-Proton reads too; Mullion does not yet, and this test leaves it out)
+// the other way, is d3d12_view_texels')
 #include "d3d12_test.hpp"
 #include <vector>
 

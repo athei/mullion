@@ -196,7 +196,7 @@ public:
       Slice.elementCount = ViewDesc.Buffer.NumElements;
       Slice.byteOffset = ViewDesc.Buffer.FirstElement * Stride;
       Slice.byteLength = BufferViewBytes(ViewDesc.Buffer.NumElements, Stride);
-      return Heap->AddShaderResourceView(Index, buffer.ptr(), Slice);
+      return Heap->AddShaderResourceView(Index, buffer.ptr(), Slice, Stride);
     }
 
     MTL_DXGI_FORMAT_DESC Format;
