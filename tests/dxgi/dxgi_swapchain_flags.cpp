@@ -127,10 +127,12 @@ main() {
                 CHECK(chain->Present(0, allow_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0));
                 CHECK(device.idle());
                 CHECK(chain->ResizeBuffers(0, side, side, DXGI_FORMAT_UNKNOWN, flags));
+                // turning the flag on is E_INVALIDARG; Wine's dxgi test takes either code for turning it off
+                HRESULT changed = chain->ResizeBuffers(
+                    0, side, side, DXGI_FORMAT_UNKNOWN, flags ^ DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING
+                );
                 expect(
-                    chain->ResizeBuffers(
-                        0, side, side, DXGI_FORMAT_UNKNOWN, flags ^ DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING
-                    ) == DXGI_ERROR_INVALID_CALL,
+                    changed == E_INVALIDARG || (allow_tearing && changed == DXGI_ERROR_INVALID_CALL),
                     "resize changed lifetime tearing flag"
                 );
                 CHECK(chain->GetDesc1(&got));
