@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <unknwn.h>
 #include <cassert>
+#include <memory>
 
 namespace mullion {
 
@@ -71,9 +72,11 @@ public:
   Com(Com &&other) noexcept : m_ptr(other.m_ptr) { other.m_ptr = nullptr; }
 
   Com &operator=(T *object) {
+    // the object can be the one this holds the last reference to
+    if (object != nullptr)
+      ComRef::incRef(object);
     this->decRef();
     m_ptr = object;
-    this->incRef();
     return *this;
   }
 
@@ -85,6 +88,8 @@ public:
   }
 
   Com &operator=(Com &&other) {
+    if (this == std::addressof(other))
+      return *this;
     this->decRef();
     this->m_ptr = other.m_ptr;
     other.m_ptr = nullptr;
