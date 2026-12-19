@@ -3156,10 +3156,15 @@ public:
     auto state = presenter->synchronizeLayerProperties(number + 1);
     state.layer_props.display_sync_enabled = after > 0;
     const bool defer = flags & DXGI_PRESENT_DO_NOT_WAIT;
+    // a held present keeps its buffers through private references: the application holds no reference of its own to
+    // them, and ResizeBuffers refuses to retire buffers that have one
     if ((defer || Holding()) &&
-        Hold([this, swapchain = Com(swapchain), presenter, backbuffer = Com(backbuffer), view, latency, after,
-              id, number, state, previous = Com(previous), copies, scaler = Rc(scaler),
-              upscaled = WMT::Reference<WMT::Texture>(upscaled), occluded, async_presenter = Rc(async_presenter)] {
+        Hold([this, swapchain = Com(swapchain), presenter,
+              backbuffer = Com<MTLD3D12Resource, false>(static_cast<MTLD3D12Resource *>(backbuffer)), view, latency,
+              after, id, number, state,
+              previous = Com<MTLD3D12Resource, false>(static_cast<MTLD3D12Resource *>(previous)), copies,
+              scaler = Rc(scaler), upscaled = WMT::Reference<WMT::Texture>(upscaled), occluded,
+              async_presenter = Rc(async_presenter)] {
           if (FAILED(Commit(
                   presenter, backbuffer.ptr(), view, state, latency, after, id, number, previous.ptr(), copies,
                   scaler.ptr(), upscaled, occluded, async_presenter.ptr()
