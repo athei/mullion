@@ -581,6 +581,8 @@ public:
     if (ctx_state.has_dirty_op_since_last_event || promote_flush) {
       InvalidateCurrentPass(true);
       Commit();
+    } else {
+      device->DestroyDeferred();
     }
     if (hEvent) {
       auto shared_event_listener = cmd_queue.GetSharedEventListener();
@@ -752,6 +754,8 @@ public:
     D3D11_ASSERT(cmdbuf_state == CommandBufferState::Idle);
     ctx_state.cmd_queue.CommitCurrentChunk();
     ctx_state.has_dirty_op_since_last_event = false;
+    // what the submitted work uses it holds itself: the resources released before it can go
+    device->DestroyDeferred();
   };
 
   HRESULT STDMETHODCALLTYPE Signal(ID3D11Fence *pFence, UINT64 Value) override {

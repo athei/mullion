@@ -1575,6 +1575,8 @@ public:
                       *this->device.get()) {}
 
   ~MTLD3D11DXGIDevice() {
+    // released resources go while the device is whole; from now on one goes at its last release
+    d3d11_device_.DestroyDeferred(true);
     // submitted work can still be consumed through the D3D12 device
     if (on12_)
       cmd_queue_.Drain();
@@ -1828,6 +1830,32 @@ MTLD3D11Device::TakeFormatViewMoves() {
   std::lock_guard<mullion::mutex> lock(format_view_mutex_);
   format_view_pending_.store(false, std::memory_order_relaxed);
   return std::exchange(format_view_moves_, {});
+}
+
+bool
+MTLD3D11Device::DeferDestruction(D3D11ResourceCommon *resource) {
+  std::lock_guard<mullion::mutex> lock(deferred_mutex_);
+  if (deferred_closed_)
+    return false;
+  deferred_.push_back(resource);
+  deferred_pending_.store(true, std::memory_order_release);
+  return true;
+}
+
+void
+MTLD3D11Device::DestroyDeferred(bool close) {
+  if (!close && !deferred_pending_.load(std::memory_order_acquire))
+    return;
+  std::vector<D3D11ResourceCommon *> deferred;
+  {
+    std::lock_guard<mullion::mutex> lock(deferred_mutex_);
+    deferred_closed_ |= close;
+    deferred_pending_.store(false, std::memory_order_relaxed);
+    deferred.swap(deferred_);
+  }
+  // outside the lock: a destructor can release another resource
+  for (auto resource : deferred)
+    resource->ReleasePrivate();
 }
 
 Com<IMTLDXGIDevice> CreateD3D11Device(std::unique_ptr<Device> &&device,

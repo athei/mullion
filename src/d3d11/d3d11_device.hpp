@@ -38,6 +38,7 @@ class MTLCompiledGraphicsPipeline;
 class MTLCompiledComputePipeline;
 class MTLCompiledGeometryPipeline;
 class MTLCompiledTessellationMeshPipeline;
+struct D3D11ResourceCommon;
 
 // render targets released lately, with their memory resident: a texture of the same Metal description made next takes
 // one instead of new memory, which the kernel wires and zeroes at the first submission naming it (5.1 ms a frame for
@@ -133,7 +134,18 @@ public:
     }
   } texture_pool_close{this};
 
+  // "Direct3D 11 defers the destruction of objects [...] By calling Flush, you destroy any objects whose destruction
+  // was deferred" (ID3D11DeviceContext::Flush): a resource nothing holds any more is kept here, with one private
+  // reference, until the immediate context next submits its work. false once the device goes: destroy it at once
+  bool DeferDestruction(D3D11ResourceCommon *resource);
+  // releases what DeferDestruction kept; with `close`, the device goes and keeps nothing more
+  void DestroyDeferred(bool close = false);
+
 private:
+  mullion::mutex deferred_mutex_;
+  std::vector<D3D11ResourceCommon *> deferred_; // under deferred_mutex_
+  bool deferred_closed_ = false;                // under deferred_mutex_
+  std::atomic<bool> deferred_pending_ = false;
   mullion::mutex format_view_mutex_;
   std::vector<std::pair<Rc<Texture>, Rc<TextureAllocation>>> format_view_moves_; // under format_view_mutex_
   std::atomic<bool> format_view_pending_ = false;

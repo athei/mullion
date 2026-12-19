@@ -191,7 +191,9 @@ main(int argc, char **argv) {
 
   // the handle dies with the last buffer of the share
   buffer.Reset();
+  // each device destroys the buffers released on it at its next Flush (ID3D11DeviceContext::Flush)
   first.context->Flush();
+  second.context->Flush();
   ComPtr<ID3D11Buffer> late;
   expect(FAILED(second.device->OpenSharedResource(shared, IID_PPV_ARGS(&late))),
          "the handle of a released share still opens");

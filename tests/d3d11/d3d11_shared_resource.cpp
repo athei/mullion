@@ -4,7 +4,9 @@
 // https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-idxgiresource-getsharedhandle
 // GetSharedHandle: "GetSharedHandle can also return handles for resources that were passed into
 // ID3D11Device::OpenSharedResource to open those resources." an opened resource keeps that handle valid after
-// its creator is released, until the last resource is released.
+// its creator is released, until the last resource is released and destroyed: "Direct3D 11 defers the destruction
+// of objects [...] By calling Flush, you destroy any objects whose destruction was deferred"
+// (ID3D11DeviceContext::Flush).
 // D3D11_RESOURCE_MISC_FLAG: "D3D11_RESOURCE_MISC_SHARED and D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX are mutually
 // exclusive." Wine's Windows witness test_shared_resource additionally requires a sharing mode with NTHANDLE
 // and rejects these RGBA shared textures below feature level 10_0 (d3d11/tests/d3d11.c). 10Level9 CreateTexture2D:
@@ -204,6 +206,12 @@ main() {
                 CHECK(device->OpenSharedResource(handle, IID_PPV_ARGS(&imported)));
                 expect(imported.Reset() == 0, "reopened texture retained an extra reference");
                 expect(forwarded.Reset() == 0, "last texture retained an extra reference");
+                // a released texture goes at the next Flush of its device's context (ID3D11DeviceContext::Flush)
+                for (auto releasing : {device.Get(), other.Get(), third.Get()}) {
+                  ComPtr<ID3D11DeviceContext> flushed;
+                  releasing->GetImmediateContext(&flushed);
+                  flushed->Flush();
+                }
                 hr = device->OpenSharedResource(handle, IID_PPV_ARGS(&invalid));
                 expect(hr == E_INVALIDARG && !invalid, "released sharing chain retained its handle, hr %#lx", hr);
               }

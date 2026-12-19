@@ -567,6 +567,8 @@ parent() {
   step("with the creator's texture released, its open fails at once while the child holds the resource");
   shared_resource.Reset();
   expect(shared_texture.Reset() == 0, "the creator texture retained an extra reference");
+  // a released texture goes at its device's next Flush (ID3D11DeviceContext::Flush)
+  context->Flush();
   ComPtr<ID3D11Texture2D> reopened;
   HRESULT reopen = device->OpenSharedResource(legacy, IID_PPV_ARGS(&reopened));
   expect(FAILED(reopen) && !reopened, "the creator reopened a share none of its objects keeps, hr %#lx", reopen);
@@ -611,6 +613,7 @@ parent() {
   late_mutex.Reset();
   late_resource.Reset();
   expect(late_texture.Reset() == 0, "the late texture retained an extra reference");
+  context->Flush();
   {
     second_device other;
     if (!expect(other.open(), "a second device could not be made"))
@@ -833,6 +836,7 @@ parent() {
   held_mutex.Reset();
   held_resource.Reset();
   expect(held_texture.Reset() == 0, "the held texture retained an extra reference");
+  context->Flush();
   CloseHandle(held);
   {
     second_device other;

@@ -310,6 +310,23 @@ public:
     return E_NOINTERFACE;
   }
 
+  // the reference that would destroy the resource gives it to the device instead, which destroys it when the
+  // immediate context next submits (MTLD3D11Device::DeferDestruction): a call on it until then finds it whole, as on
+  // Windows (Wine's test_d3d9_sharing reads the description of a texture it has released)
+  void
+  ReleasePrivate() final {
+    if (likely(--this->m_refPrivate))
+      return;
+    if (!destruction_deferred) {
+      destruction_deferred = true;
+      this->m_refPrivate = 1;
+      if (this->m_parent->DeferDestruction(this))
+        return;
+    }
+    this->m_refPrivate += 0x80000000;
+    delete this;
+  }
+
   void STDMETHODCALLTYPE GetDesc(void *pDesc) final {
     ::mullion::DowngradeDescription(desc, (typename tag::DESC *)pDesc);
   }
@@ -461,6 +478,7 @@ protected:
   std::unique_ptr<MTLD3D11Surface> surface;
   std::once_flag gdi_once;
   std::unique_ptr<MTLD3D11Surface::GDIState[]> gdi;
+  bool destruction_deferred = false;
 };
 
 template <typename RESOURCE_IMPL_ = ID3D11Resource,

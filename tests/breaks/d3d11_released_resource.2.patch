@@ -1,0 +1,9 @@
+# keep released resources past a submission of the immediate context's work.
+--- a/src/d3d11/d3d11_context_imm.cpp
++++ b/src/d3d11/d3d11_context_imm.cpp
+@@ -755,5 +755,4 @@
+     ctx_state.cmd_queue.CommitCurrentChunk();
+     ctx_state.has_dirty_op_since_last_event = false;
+     // what the submitted work uses it holds itself: the resources released before it can go
+-    device->DestroyDeferred();
+   };

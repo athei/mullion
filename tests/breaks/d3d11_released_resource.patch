@@ -1,0 +1,10 @@
+# destroy a resource at its last release instead of deferring it.
+--- a/src/d3d11/d3d11_device.cpp
++++ b/src/d3d11/d3d11_device.cpp
+@@ -1836,5 +1836,5 @@
+ MTLD3D11Device::DeferDestruction(D3D11ResourceCommon *resource) {
+   std::lock_guard<mullion::mutex> lock(deferred_mutex_);
+-  if (deferred_closed_)
++  if (deferred_closed_ || resource)
+     return false;
+   deferred_.push_back(resource);

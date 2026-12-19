@@ -476,6 +476,9 @@ int main() {
            "the opened mutex's event %s went with its creator", event.c_str());
     opened.Reset();
     other.Reset();
+    // the creator's texture goes at its context's next Flush
+    // (ID3D11DeviceContext::Flush)
+    context->Flush();
     // the last object made from them is gone, once the GPU work it was in is,
     // and the names with it
     expect(gone(port), "the port %s outlived every texture of the share",
