@@ -4162,7 +4162,6 @@ public:
   ) {
     if (RejectInRenderPass())
       return;
-    PredicatedPasses predicated(this);
     auto [Heap, Index] = GetRenderTargetHeap(device_, DSV);
     auto AttachmentDesc = Heap->GetRenderTarget(Index);
     if (!AttachmentDesc.Texture)
@@ -4170,6 +4169,15 @@ public:
     auto CheckedFlags = Flags & DepthStencilPlanarFlags(AttachmentDesc.Texture->pixelFormat(AttachmentDesc.View));
     if (!CheckedFlags)
       return;
+    // a pooled DSV's zeroing covers every plane and subresource, so it comes before a clear of less, outside the
+    // predication, which may skip the clear: an unpredicated clear of the whole of a one-subresource view does it
+    if (!predication_region_ && !(Rects && RectCount) &&
+        CheckedFlags == DepthStencilPlanarFlags(AttachmentDesc.Texture->pixelFormat(AttachmentDesc.View)) &&
+        AttachmentDesc.Texture->miplevelCount() == 1 && AttachmentDesc.Texture->arrayLength() == 1)
+      AttachmentDesc.Texture->needs_zero.store(false, std::memory_order_release);
+    else
+      ZeroIfNeeded(AttachmentDesc.Texture);
+    PredicatedPasses predicated(this);
     if ((CheckedFlags & D3D12_CLEAR_FLAG_DEPTH) &&
         (AttachmentDesc.DepthFormat == DXGI_FORMAT_D16_UNORM ||
          AttachmentDesc.DepthFormat == DXGI_FORMAT_D24_UNORM_S8_UINT)) {
@@ -4182,7 +4190,6 @@ public:
     }
     // no rectangles clear the whole view, whatever the array is, as vkd3d-proton does
     if (Rects && RectCount) {
-      ZeroIfNeeded(AttachmentDesc.Texture);
       UsedTexture(AttachmentDesc.Texture);
       allocator_->clear_rtv_.begin(AttachmentDesc.Texture, AttachmentDesc.View, 0, CheckedFlags);
       for (unsigned i = 0; i < RectCount; i++) {
@@ -4198,11 +4205,6 @@ public:
       allocator_->clear_rtv_.end();
       return;
     }
-    // full clear of a single-subresource pooled DSV satisfies its zero-init contract for free
-    if (!predication_region_ && AttachmentDesc.Texture->needs_zero.load(std::memory_order_acquire) &&
-        CheckedFlags == DepthStencilPlanarFlags(AttachmentDesc.Texture->pixelFormat(AttachmentDesc.View)) &&
-        AttachmentDesc.Texture->miplevelCount() == 1 && AttachmentDesc.Texture->arrayLength() == 1)
-      AttachmentDesc.Texture->needs_zero.store(false, std::memory_order_release);
     // If we are inside an active render pass that already has draws and binds this exact DSV with
     // other attachments (e.g. color or depth), clearing stencil-only in-pass via a fullscreen triangle
     // avoids ending and restarting the TBDR render pass (preventing full color+depth store/load traffic).
@@ -4322,16 +4324,22 @@ public:
   ) {
     if (RejectInRenderPass())
       return;
-    PredicatedPasses predicated(this);
     auto [Heap, Index] = GetRenderTargetHeap(device_, RTV);
     auto AttachmentDesc = Heap->GetRenderTarget(Index);
     if (!AttachmentDesc.Texture)
       return;
+    // a pooled RT's zeroing covers every subresource, so it comes before a clear of less, outside the predication,
+    // which may skip the clear: an unpredicated clear of the whole of a one-subresource view does it
+    if (!predication_region_ && !(Rects && RectCount) && AttachmentDesc.Texture->miplevelCount() == 1 &&
+        AttachmentDesc.Texture->arrayLength() == 1 && AttachmentDesc.Texture->depth() == 1)
+      AttachmentDesc.Texture->needs_zero.store(false, std::memory_order_release);
+    else
+      ZeroIfNeeded(AttachmentDesc.Texture);
+    PredicatedPasses predicated(this);
     auto stored = RenderTargetColor(AttachmentDesc.Format, Color);
     Color = stored.data();
     // no rectangles clear the whole view, whatever the array is, as vkd3d-proton does
     if (Rects && RectCount) {
-      ZeroIfNeeded(AttachmentDesc.Texture);
       UsedTexture(AttachmentDesc.Texture);
       allocator_->clear_rtv_.begin(AttachmentDesc.Texture, AttachmentDesc.View, AttachmentDesc.DepthPlane);
       for (unsigned i = 0; i < RectCount; i++) {
@@ -4350,11 +4358,6 @@ public:
       allocator_->clear_rtv_.end();
       return;
     }
-    // full clear of a single-subresource pooled RT satisfies its zero-init contract for free
-    if (!predication_region_ && AttachmentDesc.Texture->needs_zero.load(std::memory_order_acquire) &&
-        AttachmentDesc.Texture->miplevelCount() == 1 && AttachmentDesc.Texture->arrayLength() == 1 &&
-        AttachmentDesc.Texture->depth() == 1)
-      AttachmentDesc.Texture->needs_zero.store(false, std::memory_order_release);
     if (AttachmentDesc.Texture->cast_owner)
       AttachmentDesc.Texture->cast_owner->cast_twin_dirty.store(2, std::memory_order_release);
     else if (AttachmentDesc.Texture->cast_twin)
