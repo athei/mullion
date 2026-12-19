@@ -1,0 +1,14 @@
+# a placed texture's compression is decided by another alignment than its allocation's
+# family native
+--- a/src/d3d12/d3d12_texture.cpp
++++ b/src/d3d12/d3d12_texture.cpp
+@@ -704,7 +704,8 @@
+       }
+       WMTSizeAndAlign size_and_align{};
+       if (pHeap) {
+-        size_and_align = ApplyPlacedTextureUsage(device_, texture_info, desc_, format, castable_, desc_.Alignment);
++        size_and_align = ApplyPlacedTextureUsage(device_, texture_info, desc_, format, castable_,
++                                                 D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT);
+         // Metal's alignment may be more than the one the texture was placed by (4KB): its allocation has the room
+         // (GetResourceAllocationInfo)
+         offset = align(offset, size_and_align.align);
