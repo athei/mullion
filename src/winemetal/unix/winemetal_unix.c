@@ -2417,9 +2417,28 @@ MullionPlace(MullionMetalHost *host, struct WMTWindowPlacement placement) {
   NSLog(@"winemetal: no window to present %#llx in", placement.top_level);
 }
 
+// a winemac.drv that exports these shows a window of another process, or a window in another process's toplevel,
+// through a layer the toplevel's process hosts at the window's client area, as it does for OpenGL and Vulkan. it sizes
+// and places that layer itself, and hands one out for such a window only. the swapchain that keeps the layer is the
+// view
+typedef CAMetalLayer *(*create_remote_metal_layer_fn)(HWND hwnd, void **swapchain);
+typedef void (*release_remote_metal_layer_fn)(void *swapchain);
+
 static NTSTATUS
 _CreateMetalViewFromHWND(void *obj) {
   struct unixcall_create_metal_view_from_hwnd *params = obj;
+
+  create_remote_metal_layer_fn pfn_create_remote_metal_layer =
+      dlsym(RTLD_DEFAULT, "macdrv_create_remote_metal_layer");
+  if (pfn_create_remote_metal_layer) {
+    void *swapchain = NULL;
+    CAMetalLayer *layer = pfn_create_remote_metal_layer((HWND)params->hwnd, &swapchain);
+    if (layer) {
+      params->ret_view = (obj_handle_t)swapchain;
+      params->ret_layer = (obj_handle_t)layer;
+      return STATUS_SUCCESS;
+    }
+  }
 
   struct macdrv_win_data *(*pfn_get_win_data)(HWND hwnd) = NULL;
   void (*pfn_release_win_data)(struct macdrv_win_data *data) = NULL;
@@ -2554,6 +2573,12 @@ _ReleaseMetalView(void *obj) {
       [host->layer release];
       [host release];
     });
+  } else if (params->handle) {
+    // the swapchain of a remote layer, the only other view _CreateMetalViewFromHWND returns
+    release_remote_metal_layer_fn pfn_release_remote_metal_layer =
+        dlsym(RTLD_DEFAULT, "macdrv_release_remote_metal_layer");
+    if (pfn_release_remote_metal_layer)
+      pfn_release_remote_metal_layer((void *)params->handle);
   }
 
   return STATUS_SUCCESS;
