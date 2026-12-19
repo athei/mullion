@@ -1,0 +1,13 @@
+# a committed target that takes a released texture's memory is not zeroed
+# family native
+--- a/src/d3d12/d3d12_texture.cpp
++++ b/src/d3d12/d3d12_texture.cpp
+@@ -708,7 +708,7 @@
+         texture = std::move(storage);
+       if (resident) {
+         LabelForCapture(texture->current()->texture().handle, L"");
+-        clear = !(HeapFlags & D3D12_HEAP_FLAG_CREATE_NOT_ZEROED);
++        clear = false;
+       }
+       offset += size_and_align.size;
+     }
