@@ -28,11 +28,17 @@ ExtractStreamOutputElements(
   uint32_t offsets[4] = {};
   // the slots that take an output: one of gaps alone is refused
   bool takes[std::size(offsets)] = {};
+  // the stream each slot takes, ~0u before its first entry
+  uint32_t streams[std::size(offsets)] = {~0u, ~0u, ~0u, ~0u};
   for (auto &entry : Entries) {
     // a gap, which has no semantic, may skip any number of components, and is nothing else
     if (entry.OutputSlot >= std::size(offsets) || entry.Stream >= D3D11_SO_STREAM_COUNT || !entry.ComponentCount ||
         (!entry.SemanticName && (entry.SemanticIndex || entry.StartComponent)))
       return E_INVALIDARG;
+    // a buffer takes the data of one stream (D3D11.3 14.1), its gaps' included
+    if (streams[entry.OutputSlot] != ~0u && streams[entry.OutputSlot] != entry.Stream)
+      return E_INVALIDARG;
+    streams[entry.OutputSlot] = entry.Stream;
     // the entry's components count from the output's own first one (D3D11_SO_DECLARATION_ENTRY::StartComponent:
     // "which component of the entry"), which is where its register has it: outputs share registers
     uint32_t reg = ~0u, first = 0;
