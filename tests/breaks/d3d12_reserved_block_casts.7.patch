@@ -1,0 +1,12 @@
+# a tile's memory is told by the heap's address, which a new heap has once an application releases the first
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -1528,7 +1528,7 @@ public:
+           // engines name every resident tile again each frame: one at the memory it was at keeps its contents
+           std::pair<uint64_t, uint32_t> at{0, 0};
+           if (mapped[tile] && heap)
+-            at = {static_cast<MTLD3D12Heap *>(heap)->serial, op.heap_tile};
++            at = {reinterpret_cast<uintptr_t>(heap), op.heap_tile};
+           if (std::exchange(memory[tile], at) != at)
+             changed.push_back(tile);
+         }

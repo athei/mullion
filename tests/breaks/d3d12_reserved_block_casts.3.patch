@@ -1,0 +1,12 @@
+# CopyTileMappings leaves the twins' tiles as they were
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -1621,7 +1621,7 @@
+     std::function<void(WMT::MTL4CommandQueue)> settle = [](auto) {};
+     if (unmaps || !source.texture)
+       settle = Settle(destination, dst);
+-    auto mirror = dst->MirrorTiles(changed);
++    MTLD3D12Resource::TileMirror mirror;
+     Map(std::move(mirror.refresh), [this, texture = source.texture, src = Com(src), dst = Com(dst),
+                                     settle = std::move(settle), mirror = std::move(mirror.map),
+                                     operations = std::move(operations)](WMT::MTL4CommandQueue queue) {
