@@ -597,6 +597,8 @@ read_control_flow(
       sm50_shader->gs_instance_count = Inst.m_GSInstanceCountDecl.InstanceCount;
       break;
     case D3D11_SB_OPCODE_DCL_STREAM:
+      select_gs_stream(sm50_shader, outputParser, Inst.m_Operands[0].m_Index[0].m_RegIndex);
+      break;
     case D3D11_SB_OPCODE_DCL_INTERFACE:
     case D3D11_SB_OPCODE_DCL_FUNCTION_TABLE:
     case D3D11_SB_OPCODE_DCL_FUNCTION_BODY:
@@ -662,6 +664,8 @@ read_control_flow(
       break;
     }
   }
+  // a geometry shader's outputs are stream 0's from here on, the other streams' in gs_streams
+  select_gs_stream(sm50_shader, outputParser, 0);
 
   if (bb_current != bb_return) {
     // if fork/join phase reads control point phase output, or control point phase is absent

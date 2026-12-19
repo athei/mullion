@@ -1365,11 +1365,36 @@ void handle_signature(
   case D3D11_SB_COMPUTE_SHADER:
     return handle_signature_cs(inputParser, *outputParser.Signature(0), Inst, shader, phase);
   case D3D10_SB_GEOMETRY_SHADER:
-    return handle_signature_gs(inputParser, *outputParser.Signature(0), Inst, shader, phase);
+    return handle_signature_gs(inputParser, *outputParser.Signature(shader->gs_output_stream), Inst, shader, phase);
   default:
     // an unexpected signature declaration: the declaration is ignored
     break;
   }
+}
+
+void
+select_gs_stream(SM50ShaderInternal *sm50_shader, CSignatureParser5 &outputParser, uint32_t stream) {
+  if (stream >= sm50_shader->gs_streams.size() || stream == sm50_shader->gs_output_stream)
+    return;
+  auto &leaving = sm50_shader->gs_streams[sm50_shader->gs_output_stream];
+  auto &entering = sm50_shader->gs_streams[stream];
+  // a stream's components take the types of its own signature's elements (register_types)
+  if (stream && !entering.declared) {
+    const D3D11_SIGNATURE_PARAMETER *parameters;
+    auto signature = outputParser.Signature(stream);
+    signature->GetParameters(&parameters);
+    for (unsigned i = 0; i < signature->GetNumParameters(); i++)
+      entering.output_signature.push_back(Signature(parameters[i]));
+    entering.declared = true;
+  }
+  // the shader's outputs are those of the stream being read: the stream leaving takes them back to its place in
+  // gs_streams, empty since it entered, and the stream entering's come out of theirs, which stays empty while it is read
+  StageOutputs &outputs = *sm50_shader;
+  std::swap(outputs, static_cast<StageOutputs &>(leaving));
+  sm50_shader->func_signature.SwapMeshOutputs(leaving.mesh);
+  std::swap(outputs, static_cast<StageOutputs &>(entering));
+  sm50_shader->func_signature.SwapMeshOutputs(entering.mesh);
+  sm50_shader->gs_output_stream = stream;
 }
 
 }; // namespace mullion::dxbc

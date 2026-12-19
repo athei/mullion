@@ -158,6 +158,9 @@ struct MTL_GEOMETRY_SHADER_REFLECTION {
      quadrilaterals, four vertices and two triangles each */
   uint32_t OutputTopology;
   uint32_t DiamondFits;
+  /* the clip distances of each stream, of which the mesh function outputs the rasterized stream's, stream 0's without
+     stream output (MTL_SHADER_REFLECTION's ClipDistances are stream 0's) */
+  uint32_t StreamClipDistances[4];
 };
 
 struct MTL_POST_TESSELLATOR_REFLECTION {

@@ -543,43 +543,11 @@ private:
   RegisterComponentType component_type_;
 };
 
-class SM50ShaderInternal {
-public:
-  mullion::dxbc::ShaderInfo shader_info;
-  mullion::air::FunctionSignatureBuilder func_signature;
+// a stage's outputs to the next one: what its output signature and declarations make of them
+struct StageOutputs {
   std::vector<Signature> output_signature;
-  std::vector<std::unique_ptr<BasicBlock>> bbs;
-  std::vector<std::function<void(SignatureContext &)>> signature_handlers;
-  microsoft::D3D10_SB_TOKENIZED_PROGRAM_TYPE shader_type;
-  /* for domain shader, it refers to patch constant input count */
-  uint32_t max_input_register = 0;
-  uint32_t max_output_register = 0;
-  uint32_t pso_valid_output_reg_mask = 0;
-  uint32_t max_patch_constant_output_register = 0;
-  std::vector<MTL_SM50_SHADER_ARGUMENT> args_reflection_cbuffer;
-  std::vector<MTL_SM50_SHADER_ARGUMENT> args_reflection;
-  uint32_t threadgroup_size[3] = {0};
-  // a compute shader with a loop that reads globally coherent memory: its threadgroups wait for one another, and its
-  // dispatch comes in parts (MTL_SHADER_REFLECTION::GroupsWorkTogether), each part's groups numbered from the
-  // stage-in grid's origin
-  bool groups_work_together = false;
-  // a shader with 64-bit atomics on resources that take locks, which wait for the threadgroups that hold them: its
-  // dispatch comes in parts too (MTL_SHADER_REFLECTION::DeviceAtomics64), but where each is a `native_extreme`
-  // (device_atomics64_native) on a GPU that has those
-  bool device_atomics64 = false;
-  bool device_atomics64_native = true;
-  bool reads_dispatch_position = false;
-  uint32_t input_control_point_count = ~0u;
-  uint32_t output_control_point_count = ~0u;
-  microsoft::D3D11_SB_TESSELLATOR_PARTITIONING tessellation_partition = {};
-  float max_tesselation_factor = 64.0f;
-  microsoft::D3D11_SB_TESSELLATOR_OUTPUT_PRIMITIVE tessellator_output_primitive = {};
-  microsoft::D3D11_SB_TESSELLATOR_DOMAIN tessellation_domain = {};
-  std::vector<PatchConstantScalarInfo> patch_constant_scalars;
-  uint32_t hull_maximum_threads_per_patch = 0;
   std::vector<ScalarInfo> clip_distance_scalars;
   std::vector<ScalarInfo> cull_distance_scalars;
-  microsoft::D3D10_SB_PRIMITIVE gs_input_primitive = {};
   std::vector<std::function<IREffect(MeshOutputContext &)>> mesh_output_handlers;
   uint32_t num_mesh_vertex_data = 0;
   // the output registers already declared as varyings
@@ -631,9 +599,75 @@ public:
     }
     return handlers;
   }
+};
+
+class SM50ShaderInternal : public StageOutputs {
+public:
+  mullion::dxbc::ShaderInfo shader_info;
+  mullion::air::FunctionSignatureBuilder func_signature;
+  std::vector<std::unique_ptr<BasicBlock>> bbs;
+  std::vector<std::function<void(SignatureContext &)>> signature_handlers;
+  microsoft::D3D10_SB_TOKENIZED_PROGRAM_TYPE shader_type;
+  /* for domain shader, it refers to patch constant input count */
+  uint32_t max_input_register = 0;
+  uint32_t max_output_register = 0;
+  uint32_t pso_valid_output_reg_mask = 0;
+  uint32_t max_patch_constant_output_register = 0;
+  std::vector<MTL_SM50_SHADER_ARGUMENT> args_reflection_cbuffer;
+  std::vector<MTL_SM50_SHADER_ARGUMENT> args_reflection;
+  uint32_t threadgroup_size[3] = {0};
+  // a compute shader with a loop that reads globally coherent memory: its threadgroups wait for one another, and its
+  // dispatch comes in parts (MTL_SHADER_REFLECTION::GroupsWorkTogether), each part's groups numbered from the
+  // stage-in grid's origin
+  bool groups_work_together = false;
+  // a shader with 64-bit atomics on resources that take locks, which wait for the threadgroups that hold them: its
+  // dispatch comes in parts too (MTL_SHADER_REFLECTION::DeviceAtomics64), but where each is a `native_extreme`
+  // (device_atomics64_native) on a GPU that has those
+  bool device_atomics64 = false;
+  bool device_atomics64_native = true;
+  bool reads_dispatch_position = false;
+  uint32_t input_control_point_count = ~0u;
+  uint32_t output_control_point_count = ~0u;
+  microsoft::D3D11_SB_TESSELLATOR_PARTITIONING tessellation_partition = {};
+  float max_tesselation_factor = 64.0f;
+  microsoft::D3D11_SB_TESSELLATOR_OUTPUT_PRIMITIVE tessellator_output_primitive = {};
+  microsoft::D3D11_SB_TESSELLATOR_DOMAIN tessellation_domain = {};
+  std::vector<PatchConstantScalarInfo> patch_constant_scalars;
+  uint32_t hull_maximum_threads_per_patch = 0;
+  microsoft::D3D10_SB_PRIMITIVE gs_input_primitive = {};
   microsoft::D3D10_SB_PRIMITIVE_TOPOLOGY gs_output_topology = {};
   uint32_t gs_max_vertex_output = 0;
   uint32_t gs_instance_count = 1;
+  // a geometry shader's streams (D3D11.3 13.5): the output declarations after a dcl_stream are that stream's, matched
+  // against its output signature (select_gs_stream). the shader's own outputs, with the mesh outputs of
+  // func_signature, are those of the stream whose declarations are being read, and stream 0's once reading is over;
+  // the other streams keep theirs here, their mesh outputs in `mesh`
+  struct GeometryStream : StageOutputs {
+    air::FunctionSignatureBuilder mesh;
+    bool declared = false;
+  };
+  std::array<GeometryStream, 4> gs_streams;
+  uint32_t gs_output_stream = 0;
+  // whether rasterized stream `stream` has outputs of its own, not stream 0's: a DXIL shader has all its outputs in
+  // stream 0
+  bool gs_stream_declared(uint32_t stream) const {
+    return stream && stream < gs_streams.size() && gs_streams[stream].declared;
+  }
+  // the outputs the mesh function writes for rasterized stream `stream`, which the pixel shader reads
+  const StageOutputs &gs_stream_outputs(uint32_t stream) const {
+    if (gs_stream_declared(stream))
+      return gs_streams[stream];
+    return *this;
+  }
+  // and func_signature with their mesh outputs
+  air::FunctionSignatureBuilder gs_stream_signature(uint32_t stream) const {
+    auto signature = func_signature;
+    if (gs_stream_declared(stream)) {
+      auto mesh = gs_streams[stream].mesh;
+      signature.SwapMeshOutputs(mesh);
+    }
+    return signature;
+  }
   uint32_t ps_has_coverage_output = 0;
   uint32_t ps_has_coverage_input = 0;
   // the pixel shader's input registers it takes flat, and those it interpolates without perspective
@@ -725,6 +759,9 @@ void handle_signature(
   microsoft::D3D10ShaderBinary::CInstruction &Inst, SM50ShaderInternal *sm50_shader,
   uint32_t phase
 );
+
+// a geometry shader's dcl_stream: the output declarations after it are `stream`'s (SM50ShaderInternal::gs_streams)
+void select_gs_stream(SM50ShaderInternal *sm50_shader, microsoft::CSignatureParser5 &outputParser, uint32_t stream);
 
 // a pixel shader's SV_Barycentrics input element, of interpolation `mode`; `evaluated` when the shader also evaluates
 // it at other places (EvaluateAttribute*)
@@ -1035,12 +1072,12 @@ void conservative_varyings(
 void define_conservative_varyings(
     air::FunctionSignatureBuilder &signature, uint32_t at, bool barycentrics, bool window = true
 );
-// the output registers (`output`, int4s) of the triangle's point `u`, from the corners' (`corner`): blended as the
-// pixel shader interpolates them (over w, or in the window), the position the triangle's, flat and integer ones their
-// own corner's, or `flat_corner`'s where the point is no corner (a diamond line's)
+// the output registers (`output`, `registers` int4s) of the triangle's point `u`, from the corners' (`corner`): blended
+// as the pixel shader interpolates them (over w, or in the window), the position the triangle's, flat and integer ones
+// their own corner's, or `flat_corner`'s where the point is no corner (a diamond line's)
 void conservative_point(
-    llvm::IRBuilder<> &builder, air::AirType &types, const ConservativeTriangle &triangle, uint32_t u, const SM50ShaderInternal &stage,
-    uint32_t position_reg, uint32_t flat_inputs, uint32_t noperspective_inputs,
+    llvm::IRBuilder<> &builder, air::AirType &types, const ConservativeTriangle &triangle, uint32_t u, const StageOutputs &stage,
+    uint32_t registers, uint32_t position_reg, uint32_t flat_inputs, uint32_t noperspective_inputs,
     const std::function<pvalue(uint32_t corner, uint32_t reg)> &corner, pvalue output, uint32_t flat_corner = ~0u
 );
 

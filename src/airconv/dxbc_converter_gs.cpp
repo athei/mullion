@@ -670,13 +670,13 @@ define_conservative_varyings(air::FunctionSignatureBuilder &signature, uint32_t 
 
 void
 conservative_point(
-    llvm::IRBuilder<> &builder, air::AirType &types, const ConservativeTriangle &triangle, uint32_t u, const SM50ShaderInternal &stage,
-    uint32_t position_reg, uint32_t flat_inputs, uint32_t noperspective_inputs,
+    llvm::IRBuilder<> &builder, air::AirType &types, const ConservativeTriangle &triangle, uint32_t u, const StageOutputs &stage,
+    uint32_t registers, uint32_t position_reg, uint32_t flat_inputs, uint32_t noperspective_inputs,
     const std::function<pvalue(uint32_t corner, uint32_t reg)> &corner, pvalue output, uint32_t flat_corner
 ) {
-  auto registers_type = llvm::ArrayType::get(types._int4, stage.max_output_register);
+  auto registers_type = llvm::ArrayType::get(types._int4, registers);
   auto real = [&](pvalue bits) { return builder.CreateBitCast(bits, types._float); };
-  for (uint32_t reg = 0; reg < stage.max_output_register; reg++) {
+  for (uint32_t reg = 0; reg < registers; reg++) {
     auto component_types = stage.register_types(reg, RegisterComponentType::Float);
     pvalue corners[3];
     for (uint32_t k = 0; k < 3; k++)
@@ -999,7 +999,6 @@ convert_dxbc_geometry_shader(
     SM50ShaderInternal *pShaderInternal, const char *name, SM50ShaderInternal *pVertexStage, llvm::LLVMContext &context,
     llvm::Module &module, SM50_SHADER_COMPILATION_ARGUMENT_DATA *pArgs, SM50ShaderInternal *pHullStage
 ) {
-  auto func_signature = pShaderInternal->func_signature; // copy
   auto shader_info = &(pShaderInternal->shader_info);
 
   bool is_strip = false;
@@ -1012,6 +1011,10 @@ convert_dxbc_geometry_shader(
   SM50_SHADER_STREAM_OUTPUT_DATA *so = nullptr;
   args_get_data<SM50_SHADER_STREAM_OUTPUT, SM50_SHADER_STREAM_OUTPUT_DATA>(pArgs, &so);
   uint32_t rasterized_stream = so ? so->rasterized_stream : 0;
+  // the mesh has the rasterized stream's outputs, which the pixel shader reads: Metal refuses a pipeline whose fragment
+  // function reads what its mesh function does not write
+  auto &stream_outputs = pShaderInternal->gs_stream_outputs(rasterized_stream);
+  auto func_signature = pShaderInternal->gs_stream_signature(rasterized_stream); // copy
   SM50_SHADER_METAL_VERSION metal_version = SM50_SHADER_METAL_310;
   SM50_SHADER_FLAG shader_flags = {};
   SM50_SHADER_COMMON_DATA *sm50_common = nullptr;
@@ -1055,7 +1058,7 @@ convert_dxbc_geometry_shader(
         p(domain_ctx);
   }
   uint32_t view_idx = DefineViewInstance(func_signature, pArgs);
-  auto gs_output_handlers = pShaderInternal->mesh_handlers(func_signature, view_idx != ~0u);
+  auto gs_output_handlers = stream_outputs.mesh_handlers(func_signature, view_idx != ~0u);
 
   auto binding_map = rootsig ? setup_binding_rootsig(
                                    shader_info, func_signature, module, D3D10_SB_GEOMETRY_SHADER, rootsig->bytecode,
@@ -1171,15 +1174,15 @@ convert_dxbc_geometry_shader(
 
   // the clip distances, or as varyings after the stage's own
   bool clip_varyings = pso_data && pso_data->clip_distance_varyings;
-  uint32_t clip_data = pShaderInternal->num_mesh_vertex_data;
-  for (uint32_t i = 0; clip_varyings && i < pShaderInternal->clip_distance_scalars.size(); i++)
+  uint32_t clip_data = stream_outputs.num_mesh_vertex_data;
+  for (uint32_t i = 0; clip_varyings && i < stream_outputs.clip_distance_scalars.size(); i++)
     func_signature.DefineMeshVertexOutput(
         air::OutputMeshData{.user = clip_varying_name(i), .type = air::msl_float, .index = clip_data + i}
     );
   // a diamond line is clipped by them in the mesh stage
-  if (!clip_varyings && pShaderInternal->clip_distance_scalars.size() > 0 && !diamonds) {
+  if (!clip_varyings && stream_outputs.clip_distance_scalars.size() > 0 && !diamonds) {
     func_signature.DefineMeshVertexOutput(
-        air::OutputClipDistance{.count = pShaderInternal->clip_distance_scalars.size()}
+        air::OutputClipDistance{.count = stream_outputs.clip_distance_scalars.size()}
     );
   }
   // Metal's points have a size to be given, Direct3D's are a pixel wide (D3D11.3 3.4.6)
@@ -1188,12 +1191,12 @@ convert_dxbc_geometry_shader(
   // Metal culls by primitive, where Direct3D discards one whose vertices are all behind a cull distance (15.4.2), and
   // a conservative rasterizer or a diamond line one that its clipping leaves nothing of; a primitive of its own is
   // culled by the distances where it is made
-  bool culls = pShaderInternal->cull_distance_scalars.size() || own_primitives;
+  bool culls = stream_outputs.cull_distance_scalars.size() || own_primitives;
   // and the primitives a packed invocation leaves are culled
   if (culls || packed)
     func_signature.DefineMeshPrimitiveOutput(air::OutputPrimitiveCulled{});
   // and the viewports, and the window coordinates the pixel shader tests against
-  uint32_t viewports_idx = 0, conservative_at = pShaderInternal->num_mesh_vertex_data;
+  uint32_t viewports_idx = 0, conservative_at = stream_outputs.num_mesh_vertex_data;
   if (own_primitives)
     viewports_idx = func_signature.DefineInput(air::ArgumentBindingBuffer{
         .buffer_size = {},
@@ -1208,7 +1211,7 @@ convert_dxbc_geometry_shader(
   if (conservative || diamonds)
     define_conservative_varyings(func_signature, conservative_at, barycentrics);
   // the bias after the varyings and clip distances
-  uint32_t bias_at = clip_data + (clip_varyings ? pShaderInternal->clip_distance_scalars.size() : 0);
+  uint32_t bias_at = clip_data + (clip_varyings ? stream_outputs.clip_distance_scalars.size() : 0);
   if (biased)
     func_signature.DefineMeshVertexOutput(air::OutputMeshData{.user = depth_bias_varying, .type = air::msl_float, .index = bias_at});
 
@@ -1290,7 +1293,7 @@ convert_dxbc_geometry_shader(
   resource_map.mesh = mesh_ptr;
 
   auto emit_clip_distances = [&](llvm::Value *vertex) {
-    for (auto x : llvm::enumerate(pShaderInternal->clip_distance_scalars)) {
+    for (auto x : llvm::enumerate(stream_outputs.clip_distance_scalars)) {
       if (x.value().reg >= max_output_register)
         continue;
       auto src_ptr = builder.CreateGEP(
@@ -1327,7 +1330,7 @@ convert_dxbc_geometry_shader(
       return nullptr;
     }
     llvm::Value *mine = zero_const;
-    for (auto distance : llvm::enumerate(pShaderInternal->cull_distance_scalars)) {
+    for (auto distance : llvm::enumerate(stream_outputs.cull_distance_scalars)) {
       auto value = builder.CreateLoad(
           types._float, builder.CreateGEP(
                             llvm::ArrayType::get(types._float4, max_output_register), resource_map.output.ptr_float4,
@@ -1515,7 +1518,7 @@ convert_dxbc_geometry_shader(
       emitted = builder.CreateAlloca(types._int);
     }
     builder.CreateStore(zero_const, emitted);
-    for (auto &element : pShaderInternal->output_signature) {
+    for (auto &element : stream_outputs.output_signature) {
       if (element.systemValue() == D3D10_SB_NAME_POSITION)
         position_reg = element.reg();
       if (element.systemValue() == D3D10_SB_NAME_VIEWPORT_ARRAY_INDEX)
@@ -1573,7 +1576,7 @@ convert_dxbc_geometry_shader(
       auto corner = [&](uint32_t k, uint32_t reg) { return builder.CreateLoad(types._int4, ring_at(slot[k], reg)); };
       // culled by a distance all its corners are behind (15.4.2)
       pvalue behind = builder.getFalse();
-      for (auto &distance : pShaderInternal->cull_distance_scalars) {
+      for (auto &distance : stream_outputs.cull_distance_scalars) {
         pvalue all = builder.getTrue();
         for (uint32_t k = 0; k < per_primitive; k++)
           all = builder.CreateAnd(all, builder.CreateFCmpULT(real(builder.CreateExtractElement(corner(k, distance.reg), uint64_t(distance.component))), llvm::ConstantFP::get(types._float, 0)));
@@ -1601,7 +1604,7 @@ convert_dxbc_geometry_shader(
         // the line, or the triangle's edges, as quadrilaterals of two triangles each (diamond_lines), clipped by the
         // clip distances there
         std::vector<std::array<pvalue, 3>> distances;
-        for (auto &d : pShaderInternal->clip_distance_scalars) {
+        for (auto &d : stream_outputs.clip_distance_scalars) {
           auto &values = distances.emplace_back();
           for (uint32_t k = 0; k < 3; k++)
             values[k] = k < per_primitive ? real(builder.CreateExtractElement(corner(k, d.reg), uint64_t(d.component))) : nullptr;
@@ -1615,8 +1618,8 @@ convert_dxbc_geometry_shader(
           for (uint32_t u = 0; u < 4; u++) {
             // flat inputs are the primitive's first corner's (D3D11.3 8.14)
             conservative_point(
-                builder, types, lines[e], u, *pShaderInternal, position_reg, flat_inputs, noperspective_inputs, corner,
-                resource_map.output.ptr_int4, 0
+                builder, types, lines[e], u, stream_outputs, max_output_register, position_reg, flat_inputs,
+                noperspective_inputs, corner, resource_map.output.ptr_int4, 0
             );
             auto vertex = builder.CreateAdd(vertex_base, builder.getInt32(u));
             MeshOutputContext gs_out_ctx{vertex, builder.CreateAdd(primitive_base, builder.getInt32(u / 2))};
@@ -1649,7 +1652,8 @@ convert_dxbc_geometry_shader(
       auto vertex_base = builder.CreateMul(primitive, builder.getInt32(3));
       for (uint32_t u = 0; u < 3; u++) {
         conservative_point(
-            builder, types, triangle, u, *pShaderInternal, position_reg, flat_inputs, noperspective_inputs,
+            builder, types, triangle, u, stream_outputs, max_output_register, position_reg, flat_inputs,
+            noperspective_inputs,
             [&](uint32_t k, uint32_t reg) { return builder.CreateLoad(types._int4, ring_at(slot[k], reg)); },
             resource_map.output.ptr_int4
         );
@@ -1663,7 +1667,7 @@ convert_dxbc_geometry_shader(
       }
       // culled by a distance all three corners are behind, or by clipping
       pvalue culled = triangle.culled;
-      for (auto &distance : pShaderInternal->cull_distance_scalars) {
+      for (auto &distance : stream_outputs.cull_distance_scalars) {
         pvalue behind = builder.getTrue();
         for (uint32_t k = 0; k < 3; k++) {
           auto value = builder.CreateExtractElement(builder.CreateLoad(types._int4, ring_at(slot[k], distance.reg)), uint64_t(distance.component));
