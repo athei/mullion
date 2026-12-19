@@ -356,17 +356,19 @@ public:
       HRESULT hr = swapchain_factory->CreateSwapChain(this, hWnd, &desc, &fsDesc, &chain);
       if (FAILED(hr))
         return hr;
+      // hr stays the creation's: DXGI_STATUS_OCCLUDED for a fullscreen chain made windowed
       if (hWnd) {
         Com<IMTLDXGISwapChain> owned;
-        if (FAILED(hr = chain->QueryInterface(IID_PPV_ARGS(&owned))))
-          return hr;
-        if (window && FAILED(hr = owned->SetWindowReservation(window.ptr())))
-          return hr;
+        HRESULT step;
+        if (FAILED(step = chain->QueryInterface(IID_PPV_ARGS(&owned))))
+          return step;
+        if (window && FAILED(step = owned->SetWindowReservation(window.ptr())))
+          return step;
         auto hook = Com<SwapChainWindowHook>::transfer(
             new SwapChainWindowHook(hWnd, this, owned.ptr())
         );
-        if (FAILED(hr = owned->SetWindowHook(hook.ptr())))
-          return hr;
+        if (FAILED(step = owned->SetWindowHook(hook.ptr())))
+          return step;
       }
       *ppSwapChain = chain.takeOwnership();
       return hr;

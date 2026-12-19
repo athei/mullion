@@ -540,11 +540,18 @@ CreateSwapChain(
     return hr;
   if (pFullscreenDesc && !pFullscreenDesc->Windowed) {
     hr = swapchain->SetFullscreenState(TRUE, nullptr);
-    if (FAILED(hr))
-      return hr;
+    if (FAILED(hr)) {
+      HRESULT restore_hr = swapchain->SetFullscreenState(FALSE, nullptr);
+      if (FAILED(restore_hr))
+        return restore_hr;
+      if (hr != DXGI_ERROR_NOT_CURRENTLY_AVAILABLE)
+        return hr;
+      // fullscreen unavailable at creation returns a windowed swap chain (IDXGIFactory::CreateSwapChain, Remarks)
+      hr = DXGI_STATUS_OCCLUDED;
+    }
   }
   *ppSwapChain = swapchain.takeOwnership();
-  return S_OK;
+  return hr;
 };
 
 } // namespace mullion
