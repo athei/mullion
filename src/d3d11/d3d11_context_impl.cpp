@@ -543,7 +543,8 @@ public:
     if (operation.skipped)
       return;
 
-    ClearUnorderedAccessViewUint(static_cast<D3D11UnorderedAccessView *>(pUnorderedAccessView), Values);
+    if (pUnorderedAccessView)
+      ClearUnorderedAccessViewUint(static_cast<D3D11UnorderedAccessView *>(pUnorderedAccessView), Values);
   }
 
   // clears a texture unordered access view whole, by its dimension, with float or integer values
@@ -663,7 +664,8 @@ public:
     if (operation.skipped)
       return;
 
-    ClearUnorderedAccessViewFloat(static_cast<D3D11UnorderedAccessView *>(pUnorderedAccessView), Values);
+    if (pUnorderedAccessView)
+      ClearUnorderedAccessViewFloat(static_cast<D3D11UnorderedAccessView *>(pUnorderedAccessView), Values);
   }
 
   void
