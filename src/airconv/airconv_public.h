@@ -352,6 +352,8 @@ struct SM50_SHADER_MESH_SHADER_DATA {
   void *next;
   enum SM50_SHADER_COMPILATION_ARGUMENT_TYPE type;
   const void *pixel_shader_bytecode;
+  /* the bytes readable there */
+  uint32_t pixel_shader_bytecode_length;
   /* conservative rasterization of the mesh shader's triangles (as SM50_SHADER_PSO_GEOMETRY_SHADER_DATA's): a D3D
      group's mesh is made by `slices` Metal mesh threadgroups, each growing `triangles` of its triangles
      (MTL_SHADER_REFLECTION's MeshConservativeTriangles). with an amplification shader

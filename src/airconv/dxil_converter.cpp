@@ -5376,7 +5376,8 @@ convert_dxil_mesh_stage(
   CSignatureParser pixel_inputs;
   const D3D11_SIGNATURE_PARAMETER *pixel_params = nullptr;
   uint32_t pixel_count = 0;
-  if (link && link->pixel_shader_bytecode && SUCCEEDED(DXBCGetInputSignature(link->pixel_shader_bytecode, &pixel_inputs)))
+  if (link && link->pixel_shader_bytecode &&
+      SUCCEEDED(DXBCGetInputSignature(link->pixel_shader_bytecode, link->pixel_shader_bytecode_length, &pixel_inputs)))
     pixel_count = pixel_inputs.GetParameters(&pixel_params);
 
   io_binding_map resource_map;

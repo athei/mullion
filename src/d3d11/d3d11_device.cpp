@@ -599,7 +599,7 @@ public:
       return E_INVALIDARG;
 
     return pipeline_cache_->AddInputLayout(
-        pShaderBytecodeWithInputSignature, pInputElementDescs, NumElements,
+        pShaderBytecodeWithInputSignature, BytecodeLength, pInputElementDescs, NumElements,
         (IMTLD3D11InputLayout **)ppInputLayout);
   }
 

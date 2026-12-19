@@ -693,11 +693,11 @@ public:
       if (!a.root || !b.root)
         return false;
       const void *first, *second;
-      static_cast<MTLD3D12RootSignature *>(a.root)->GetBlob(&first);
-      static_cast<MTLD3D12RootSignature *>(b.root)->GetBlob(&second);
+      UINT length = static_cast<MTLD3D12RootSignature *>(a.root)->GetBlob(&first);
+      UINT other_length = static_cast<MTLD3D12RootSignature *>(b.root)->GetBlob(&second);
       UINT size, other_size;
-      return SUCCEEDED(microsoft::DXBCGetRootSignature(first, &first, &size)) &&
-             SUCCEEDED(microsoft::DXBCGetRootSignature(second, &second, &other_size)) && size == other_size &&
+      return SUCCEEDED(microsoft::DXBCGetRootSignature(first, length, &first, &size)) &&
+             SUCCEEDED(microsoft::DXBCGetRootSignature(second, other_length, &second, &other_size)) && size == other_size &&
              !memcmp(first, second, size);
     };
     bool failed = false;
