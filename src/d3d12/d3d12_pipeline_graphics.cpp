@@ -232,6 +232,157 @@ VertexShaderVaryings(const D3D12_SHADER_BYTECODE &VS) {
   return 4 * std::popcount(registers);
 }
 
+// the stages of a pipeline whose signatures link, in the pipeline's order
+enum class LinkedStage { Mesh, Vertex, Hull, Domain, Geometry, Pixel };
+
+// a system value a stage makes itself when the stage before it does not give it; a pixel shader's primitive ID comes
+// from a geometry or mesh shader before it (vkd3d-proton's test_shader_io_mismatch, which runs on Windows)
+static bool
+GeneratedInput(microsoft::D3D10_SB_NAME name, LinkedStage before, LinkedStage stage) {
+  using namespace microsoft;
+  switch (name) {
+  case D3D10_SB_NAME_PRIMITIVE_ID:
+    return stage == LinkedStage::Hull || stage == LinkedStage::Domain || stage == LinkedStage::Geometry ||
+           (stage == LinkedStage::Pixel && before != LinkedStage::Geometry && before != LinkedStage::Mesh);
+  case D3D10_SB_NAME_IS_FRONT_FACE:
+  case D3D10_SB_NAME_SAMPLE_INDEX:
+  case D3D12_SB_NAME_BARYCENTRICS:
+  case D3D12_SB_NAME_SHADINGRATE:
+    return stage == LinkedStage::Pixel;
+  default:
+    return false;
+  }
+}
+
+// whether a stage's inputs link to the outputs of the stage before it: each input has an output of its semantic, unless
+// the stage generates it, in the same register, of the same component type and minimum precision, with every component
+// the input declares. a domain shader takes the components of each hull shader output exactly, and every output.
+// interpolation modes are not compared (vkd3d-proton's test_shader_io_mismatch, which runs on Windows)
+static bool
+LinkSignature(
+    const microsoft::CSignatureParser &outputs, const microsoft::CSignatureParser &inputs, LinkedStage before,
+    LinkedStage stage
+) {
+  using namespace microsoft;
+  const D3D11_SIGNATURE_PARAMETER *in, *out;
+  uint32_t in_count = inputs.GetParameters(&in), out_count = outputs.GetParameters(&out);
+  bool exact = stage == LinkedStage::Domain;
+  for (uint32_t i = 0; i < in_count; i++) {
+    D3D11_SIGNATURE_PARAMETER *given;
+    if (FAILED(outputs.FindParameter(in[i].SemanticName, in[i].SemanticIndex, &given))) {
+      if (GeneratedInput(in[i].SystemValue, before, stage))
+        continue;
+      WARN("LinkSignature: no output for input ", in[i].SemanticName, in[i].SemanticIndex);
+      return false;
+    }
+    uint32_t declared = in[i].Mask & 0xf, written = given->Mask & 0xf;
+    if (given->Register != in[i].Register || given->ComponentType != in[i].ComponentType ||
+        given->MinPrecision != in[i].MinPrecision || (exact ? declared != written : (declared & ~written))) {
+      WARN(
+          "LinkSignature: input ", in[i].SemanticName, in[i].SemanticIndex, " in register ", in[i].Register, " mask ",
+          declared, " type ", in[i].ComponentType, " precision ", in[i].MinPrecision, ", output in register ",
+          given->Register, " mask ", written, " type ", given->ComponentType, " precision ", given->MinPrecision
+      );
+      return false;
+    }
+  }
+  for (uint32_t i = 0; exact && i < out_count; i++)
+    if (FAILED(inputs.FindParameter(out[i].SemanticName, out[i].SemanticIndex, nullptr))) {
+      WARN("LinkSignature: the domain shader takes no ", out[i].SemanticName, out[i].SemanticIndex);
+      return false;
+    }
+  return true;
+}
+
+// whether a pixel shader's inputs link to a mesh shader's vertex and primitive outputs, which link by semantic alone:
+// each input has an output of its semantic, unless the pixel shader generates it, of the same component type, minimum
+// precision and number of components (vkd3d-proton's test_shader_io_mismatch, which runs on Windows)
+static bool
+LinkMeshSignature(
+    const microsoft::CSignatureParser &vertices, const microsoft::CSignatureParser &primitives,
+    const microsoft::CSignatureParser &inputs
+) {
+  using namespace microsoft;
+  const D3D11_SIGNATURE_PARAMETER *in;
+  uint32_t in_count = inputs.GetParameters(&in);
+  for (uint32_t i = 0; i < in_count; i++) {
+    D3D11_SIGNATURE_PARAMETER *given;
+    if (FAILED(vertices.FindParameter(in[i].SemanticName, in[i].SemanticIndex, &given)) &&
+        FAILED(primitives.FindParameter(in[i].SemanticName, in[i].SemanticIndex, &given))) {
+      if (GeneratedInput(in[i].SystemValue, LinkedStage::Mesh, LinkedStage::Pixel))
+        continue;
+      WARN("LinkMeshSignature: no output for input ", in[i].SemanticName, in[i].SemanticIndex);
+      return false;
+    }
+    if (given->ComponentType != in[i].ComponentType || given->MinPrecision != in[i].MinPrecision ||
+        std::popcount(uint32_t(in[i].Mask & 0xf)) != std::popcount(uint32_t(given->Mask & 0xf))) {
+      WARN(
+          "LinkMeshSignature: input ", in[i].SemanticName, in[i].SemanticIndex, " mask ", in[i].Mask & 0xf, " type ",
+          in[i].ComponentType, " precision ", in[i].MinPrecision, ", output mask ", given->Mask & 0xf, " type ",
+          given->ComponentType, " precision ", given->MinPrecision
+      );
+      return false;
+    }
+  }
+  return true;
+}
+
+// whether a mesh shader's container has primitive outputs to read: one without the part (or with an empty one) has
+// none, which links as an empty signature
+static bool
+HasPrimitiveSignature(const D3D12_SHADER_BYTECODE &code) {
+  microsoft::CDXBCParser parser;
+  if (FAILED(parser.ReadDXBCWithinLength(code.pShaderBytecode, code.BytecodeLength)))
+    return true;
+  auto part = parser.FindNextMatchingBlob(microsoft::DXBC_PatchConstantSignature11_1);
+  return part != DXBC_BLOB_NOT_FOUND && parser.GetBlobSize(part);
+}
+
+// whether each stage's input signature links to the output signature of the stage before it, which D3D12 checks when
+// it makes a pipeline. a hull shader's patch constant outputs link to the domain shader's patch constant inputs, and
+// the stage after a geometry shader takes its stream 0 whatever stream is rasterized. a signature the parser cannot
+// read is not compared
+static bool
+LinkStages(const D3D12_GRAPHICS_PIPELINE_STATE_DESC *pDesc, D3D12_SHADER_BYTECODE MS) {
+  using namespace microsoft;
+  const std::pair<D3D12_SHADER_BYTECODE, LinkedStage> stages[] = {
+      {MS, LinkedStage::Mesh},          {pDesc->VS, LinkedStage::Vertex},   {pDesc->HS, LinkedStage::Hull},
+      {pDesc->DS, LinkedStage::Domain}, {pDesc->GS, LinkedStage::Geometry}, {pDesc->PS, LinkedStage::Pixel}
+  };
+  // the stage before's outputs, and a hull shader's patch constant or a mesh shader's primitive outputs
+  CSignatureParser5 outputs;
+  CSignatureParser patch;
+  bool read_outputs = false, read_patch = false;
+  auto before = LinkedStage::Vertex;
+  // stream output that rasterizes no stream runs no pixel shader, so its pixel shader links to nothing (vkd3d-proton's
+  // test_shader_io_mismatch, so_tests)
+  bool rasterized =
+      !pDesc->StreamOutput.NumEntries || pDesc->StreamOutput.RasterizedStream != D3D12_SO_NO_RASTERIZED_STREAM;
+  for (auto &[code, stage] : stages) {
+    if (!code.pShaderBytecode || (stage == LinkedStage::Pixel && !rasterized))
+      continue;
+    if (stage == LinkedStage::Domain) {
+      CSignatureParser inputs;
+      if (read_patch && SUCCEEDED(DXBCGetPatchConstantSignature(code.pShaderBytecode, code.BytecodeLength, &inputs)) &&
+          !LinkSignature(patch, inputs, before, stage))
+        return false;
+    }
+    if (stage != LinkedStage::Vertex && stage != LinkedStage::Mesh) {
+      CSignatureParser inputs;
+      if (read_outputs && SUCCEEDED(DXBCGetInputSignature(code.pShaderBytecode, code.BytecodeLength, &inputs)) &&
+          (MS.pShaderBytecode ? read_patch && !LinkMeshSignature(*outputs.Signature(0), patch, inputs)
+                              : !LinkSignature(*outputs.Signature(0), inputs, before, stage)))
+        return false;
+    }
+    read_outputs = SUCCEEDED(DXBCGetOutputSignature(code.pShaderBytecode, code.BytecodeLength, &outputs));
+    if (stage == LinkedStage::Hull || stage == LinkedStage::Mesh)
+      read_patch = SUCCEEDED(DXBCGetPatchConstantSignature(code.pShaderBytecode, code.BytecodeLength, &patch)) ||
+                   (stage == LinkedStage::Mesh && !HasPrimitiveSignature(code));
+    before = stage;
+  }
+  return true;
+}
+
 HRESULT
 ExtractMTLInputLayoutElements(
     MTLD3D12Device *device, const void *pShaderBytecodeWithInputSignature, SIZE_T BytecodeLength,
@@ -1508,6 +1659,8 @@ public:
       ERR("no vertex shader");
       return E_INVALIDARG;
     }
+    if (!LinkStages(pDesc, MS))
+      return FAIL(E_INVALIDARG);
 
     HRESULT hr;
 
