@@ -223,12 +223,14 @@ CreateMTLTextureDescriptorInternal(
       return E_INVALIDARG;
   }
 
+  // a shared texture has exactly one of the two sharing types, also with an NT handle, and is no dynamic one; an NT
+  // handle is no staging texture's (Wine's test_shared_resource). below feature level 10_0 only BGRA8 is shared:
+  // Windows refuses RGBA8 there (Wine's test_shared_resource, 10Level9 ID3D11Device::CreateTexture2D)
   auto shared_flag = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
-  // 10Level9 ID3D11Device::CreateTexture2D excludes shared RGBA8 textures below feature level 10_0.
-  if ((MiscFlags & shared_flag) == shared_flag ||
-      ((MiscFlags & D3D11_RESOURCE_MISC_SHARED_NTHANDLE) && !(MiscFlags & shared_flag)) ||
-      ((MiscFlags & shared_flag) && pDevice->GetFeatureLevel() < D3D_FEATURE_LEVEL_10_0 &&
-       (Format == DXGI_FORMAT_R8G8B8A8_UNORM || Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)))
+  if ((MiscFlags & (shared_flag | D3D11_RESOURCE_MISC_SHARED_NTHANDLE)) &&
+      ((MiscFlags & shared_flag) == shared_flag || !(MiscFlags & shared_flag) || Usage == D3D11_USAGE_DYNAMIC ||
+       ((MiscFlags & D3D11_RESOURCE_MISC_SHARED_NTHANDLE) && Usage == D3D11_USAGE_STAGING) ||
+       (pDevice->GetFeatureLevel() < D3D_FEATURE_LEVEL_10_0 && Format != DXGI_FORMAT_B8G8R8A8_UNORM)))
     return E_INVALIDARG;
 
   if (BindFlags & D3D11_BIND_DEPTH_STENCIL) {
