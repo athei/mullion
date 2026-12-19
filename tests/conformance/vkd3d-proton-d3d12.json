@@ -1804,13 +1804,13 @@
  },
  "test_undefined_typed_read_structured_raw_dxbc": {
   "verdict": "failed",
-  "failed": 508,
-  "first": "test_undefined_typed_read_structured_raw_dxbc:1428: Test failed: output 0, index 12, expected (16, 16, 16, 16), got (0, 0, 0, 0)"
+  "failed": 416,
+  "first": "test_undefined_typed_read_structured_raw_dxbc:1435: Test failed: output 0, index 12, expected (16, 16, 16, 16), got (0, 0, 0, 0)"
  },
  "test_undefined_typed_read_structured_raw_dxil": {
   "verdict": "failed",
-  "failed": 508,
-  "first": "test_undefined_typed_read_structured_raw_dxil:1428: Test failed: output 0, index 12, expected (16, 16, 16, 16), got (0, 0, 0, 0)"
+  "failed": 416,
+  "first": "test_undefined_typed_read_structured_raw_dxil:1435: Test failed: output 0, index 12, expected (16, 16, 16, 16), got (0, 0, 0, 0)"
  },
  "test_uninit_root_parameters": {
   "verdict": "passed"

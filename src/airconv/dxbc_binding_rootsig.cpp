@@ -60,7 +60,8 @@ public:
   // SRV or UAV: the descriptor may be a typed view's, which games give to such slots (Hogwarts Legacy reads tile
   // lists written as RWBuffer<uint> through a typed R32_UINT view as StructuredBuffer<uint>), and drivers read it as
   // the memory it views: one is told by the upper half of its metadata, its element count where a byte length leaves
-  // 0, and read from the first byte it keeps in its last qword, 4 bytes an element
+  // 0, and read from the first byte it keeps in its last qword, to the end of its elements (as VKD3D-Proton bounds
+  // it; Direct3D leaves such access undefined), whose size its third qword says (SM50_TEXEL_BUFFER_TEXEL_SIZE)
   std::pair<llvm::Value *, llvm::Value *>
   GetBufferDescriptor(
       llvm::air::AIRBuilder &AIR, llvm::Value *Pointer, llvm::Value *Index, llvm::Type *HandleType, RangeId RangeId,
@@ -86,9 +87,21 @@ public:
         llvm::Type::getInt64Ty(AIR.getContext()),
         B.CreateGEP(TyBufferDescriptor, Pointer, {IdxDescriptor, AIR.getInt(3) /* a typed view's first byte */})
     );
+    auto Place = B.CreateLoad(
+        llvm::Type::getInt64Ty(AIR.getContext()),
+        B.CreateGEP(TyBufferDescriptor, Pointer, {IdxDescriptor, AIR.getInt(2) /* the buffer's address */})
+    );
+    // the element count without the bits that mark an unbound view and an R32G32B32 one, of three texels to an
+    // element. a byte length past 32 bits is clamped to what the metadata holds
+    auto Count = B.CreateAnd(
+        Elements, B.getInt64(~(SM50_TEXEL_BUFFER_METADATA_RGB32 | uint32_t(SM50_TEXTURE_METADATA_UNBOUND >> 32)))
+    );
+    auto RGB32 = B.CreateICmpNE(B.CreateAnd(Elements, B.getInt64(SM50_TEXEL_BUFFER_METADATA_RGB32)), B.getInt64(0));
+    auto Texels = B.CreateSelect(RGB32, B.CreateMul(Count, B.getInt64(3)), Count);
+    auto Bytes = B.CreateShl(Texels, B.CreateAnd(Place, B.getInt64(SM50_TEXEL_BUFFER_TEXEL_SIZE)));
+    auto Length = B.CreateSelect(B.CreateICmpUGT(Bytes, B.getInt64(UINT32_MAX)), B.getInt64(UINT32_MAX), Bytes);
     return {
-        B.CreateSelect(Typed, B.CreateIntToPtr(First, HandleType), Handle),
-        B.CreateSelect(Typed, B.CreateMul(Elements, B.getInt64(4)), Metadata)
+        B.CreateSelect(Typed, B.CreateIntToPtr(First, HandleType), Handle), B.CreateSelect(Typed, Length, Metadata)
     };
   }
 
