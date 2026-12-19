@@ -649,6 +649,12 @@ public:
   uint32_t DefineOutput(const FunctionOutput &output);
   uint32_t DefineMeshVertexOutput(const MeshVertexOutput &output);
   uint32_t DefineMeshPrimitiveOutput(const MeshPrimitiveOutput &output);
+  // trades the mesh outputs defined so far with `other`'s: a geometry shader's streams have their own
+  // (SM50ShaderInternal::gs_streams)
+  void SwapMeshOutputs(FunctionSignatureBuilder &other) {
+    std::swap(mesh_vertex_outputs, other.mesh_vertex_outputs);
+    std::swap(mesh_primitive_outputs, other.mesh_primitive_outputs);
+  }
   void UseEarlyFragmentTests() { early_fragment_tests = true; }
   // the inputs defined so far, by argument index, and the outputs
   const std::vector<FunctionInput> &Inputs() const { return inputs; }
