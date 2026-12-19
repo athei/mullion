@@ -134,12 +134,46 @@ MonitorState(HMONITOR monitor) {
   return ramp->second;
 }
 
+// gdi32's D3DKMT calls for output ownership, looked up as GetAdapterLuid (dxgi_adapter.cpp) looks up its own: a gdi32
+// without one of them fails TakeOwnership, and dxgi.dll still loads
+struct KmtOwnershipCalls {
+  NTSTATUS(WINAPI *open)(D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME *);
+  NTSTATUS(WINAPI *create)(D3DKMT_CREATEDEVICE *);
+  NTSTATUS(WINAPI *destroy)(const D3DKMT_DESTROYDEVICE *);
+  NTSTATUS(WINAPI *set_owner)(const D3DKMT_SETVIDPNSOURCEOWNER *);
+};
+
+static const KmtOwnershipCalls &
+KmtOwnership() {
+  static const KmtOwnershipCalls calls = [] {
+    KmtOwnershipCalls calls{};
+    if (auto gdi = GetModuleHandleA("gdi32.dll")) {
+      calls.open = reinterpret_cast<decltype(calls.open)>(GetProcAddress(gdi, "D3DKMTOpenAdapterFromGdiDisplayName"));
+      calls.create = reinterpret_cast<decltype(calls.create)>(GetProcAddress(gdi, "D3DKMTCreateDevice"));
+      calls.destroy = reinterpret_cast<decltype(calls.destroy)>(GetProcAddress(gdi, "D3DKMTDestroyDevice"));
+      calls.set_owner = reinterpret_cast<decltype(calls.set_owner)>(GetProcAddress(gdi, "D3DKMTSetVidPnSourceOwner"));
+    }
+    return calls;
+  }();
+  return calls;
+}
+
 class MTLDXGIOutputImpl : public MTLDXGIOutput {
 public:
   MTLDXGIOutputImpl(IMTLDXGIAdapter *adapter, HMONITOR monitor, DxgiOptions &options)
       : adapter_(adapter), monitor_(monitor), options_(options), monitor_state_(MonitorState(monitor)) {}
 
-  ~MTLDXGIOutputImpl() {}
+  ~MTLDXGIOutputImpl() {
+    // destroying the device releases its ownership
+    if (kmt_device_) {
+      D3DKMT_DESTROYDEVICE destroy = {};
+      destroy.hDevice = kmt_device_;
+      KmtOwnership().destroy(&destroy); // CreateKmtDevice made the device only with this call there
+      D3DKMT_CLOSEADAPTER close = {};
+      close.hAdapter = kmt_adapter_;
+      D3DKMTCloseAdapter(&close);
+    }
+  }
 
   const MullionGammaRamp *
   STDMETHODCALLTYPE
@@ -295,12 +329,46 @@ public:
   HRESULT
   STDMETHODCALLTYPE
   TakeOwnership(IUnknown *device, BOOL exclusive) final {
-    WARN("TakeOwnership: Stub");
-    return S_OK;
+    if (!device)
+      return FAIL(DXGI_ERROR_INVALID_CALL);
+
+    // the output owns its video present source through a D3DKMT device of its
+    // own, as in Wine's wined3d_output_take_ownership
+    if (!KmtOwnership().set_owner)
+      return E_NOINTERFACE; // as for STATUS_PROCEDURE_NOT_FOUND below
+    std::lock_guard<mullion::mutex> lock(kmt_mutex_);
+    if (!kmt_device_ && !CreateKmtDevice())
+      return E_FAIL;
+
+    D3DKMT_VIDPNSOURCEOWNER_TYPE type =
+        exclusive ? D3DKMT_VIDPNSOURCEOWNER_EXCLUSIVE : D3DKMT_VIDPNSOURCEOWNER_SHARED;
+    D3DKMT_SETVIDPNSOURCEOWNER owner = {};
+    owner.hDevice = kmt_device_;
+    owner.pType = &type;
+    owner.pVidPnSourceId = &vidpn_source_id_;
+    owner.VidPnSourceCount = 1;
+    switch (NTSTATUS status = KmtOwnership().set_owner(&owner)) {
+    case 0:
+      return S_OK;
+    case NTSTATUS(0xC01E0342): // STATUS_GRAPHICS_VIDPN_SOURCE_IN_USE
+      return DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
+    case NTSTATUS(0xC000000D): // STATUS_INVALID_PARAMETER
+      return E_INVALIDARG;
+    case NTSTATUS(0xC000007A): // STATUS_PROCEDURE_NOT_FOUND
+      return E_NOINTERFACE;
+    default:
+      WARN("TakeOwnership: D3DKMTSetVidPnSourceOwner failed with ", status);
+      return E_FAIL;
+    }
   }
 
   void STDMETHODCALLTYPE ReleaseOwnership() final {
-    WARN("ReleaseOwnership: Stub");
+    std::lock_guard<mullion::mutex> lock(kmt_mutex_);
+    if (!kmt_device_)
+      return;
+    D3DKMT_SETVIDPNSOURCEOWNER owner = {};
+    owner.hDevice = kmt_device_;
+    KmtOwnership().set_owner(&owner);
   }
 
   HRESULT
@@ -646,10 +714,42 @@ public:
   }
 
 private:
+  // the adapter of the output's GDI display name gives the video present
+  // source, and a device on it owns that source
+  bool CreateKmtDevice() {
+    auto &kmt = KmtOwnership();
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open = {};
+    if (!kmt.open || !kmt.create || !kmt.destroy || !wsi::getDisplayName(monitor_, open.DeviceName) ||
+        kmt.open(&open)) {
+      WARN("TakeOwnership: Failed to open the D3DKMT adapter of the output");
+      return false;
+    }
+    D3DKMT_CREATEDEVICE create = {};
+    create.hAdapter = open.hAdapter;
+    if (kmt.create(&create)) {
+      WARN("TakeOwnership: Failed to create a D3DKMT device");
+      D3DKMT_CLOSEADAPTER close = {};
+      close.hAdapter = open.hAdapter;
+      D3DKMTCloseAdapter(&close);
+      return false;
+    }
+    kmt_adapter_ = open.hAdapter;
+    kmt_device_ = create.hDevice;
+    vidpn_source_id_ = open.VidPnSourceId;
+    return true;
+  }
+
   Com<IMTLDXGIAdapter> adapter_ = nullptr;
   HMONITOR monitor_ = nullptr;
   DxgiOptions &options_;
   DXGIMonitorState &monitor_state_;
+  // made at the first TakeOwnership. ownership is this output object's, and
+  // EnumOutputs makes a new one each time where Wine keeps one per output;
+  // the owners are the process's own, so that matters only within it
+  mullion::mutex kmt_mutex_;
+  D3DKMT_HANDLE kmt_adapter_ = 0;
+  D3DKMT_HANDLE kmt_device_ = 0;
+  D3DDDI_VIDEO_PRESENT_SOURCE_ID vidpn_source_id_ = 0;
 };
 
 Com<IDXGIOutput> CreateOutput(IMTLDXGIAdapter *pAadapter, HMONITOR monitor, DxgiOptions &options) {
