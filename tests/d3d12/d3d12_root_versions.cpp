@@ -343,6 +343,13 @@ main(int argc, char **argv) {
   expect(config->AddRef() == 4 && config->Release() == 3, "configuration reference count is not the device's");
   second.Reset();
   auto configuration = config->GetDesc();
+  // the SDK version is the one of the core the device comes from, which it exports as Agility SDK cores do
+  auto core_version =
+      reinterpret_cast<const UINT *>(GetProcAddress(GetModuleHandleA("d3d12core.dll"), "D3D12SDKVersion"));
+  expect(
+      core_version && configuration.SDKVersion == *core_version, "SDK version %u, the core's %u",
+      configuration.SDKVersion, core_version ? *core_version : 0
+  );
   expect(configuration.SDKVersion >= D3D12_SDK_VERSION && configuration.Flags == D3D12_DEVICE_FLAG_NONE &&
              configuration.NumEnabledExperimentalFeatures == 0 && configuration.GpuBasedValidationFlags == 0,
          "configuration description differs");
