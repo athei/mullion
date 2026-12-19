@@ -519,6 +519,9 @@ public:
                                               void **ppAdapter) override {
     InitReturnPtr(ppAdapter);
 
+    if (ppAdapter == nullptr)
+      return FAIL(DXGI_ERROR_INVALID_CALL);
+
     Com<IDXGIAdapter1> adapter;
     for (UINT i = 0; SUCCEEDED(this->EnumAdapters1(i, &adapter)); i++) {
       DXGI_ADAPTER_DESC desc;
