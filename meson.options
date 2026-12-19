@@ -10,6 +10,9 @@ option('enable_tests', type : 'boolean', value : false)
 option('enable_nvapi', type : 'boolean', value : false)
 option('enable_nvngx', type : 'boolean', value : false)
 option('enable_d3d12', type : 'boolean', value : true)
+# with NVEXT on, dxgi.dll adds the certificate src/nvngx/signing signs nvngx.dll with to the prefix's Root store. off
+# for a distribution that signs nvngx.dll with a certificate of its own, which the prefix already trusts
+option('trust_ngx_certificate', type : 'boolean', value : true)
 # a d3dmetal-native source tree (https://github.com/utmapp/d3dmetal-native): tests/compare then also builds its cases
 # for macOS, to run on D3DMetal
 option('d3dmetal_native', type : 'string', value : '')

@@ -1,5 +1,7 @@
 #include "dxgi_interfaces.h"
+#ifndef MULLION_NO_NGX_CERTIFICATE
 #include "dxgi_ngx_certificate.h"
+#endif
 #include <wincrypt.h>
 #include "log/log.hpp"
 #include "util_env.hpp"
@@ -17,6 +19,7 @@ VendorExtension g_extension_enabled = VendorExtension::None;
 #ifdef _WIN32
 std::once_flag nvext_init;
 
+#ifndef MULLION_NO_NGX_CERTIFICATE
 // trusts the certificate Mullion's nvngx.dll is signed with, in the prefix's Root store (NGX loads only a core whose
 // signature chains to a trusted root). not in DllMain: opening Wine's Root store syncs it with the host's roots, once a
 // process, behind a semaphore other processes share, and crypt32 is loaded only for the processes that ask for NVEXT
@@ -37,6 +40,7 @@ static void TrustNGXCertificate() {
   }
   FreeLibrary(crypt32);
 }
+#endif
 
 // NVEXT is on with MULLION_ENABLE_NVEXT=1, or where the configuration shows the program an NVIDIA GPU
 // (dxgi.customVendorId = 10de), unless MULLION_ENABLE_NVEXT=0: a launcher that rewrites the environment it starts a
@@ -129,10 +133,12 @@ extern "C" BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason,
 
 void InitializeVendorExtension() {
 #ifdef _WIN32
-  static std::once_flag once;
   std::call_once(nvext_init, InitializeVendorExtensionNV);
+#ifndef MULLION_NO_NGX_CERTIFICATE
+  static std::once_flag once;
   if (g_extension_enabled == VendorExtension::Nvidia)
     std::call_once(once, TrustNGXCertificate);
+#endif
 #endif
 }
 

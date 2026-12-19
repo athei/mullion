@@ -3,7 +3,8 @@
 // looks for it in the folder its driver's registry values name. the trust is given once a process makes a DXGI
 // factory, which a game does before the device NGX needs, never by loading DXGI alone (DllMain: opening Wine's Root
 // store syncs it with the host's under a semaphore other processes share), and never with NVEXT off. each case runs
-// in a child of its own, as DXGI decides NVEXT once a process
+// in a child of its own, as DXGI decides NVEXT once a process. a DXGI built with -Dtrust_ngx_certificate=false
+// (MULLION_NO_NGX_CERTIFICATE) never adds the certificate, and NGX still finds its core
 #include <windows.h>
 #include <wincrypt.h>
 #include <dxgi1_6.h>
@@ -63,10 +64,15 @@ main(int argc, char **argv) {
   if (auto held = trusted(root, mullion))
     expect(CertDeleteCertificateFromStore(held), "the certificate could not be taken out: %lu", GetLastError());
 
+#ifdef MULLION_NO_NGX_CERTIFICATE
+  const bool adds = false;
+#else
+  const bool adds = true;
+#endif
   const struct {
     const char *mode, *nvext;
     bool trusts;
-  } cases[] = {{"factory", "0", false}, {"load", "1", false}, {"factory", "1", true}};
+  } cases[] = {{"factory", "0", false}, {"load", "1", false}, {"factory", "1", adds}};
   for (auto &c : cases) {
     step("a process with NVEXT %s that %s", c.nvext, !strcmp(c.mode, "load") ? "only loads DXGI" : "makes a factory");
     if (!expect(child(c.mode, c.nvext), "the child failed"))
@@ -81,12 +87,13 @@ main(int argc, char **argv) {
       CertCloseStore(now, 0);
   }
 
+  // the chain ends in a trusted root only where this DXGI added the certificate
   step("the certificate's chain, for code signing, under Authenticode's policy");
   LPSTR usage[] = {const_cast<LPSTR>(szOID_PKIX_KP_CODE_SIGNING)};
   CERT_CHAIN_PARA para{sizeof(para)};
   para.RequestedUsage = {USAGE_MATCH_TYPE_AND, {1, usage}};
   PCCERT_CHAIN_CONTEXT chain = nullptr;
-  if (expect(CertGetCertificateChain(nullptr, mullion, nullptr, nullptr, &para, 0, nullptr, &chain),
+  if (adds && expect(CertGetCertificateChain(nullptr, mullion, nullptr, nullptr, &para, 0, nullptr, &chain),
              "no chain: %lu", GetLastError())) {
     expect(!chain->TrustStatus.dwErrorStatus, "the chain has errors %#lx", chain->TrustStatus.dwErrorStatus);
     CERT_CHAIN_POLICY_PARA policy_para{sizeof(policy_para)};

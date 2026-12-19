@@ -12,7 +12,8 @@ So Mullion's `nvngx.dll` is signed with Mullion's own key, and DXGI trusts its c
   that trusts it trusts no certificate it could sign. It names Mullion, not NVIDIA; NGX asks only for a trusted chain.
 - `src/dxgi/dxgi_ngx_certificate.h` is the same certificate in DER. With NVEXT on (see below), DXGI adds it to the
   prefix's `Root` store, and sets `NGXCore\FullPath` and `nvlddmkm\NGXCore\NGXPath` to its own folder (System32 for a
-  Wine builtin). The trust is the prefix's only.
+  Wine builtin). The trust is the prefix's only. A distribution that signs `nvngx.dll` with a certificate of its own,
+  which its prefixes already trust, builds with `-Dtrust_ngx_certificate=false`: DXGI then adds nothing to the store.
 - The private key is the repository secret `MULLION_NGX_SIGNING_KEY` (PEM). The CI `package` job signs both
   architectures' `nvngx.dll` with it; a run without it (a fork's) leaves them unsigned, with a warning.
 

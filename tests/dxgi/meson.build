@@ -15,8 +15,10 @@ test('dxgi_adapter_identity', executable('dxgi_adapter_identity', ['dxgi_adapter
 # times its calls against the display's refresh, so it runs alone
 test('dxgi_vblank', executable('dxgi_vblank', ['dxgi_vblank.cpp'], dependencies : dxgi_test_deps),
      suite : 'timing', is_parallel : false, timeout : 300)
-# the prefix's trust in the NGX core's certificate, and where NGX finds the core (nvngx.dll where the build has it)
-test('dxgi_ngx_trust', executable('dxgi_ngx_trust', ['dxgi_ngx_trust.cpp'], dependencies : dxgi_test_deps + [cpp.find_library('crypt32')]),
+# the prefix's trust in the NGX core's certificate, and where NGX finds the core (nvngx.dll where the build has it).
+# with -Dtrust_ngx_certificate=false, that DXGI never adds the certificate
+test('dxgi_ngx_trust', executable('dxgi_ngx_trust', ['dxgi_ngx_trust.cpp'], dependencies : dxgi_test_deps + [cpp.find_library('crypt32')],
+                                  cpp_args : get_option('trust_ngx_certificate') ? [] : ['-DMULLION_NO_NGX_CERTIFICATE']),
      args : get_option('enable_nvngx') ? ['ngx'] : [], is_parallel : false, timeout : 300)
 # which generation the router answers, the error a refusal gives, and that refusing one generation does not
 # refuse the layer another of this build's generations draws over (tests/host/router.cpp holds the rules themselves)

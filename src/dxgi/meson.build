@@ -10,11 +10,16 @@ dxgi_src = [
 
 dxgi_ld_args      = ['-L' + windows_native_install_dir] # a nice trick to force relink
 dxgi_link_depends = []
+dxgi_cpp_args     = []
+if not get_option('trust_ngx_certificate')
+  dxgi_cpp_args += '-DMULLION_NO_NGX_CERTIFICATE'
+endif
 
 dxgi_dll = shared_library('dxgi', dxgi_src, dxgi_res,
   name_prefix         : '',
   dependencies        : [ mullion_dep, util_dep, winemetal_dep ],
   include_directories : [ mullion_include_path ],
+  cpp_args            : dxgi_cpp_args,
   install             : true,
   install_dir         : windows_native_install_dir,
   vs_module_defs      : 'dxgi.def',
