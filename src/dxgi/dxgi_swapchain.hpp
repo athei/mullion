@@ -226,6 +226,14 @@ public:
       return FAIL(DXGI_ERROR_INVALID_CALL);
     if (!Fullscreen && pTarget)
       return FAIL(DXGI_ERROR_INVALID_CALL);
+    // the scanline order or scaling that made the swap chain windowed at
+    // creation keeps it so (Wine's test_create_swapchain)
+    if (Fullscreen) {
+      auto fullscreen_desc = fullscreen_desc_;
+      fullscreen_desc.Windowed = FALSE;
+      if (!ValidFullscreenDesc(fullscreen_desc))
+        return FAIL(DXGI_ERROR_INVALID_CALL);
+    }
     ModeSetGuard::ModeSetInProgress modeset_inprogress(modeset_guard_);
     if (modeset_inprogress)
       return !!Fullscreen == !fullscreen_desc_.Windowed
@@ -488,8 +496,16 @@ public:
     std::lock_guard<mullion::mutex> lock(mutex_);
     if (pDesc->RefreshRate.Numerator != 0)
       fullscreen_desc_.RefreshRate = pDesc->RefreshRate;
-    fullscreen_desc_.ScanlineOrdering = pDesc->ScanlineOrdering;
-    fullscreen_desc_.Scaling = pDesc->Scaling;
+    // a scanline order or scaling DXGI does not know would keep the swap
+    // chain from entering fullscreen mode
+    auto fullscreen_desc = fullscreen_desc_;
+    fullscreen_desc.ScanlineOrdering = pDesc->ScanlineOrdering;
+    fullscreen_desc.Scaling = pDesc->Scaling;
+    fullscreen_desc.Windowed = FALSE;
+    if (ValidFullscreenDesc(fullscreen_desc)) {
+      fullscreen_desc_.ScanlineOrdering = pDesc->ScanlineOrdering;
+      fullscreen_desc_.Scaling = pDesc->Scaling;
+    }
     return S_OK;
   };
 
