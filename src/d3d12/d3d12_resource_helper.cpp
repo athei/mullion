@@ -358,6 +358,13 @@ MTLD3D12Device::ValidateResourceDescs(
     return FAIL(E_INVALIDARG);
   }
 
+  // an acceleration structure (D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE, enhanced barriers) is a buffer
+  // the GPU builds into, so it also takes unordered access, as the state of one does (ValidateResourceStates)
+  if ((pDesc->Flags & D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE) &&
+      (pDesc->Dimension != D3D12_RESOURCE_DIMENSION_BUFFER ||
+       !(pDesc->Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)))
+    return FAIL(E_INVALIDARG);
+
   switch (pDesc->Dimension) {
   case D3D12_RESOURCE_DIMENSION_BUFFER: {
     if (pDesc->Flags & (D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS))
