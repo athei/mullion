@@ -9,8 +9,6 @@
 #include "d3d11_3.h"
 #include <atomic>
 #include <cstdint>
-#include <cstdio>
-#include <random>
 #include <string>
 
 namespace mullion {
@@ -75,55 +73,5 @@ private:
 
 // an NT handle to the shared resource published under `name`, opened for `access`
 HRESULT OpenSharedResourceHandleByName(const WCHAR *name, DWORD access, HANDLE *handle);
-
-// the file-mapping share Direct3D 12 makes and opens until it makes and opens D3DKMT's: its carrier holds this, and
-// its texture's port is registered with launchd under a unique name
-struct SharedTextureData {
-  char tag[16];
-  uint64_t share_id;
-  char mapping_name[64];
-  WCHAR published_name[MAX_PATH + 1];
-  DWORD granted_access;
-  char mach_port_name[54];
-  char mutex_name[54];
-  D3D11_RESOURCE_DIMENSION dimension;
-  union {
-    D3D11_TEXTURE1D_DESC desc1d;
-    D3D11_TEXTURE2D_DESC1 desc2d;
-    D3D11_TEXTURE3D_DESC1 desc3d;
-  } desc;
-};
-
-struct SharedTextureCarrier {
-  SharedTextureData data;
-};
-
-inline constexpr char shared_texture_tag[16] = "MULLION_texture";
-
-inline void
-ShareMappingName(uint64_t id, char (&out)[64]) {
-  snprintf(out, 64, "MULLION_shared_texture_%016llx", (unsigned long long)id);
-}
-
-inline uint64_t
-MakeShareId() {
-  std::random_device rd;
-  std::mt19937_64 gen(rd());
-  std::uniform_int_distribution<uint64_t> dis;
-  return dis(gen) & ((uint64_t(1) << 30) - 1);
-}
-
-inline void
-MakeUniqueSharedName(char (&out)[54]) {
-  std::random_device rd;
-  std::mt19937_64 gen(rd());
-  std::uniform_int_distribution<uint64_t> dis;
-  uint64_t r1 = dis(gen);
-  uint64_t r2 = dis(gen);
-  std::snprintf(
-      out, sizeof(out), "MULLION_shared_%016llx%016llx", static_cast<unsigned long long>(r1),
-      static_cast<unsigned long long>(r2)
-  );
-}
 
 } // namespace mullion

@@ -444,25 +444,6 @@ WithinSlices(UINT first, UINT count, UINT length) {
 
 // the least a texture's memory is for the device's pool to keep it (MTLD3D12Device::TakePooledTexture)
 constexpr uint64_t kPooledTextureSize = 256 << 10;
-// A shared texture's object, as Direct3D 11 makes one (mullion_shared_texture.hpp): the carrier, a file mapping named
-// after the share's id, holds the share's identity, and every handle of the share is a handle to it. The texture holds
-// it, and the name the share was published under, for as long as it lives.
-struct D3D12TextureShare {
-  SharedTextureData data{};
-  HANDLE named_mapping = nullptr;
-  SharedTextureCarrier *carrier = nullptr;
-  HANDLE published_name = nullptr;
-
-  ~D3D12TextureShare() {
-    if (carrier)
-      UnmapViewOfFile(carrier);
-    if (named_mapping)
-      CloseHandle(named_mapping);
-    if (published_name)
-      CloseHandle(published_name);
-  }
-};
-
 // the Direct3D 11 description of a Direct3D 12 texture, which is what a share records, so that Direct3D 11 opens a
 // texture Direct3D 12 shared ("You can share a resource between Direct3D 11 and Direct3D 12", ID3D12Device::
 // CreateSharedHandle)
@@ -577,11 +558,11 @@ private:
   uint64_t pool_size_ = 0;
   TextureAllocation *pool_allocation_ = nullptr;
 
-  // a committed texture on a shared heap, or one opened from a share: the share's object
-  std::unique_ptr<D3D12TextureShare> share_;
+  // a committed texture on a shared heap, or one opened from a share: the share (mullion_shared_texture.hpp)
+  Rc<TextureShare> share_;
 
-  // Makes the texture a share: its Metal allocation's port registered under a unique name, and the share's object
-  // holding that name and the texture's description, which every handle of the share is a handle to.
+  // Makes the texture a share: its Metal allocation's port published, and a D3DKMT resource recording that name and
+  // the texture's Direct3D 11 description, which every handle of the share names.
   HRESULT
   CreateShare() {
     auto allocation = texture->current();
@@ -589,36 +570,16 @@ private:
       ERR("D3D12Texture: a shared texture has no Metal port");
       return E_FAIL;
     }
-    auto share = std::make_unique<D3D12TextureShare>();
-    memcpy(share->data.tag, shared_texture_tag, sizeof(shared_texture_tag));
-    share->data.share_id = MakeShareId();
-    MakeUniqueSharedName(share->data.mach_port_name);
-    share->data.dimension = D3D11_RESOURCE_DIMENSION_TEXTURE2D;
-    share->data.desc.desc2d = SharedDesc11(desc_);
-    // "Access ... Currently the only value this parameter accepts is GENERIC_ALL" (ID3D12Device::CreateSharedHandle):
-    // a share Direct3D 12 made is open for reading and writing to a Direct3D 11 that opens it by name
-    share->data.granted_access = DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE;
-    if (!WMTBootstrapRegister(share->data.mach_port_name, allocation->texture().handle, allocation->machPort)) {
-      ERR("D3D12Texture: failed to register a shared texture's Metal port");
+    SharedResourceData data = {};
+    data.dimension = D3D11_RESOURCE_DIMENSION_TEXTURE2D;
+    data.desc.desc2d = SharedDesc11(desc_);
+    if (!WMTSharedPortPublish(
+            data.mach_port_name, sizeof(data.mach_port_name), allocation->texture().handle, allocation->machPort
+        )) {
+      ERR("D3D12Texture: failed to publish a shared texture's Metal port");
       return E_FAIL;
     }
-    ShareMappingName(share->data.share_id, share->data.mapping_name);
-    share->named_mapping = CreateFileMappingA(
-        INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(SharedTextureCarrier), share->data.mapping_name
-    );
-    if (!share->named_mapping || GetLastError() == ERROR_ALREADY_EXISTS) {
-      ERR("D3D12Texture: failed to make the share's object: ", GetLastError());
-      return E_FAIL;
-    }
-    share->carrier = static_cast<SharedTextureCarrier *>(
-        MapViewOfFile(share->named_mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(SharedTextureCarrier))
-    );
-    if (!share->carrier)
-      return E_FAIL;
-    memset(share->carrier, 0, sizeof(SharedTextureCarrier));
-    share->carrier->data = share->data;
-    share_ = std::move(share);
-    return S_OK;
+    return TextureShare::create(data, true, share_);
   }
 
 public:
@@ -1291,12 +1252,13 @@ public:
   }
 
   // Opens a share another texture made, from Direct3D 12, Direct3D 11 or another process: its Metal texture from the
-  // registered port, and the share's object held through `carried` or its name.
+  // published port. The texture holds the share for as long as it lives.
   HRESULT
-  InitializeShared(const SharedTextureData &data, HANDLE carried) {
+  InitializeShared(Rc<TextureShare> &&share) {
+    auto &data = share->data();
     desc_ = SharedDesc12(data.desc.desc2d);
-    // a planar texture D3D11 shares names its chroma plane apart (<name>.uv), which this opens no texture for; D3D12
-    // shares none (Initialize), so it opens none
+    // a planar texture D3D11 shares publishes its chroma plane apart (ChromaPortName), which this opens no texture
+    // for; D3D12 shares none (Initialize), so it opens none
     MTL_DXGI_FORMAT_DESC format;
     if (FAILED(MTLQueryDXGIFormat(device_->GetMTLDevice(), desc_.Format, format)) ||
         (format.Flag & MTL_DXGI_FORMAT_VIDEO_PLANAR))
@@ -1326,28 +1288,13 @@ public:
     storage->centered = desc_.SampleDesc.Quality == DXGI_CENTER_MULTISAMPLE_QUALITY_PATTERN;
     storage->paired = texture_info.sample_count < desc_.SampleDesc.Count;
     texture = std::move(storage);
-
-    auto share = std::make_unique<D3D12TextureShare>();
-    share->data = data;
-    // the share's object, by its name, or the caller's handle where no name resolves it
-    share->named_mapping = OpenFileMappingA(FILE_MAP_ALL_ACCESS, FALSE, data.mapping_name);
-    if (!share->named_mapping && carried)
-      DuplicateHandle(
-          GetCurrentProcess(), carried, GetCurrentProcess(), &share->named_mapping, 0, FALSE, DUPLICATE_SAME_ACCESS
-      );
-    if (share->named_mapping)
-      share->carrier = static_cast<SharedTextureCarrier *>(
-          MapViewOfFile(share->named_mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(SharedTextureCarrier))
-      );
-    if (share->carrier && share->carrier->data.published_name[0])
-      share->published_name = OpenFileMappingW(FILE_MAP_READ, FALSE, share->carrier->data.published_name);
     share_ = std::move(share);
     return S_OK;
   }
 
   HRESULT
   CreateSharedHandle(const SECURITY_ATTRIBUTES *attributes, DWORD access, const WCHAR *name, HANDLE *handle) override {
-    if (!share_ || !share_->named_mapping)
+    if (!share_)
       return E_NOTIMPL;
     // "Currently the only value this parameter accepts is GENERIC_ALL" (ID3D12Device::CreateSharedHandle, Access)
     if (access != GENERIC_ALL)
@@ -1355,40 +1302,9 @@ public:
     // "The name is limited to MAX_PATH characters" (ID3D12Device::CreateSharedHandle, Name)
     if (name && wcslen(name) > MAX_PATH)
       return E_INVALIDARG;
-    // a name is published as a mapping of the share's identity, as Direct3D 11 does (d3d11_texture_device.cpp), so
-    // that OpenSharedHandleByName and OpenSharedResourceByName find the share: "Creation fails if the name is already
-    // used" (IDXGIResource1::CreateSharedHandle)
-    if (name && !share_->published_name && share_->carrier) {
-      swprintf(share_->carrier->data.published_name, MAX_PATH + 1, L"%s", name);
-      swprintf(share_->data.published_name, MAX_PATH + 1, L"%s", name);
-      SECURITY_ATTRIBUTES internal = {sizeof(internal), nullptr, FALSE};
-      if (attributes)
-        internal = *attributes;
-      internal.bInheritHandle = FALSE;
-      HANDLE published =
-          CreateFileMappingW(INVALID_HANDLE_VALUE, &internal, PAGE_READWRITE, 0, sizeof(SharedTextureData), name);
-      if (!published)
-        return E_FAIL;
-      if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        CloseHandle(published);
-        return DXGI_ERROR_NAME_ALREADY_EXISTS;
-      }
-      void *view = MapViewOfFile(published, FILE_MAP_WRITE, 0, 0, sizeof(SharedTextureData));
-      if (!view) {
-        CloseHandle(published);
-        return E_FAIL;
-      }
-      memcpy(view, &share_->data, sizeof(SharedTextureData));
-      UnmapViewOfFile(view);
-      share_->published_name = published;
-    }
-    // a handle to the share's own object, inherited or not as the caller asked
-    BOOL inherit = attributes ? attributes->bInheritHandle : FALSE;
-    if (!DuplicateHandle(
-            GetCurrentProcess(), share_->named_mapping, GetCurrentProcess(), handle, 0, inherit, DUPLICATE_SAME_ACCESS
-        ))
-      return E_FAIL;
-    return S_OK;
+    // the share's D3DKMT handle, as Direct3D 11 makes one (d3d11_texture_device.cpp), so OpenSharedHandleByName and
+    // OpenSharedResourceByName find the share by its name
+    return share_->createSharedHandle(attributes, access, name, handle);
   }
 
   ~MTLD3D12Texture() {
@@ -2456,18 +2372,14 @@ HRESULT
 OpenSharedTexture(MTLD3D12Device *pDevice, HANDLE handle, REFIID riid, void **ppResource) {
   if (!env::metalVR())
     return S_FALSE;
-  SharedTextureData data{};
-  void *view = handle ? MapViewOfFile(handle, FILE_MAP_READ, 0, 0, sizeof(SharedTextureData)) : nullptr;
-  if (!view)
+  // a handle that names no D3DKMT resource is tried as a fence's
+  Rc<TextureShare> share;
+  if (!handle || IsKmtGlobalHandle(handle) || FAILED(TextureShare::open(handle, true, share)))
     return S_FALSE;
-  memcpy(&data, view, sizeof(data));
-  UnmapViewOfFile(view);
-  if (memcmp(data.tag, shared_texture_tag, sizeof(shared_texture_tag)))
-    return S_FALSE;
-  if (data.mach_port_name[sizeof(data.mach_port_name) - 1] || data.dimension != D3D11_RESOURCE_DIMENSION_TEXTURE2D)
+  if (share->data().dimension != D3D11_RESOURCE_DIMENSION_TEXTURE2D)
     return E_INVALIDARG;
   auto texture = Com(new MTLD3D12Texture(pDevice));
-  HRESULT hr = texture->InitializeShared(data, handle);
+  HRESULT hr = texture->InitializeShared(std::move(share));
   if (FAILED(hr))
     return hr;
   return texture->QueryInterface(riid, ppResource);

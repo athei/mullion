@@ -2,12 +2,12 @@
 # family native
 --- a/src/d3d12/d3d12_texture.cpp
 +++ b/src/d3d12/d3d12_texture.cpp
-@@ -592,12 +592,6 @@ public:
-   HRESULT
-   InitializeShared(const SharedTextureData &data, HANDLE carried) {
+@@ -933,12 +933,6 @@ public:
+   InitializeShared(Rc<TextureShare> &&share) {
+     auto &data = share->data();
      desc_ = SharedDesc12(data.desc.desc2d);
--    // a planar texture D3D11 shares names its chroma plane apart (<name>.uv), which this opens no texture for; D3D12
--    // shares none (Initialize), so it opens none
+-    // a planar texture D3D11 shares publishes its chroma plane apart (ChromaPortName), which this opens no texture
+-    // for; D3D12 shares none (Initialize), so it opens none
 -    MTL_DXGI_FORMAT_DESC format;
 -    if (FAILED(MTLQueryDXGIFormat(device_->GetMTLDevice(), desc_.Format, format)) ||
 -        (format.Flag & MTL_DXGI_FORMAT_VIDEO_PLANAR))

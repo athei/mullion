@@ -33,6 +33,7 @@
 #include "util_env.hpp"
 #include "mullion_info.hpp"
 #include "mullion_shader_cache.hpp"
+#include "mullion_shared_texture.hpp"
 #include "util_string.hpp"
 #include "log/log.hpp"
 #include "config/config.hpp"
@@ -2066,7 +2067,12 @@ public:
   OpenSharedHandleByName(const WCHAR *name, DWORD access, HANDLE *handle) {
     InitReturnPtr(handle);
     // "Currently the only value this parameter accepts is GENERIC_ALL" (OpenSharedHandleByName, Access)
-    return name && handle && access == GENERIC_ALL ? openHandleByName(name, access, handle) : E_INVALIDARG;
+    if (!name || !handle || access != GENERIC_ALL)
+      return E_INVALIDARG;
+    // a fence's name, or a shared texture's (mullion_shared_texture.hpp)
+    if (SUCCEEDED(openHandleByName(name, access, handle)))
+      return S_OK;
+    return OpenSharedResourceHandleByName(name, access, handle);
   };
 
   HRESULT STDMETHODCALLTYPE
