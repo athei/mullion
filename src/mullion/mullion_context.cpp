@@ -24,6 +24,7 @@
 #include "mullion_query.hpp"
 #include "mullion_tessellation_templates.hpp"
 #include "mullion_presenter.hpp"
+#include "util_math.hpp"
 #include "wsi_platform.hpp"
 #include <bit>
 #include <cstdint>
@@ -92,6 +93,8 @@ ArgumentEncodingContext::ArgumentEncodingContext(CommandQueue &queue, WMT::Devic
 ArgumentEncodingContext::~ArgumentEncodingContext() {
   wsi::aligned_free(dummy_cbuffer_host_);
   wsi::aligned_free(so_scratch_overflow_host_);
+  tessellation_templates_ = nullptr;
+  wsi::aligned_free(tessellation_templates_host_);
 };
 
 template void ArgumentEncodingContext::encodeVertexBuffers<PipelineKind::Ordinary>(uint32_t slot_mask, uint64_t argument_buffer_offset);
@@ -185,10 +188,17 @@ void
 ArgumentEncodingContext::encodeTessellationTemplates() {
   if (!tessellation_templates_) {
     auto &words = TessellationTemplates();
-    WMTBufferInfo info{words.size() * sizeof(uint32_t), WMTResourceStorageModeShared};
+    auto size = words.size() * sizeof(uint32_t);
+    // in memory of our own: the contents of a buffer Metal allocates can be out of a 32-bit process's reach
+    WMTBufferInfo info{align(size, MULLION_PAGE_SIZE), WMTResourceStorageModeShared};
+    if (!tessellation_templates_host_) {
+      if (!(tessellation_templates_host_ = wsi::aligned_malloc(info.length, MULLION_PAGE_SIZE)))
+        return;
+      memcpy(tessellation_templates_host_, words.data(), size);
+    }
+    info.memory.set(tessellation_templates_host_);
     if (!(tessellation_templates_ = device_.newBuffer(info)))
       return;
-    memcpy(info.memory.get(), words.data(), info.length);
   }
   auto encoder = currentEncoder();
   if (tessellation_templates_encoder_ == encoder->id)

@@ -725,6 +725,7 @@ public:
   // stages read, made with the first and bound once a render pass
   void encodeTessellationTemplates();
   WMT::Reference<WMT::Buffer> tessellation_templates_;
+  void *tessellation_templates_host_ = nullptr;
   uint64_t tessellation_templates_encoder_ = ~0ull;
 
   // per stream, the primitives stream output has written and those it would have with room (D3D11_QUERY_DATA_SO_STATISTICS),
