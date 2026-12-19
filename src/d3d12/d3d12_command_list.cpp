@@ -2530,6 +2530,13 @@ public:
   Dispatch(UINT X, UINT Y, UINT Z) {
     if (RejectInRenderPass())
       return;
+    // more than D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION groups is invalid; NVIDIA's drivers drop such a
+    // dispatch when Y or Z is over, and run it when only X is, and applications ship against that
+    if (Y > D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION ||
+        Z > D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION) {
+      WARN("Dispatch: ", X, " by ", Y, " by ", Z, " groups is over the limit in Y or Z, dropped");
+      return;
+    }
     if (Bundled() && Record([=](auto *l) { l->Dispatch(X, Y, Z); }))
       return;
     if (pso_compute_ && pso_compute_->groups_work_together) {
