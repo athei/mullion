@@ -50,11 +50,18 @@ if clangpp.has_argument('-Wno-unnecessary-virtual-specifier')
   airconv_args += ['-Wno-unnecessary-virtual-specifier']
 endif
 
-airconv_forward_dep = declare_dependency(
-  include_directories : [ mullion_include_path, include_directories('.') ],
-)
-
 if wow64
+  # no airconv is built for the i386 DLLs, which use the ARM host's bridge: the salt of the sources alone
+  airconv_salt_header = custom_target('airconv_salt',
+    output             : 'airconv_salt.h',
+    command            : [ import('python').find_installation(), files('airconv_salt.py'), '@OUTPUT@',
+                           meson.project_source_root(), '' ],
+    build_always_stale : true,
+  )
+  airconv_forward_dep = declare_dependency(
+    include_directories : [ mullion_include_path, include_directories('.') ],
+    sources             : [ airconv_salt_header ],
+  )
   subdir_done()
 endif
 
@@ -74,3 +81,8 @@ airconv_shaders_header = hexdump_generator.process(airconv_shaders_ir)
 airconv_src += airconv_shaders_header
 
 subdir('darwin')
+
+airconv_forward_dep = declare_dependency(
+  include_directories : [ mullion_include_path, include_directories('.') ],
+  sources             : [ airconv_salt_header ],
+)
