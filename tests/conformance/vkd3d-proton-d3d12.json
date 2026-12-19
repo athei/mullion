@@ -83,14 +83,10 @@
   ]
  },
  "test_buffer_feedback_instructions_dxil": {
-  "verdict": "failed",
-  "failed": 64,
-  "first": "test_buffer_feedback_instructions_dxil:1801:Test 0: Test failed: Got 0x00000001, expected 0x00000000 at (33, 0, 0)."
+  "verdict": "passed"
  },
  "test_buffer_feedback_instructions_sm51": {
-  "verdict": "failed",
-  "failed": 64,
-  "first": "test_buffer_feedback_instructions_sm51:1801:Test 0: Test failed: Got 0x00000001, expected 0x00000000 at (33, 0, 0)."
+  "verdict": "passed"
  },
  "test_buffer_rtv_dsv_usage": {
   "verdict": "passed"
