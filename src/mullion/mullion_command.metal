@@ -1531,6 +1531,9 @@ static void ray_trace(thread MullionRayContext &parent, thread SM50_RAY_TRACE &t
       );
     };
     bool ended = false;
+    // the last triangle candidates on an edge, whose hits a candidate on a shared edge repeats (airconv_ray.h)
+    float edge_distance[SM50_RAY_EDGES];
+    uint edge_instance[SM50_RAY_EDGES], edges = 0;
     while (!ended && query.next()) {
       auto record = hit_group(query.get_candidate_instance_id(), query.get_candidate_geometry_id());
       c.instance_index = query.get_candidate_instance_id();
@@ -1550,10 +1553,21 @@ static void ray_trace(thread MullionRayContext &parent, thread SM50_RAY_TRACE &t
                           : query.get_committed_distance();
       c.tcurrent = closest;
       if (query.get_candidate_intersection_type() == intersection_type::triangle) {
+        float2 candidate = query.get_candidate_triangle_barycentric_coord();
+        float distance = query.get_candidate_triangle_distance();
+        if (min3(candidate.x, candidate.y, 1.0f - candidate.x - candidate.y) <= SM50_RAY_EDGE_BARYCENTRIC) {
+          bool again = false;
+          for (uint i = 0; i < min(edges, uint(SM50_RAY_EDGES)); i++)
+            again |= edge_instance[i] == c.instance_index &&
+                     abs(distance - edge_distance[i]) <= SM50_RAY_EDGE_DISTANCE * abs(distance);
+          if (again)
+            continue;
+          edge_distance[edges % SM50_RAY_EDGES] = distance;
+          edge_instance[edges++ % SM50_RAY_EDGES] = c.instance_index;
+        }
         // a triangle that is not opaque: its any hit shader decides, and without one it is a hit
         if (record->function[1]) {
-          float2 candidate = query.get_candidate_triangle_barycentric_coord();
-          c.tcurrent = query.get_candidate_triangle_distance();
+          c.tcurrent = distance;
           c.hit_kind = query.is_candidate_triangle_front_facing() ? kHitKindFront : kHitKindBack;
           c.verdict = SM50_RAY_VERDICT_ACCEPT;
           ray_shader(c, kRayAnyHit, record, record->function[1], payload, &candidate);
