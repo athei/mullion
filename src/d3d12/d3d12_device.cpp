@@ -1546,15 +1546,17 @@ public:
     }
     // titles ask for these (Onimusha: Way of the Sword, dttdrv/mullion#69), and so does D3DX12's CD3DX12FeatureSupport
     // when it starts (DirectX-Headers, d3dx12_check_feature_support.h). they are answered with what a driver without
-    // the features reports (DirectX-Specs, VulkanOn12): SupportedSampleCountsWithNoOutputs "will report a value of 1,
-    // indicating simple-sampled only, for drivers that do not support the feature", and older drivers' heap limits
+    // the other features reports (DirectX-Specs, VulkanOn12), and older drivers' heap limits
     case sdk::D3D12_FEATURE_D3D12_OPTIONS19: {
       if (DataSize != sizeof(sdk::D3D12_FEATURE_DATA_D3D12_OPTIONS19))
         return FAIL(E_INVALIDARG);
       auto out = reinterpret_cast<sdk::D3D12_FEATURE_DATA_D3D12_OPTIONS19 *>(pFeatureData);
       *out = {};
-      // a pass with no targets rasterizes one sample until its pipelines agree with it on more
-      out->SupportedSampleCountsWithNoOutputs = 0x1;
+      // a pass that binds no targets rasterizes its pipeline's SampleDesc.Count (d3d12_command_list.cpp), each count
+      // Metal rasterizes; a count it pairs samples for is left out, as the pairs live in the targets
+      for (uint32_t count = 1; count <= D3D12_MAX_MULTISAMPLE_SAMPLE_COUNT; count <<= 1)
+        if (RasterSampleCount(GetMTLDevice(), count) == count)
+          out->SupportedSampleCountsWithNoOutputs |= count;
       out->MaxSamplerDescriptorHeapSize = D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE;
       out->MaxSamplerDescriptorHeapSizeWithStaticSamplers = D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE;
       // "For old drivers reporting D3D12_BINDING_TIER_3, requests for heaps larger than 1,000,000 will still be sent
