@@ -178,6 +178,7 @@ public:
   MULLION_RESOURCE_RESIDENCY_STATE residencyState;
   uint64_t sparse_tile_bytes = 0;
   uint64_t sparse_tile_count = 0;
+  bool placed = false; // on a heap, whose memory other resources may share
   small_vector<GenericAccessTracker, 1> fenceTrackers;
 
 private:
