@@ -102,9 +102,9 @@ public:
   STDMETHODCALLTYPE
   ResizeBuffers(UINT BufferCount, UINT Width, UINT Height, DXGI_FORMAT Format,
                 UINT flags) final {
-    // 0 and DXGI_FORMAT_UNKNOWN keep what there is (the window's size for a size of 0), and the flags are the swap
-    // chain's from now on, except that tearing is allowed for a swap chain's whole life (IDXGISwapChain::ResizeBuffers).
-    // a resize that is refused leaves the swap chain as it was
+    // 0 and DXGI_FORMAT_UNKNOWN keep what there is (the window's size for a size of 0, see ResolveBufferSize), and
+    // the flags are the swap chain's from now on, except that tearing is allowed for a swap chain's whole life
+    // (IDXGISwapChain::ResizeBuffers). a resize that is refused leaves the swap chain as it was
     std::unique_lock<d3d11_device_mutex> lock(device_->mutex);
     auto format = Format == DXGI_FORMAT_UNKNOWN ? desc_.Format : Format;
     if ((desc_.SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL || desc_.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD) &&
@@ -134,12 +134,9 @@ public:
     }
     auto desc = desc_;
     auto backbuffer_desc = backbuffer_desc_;
-    if (hWnd)
-      wsi::getWindowSize(hWnd, &desc.Width, &desc.Height);
-    if (Width)
-      desc.Width = Width;
-    if (Height)
-      desc.Height = Height;
+    desc.Width = Width;
+    desc.Height = Height;
+    bool size_fallback = hWnd && ResolveBufferSize(hWnd, desc.Width, desc.Height);
     if (Format != DXGI_FORMAT_UNKNOWN)
       desc.Format = Format;
     if (BufferCount)
@@ -155,13 +152,8 @@ public:
          desc.SampleDesc.Count != 1))
       return DXGI_ERROR_INVALID_CALL;
 
-    if (desc.Width == 0 || desc.Height == 0) {
-      backbuffer_desc.Width = 1;
-      backbuffer_desc.Height = 1;
-    } else {
-      backbuffer_desc.Width = desc.Width;
-      backbuffer_desc.Height = desc.Height;
-    }
+    backbuffer_desc.Width = desc.Width;
+    backbuffer_desc.Height = desc.Height;
     backbuffer_desc.Format = desc.Format;
     backbuffer_desc.MiscFlags = flags & DXGI_SWAP_CHAIN_FLAG_GDI_COMPATIBLE ? D3D11_RESOURCE_MISC_GDI_COMPATIBLE : 0;
 
@@ -198,6 +190,7 @@ public:
     }
 
     desc_ = desc;
+    size_fallback_ = size_fallback;
     backbuffer_desc_ = backbuffer_desc;
     backbuffers_ = std::move(backbuffers);
     settings_.Resized();
