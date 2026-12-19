@@ -82,6 +82,7 @@ BufferAllocation::BufferAllocation(
 };
 
 BufferAllocation::BufferAllocation(uint64_t length, WMT::Heap heap, uint64_t offset) :
+    placed(true),
     info_{.length = align(length, 16ull), .options = Buffer::placement_options},
     suballocation_size_(length) {
   fenceTrackers.resize(suballocation_count_);

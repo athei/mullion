@@ -1,0 +1,11 @@
+# markers that wait go into a predicated copy's pass, which a skip leaves out
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -688,7 +688,5 @@
+       if (!list->predication_region_)
+         return;
+-      // WriteBufferImmediate is not predicated: the markers that wait go before the passes a skip leaves out
+-      list->WriteMarkers();
+       allocator->InvalidateCurrentPass();
+       predicate = allocator->AllocatePass<PredicateEncoderData>();
+       predicate->type = EncoderType::Predicate;
