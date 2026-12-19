@@ -17,11 +17,11 @@ namespace mullion {
 template <typename Element>
 HRESULT
 ExtractInputLayout(
-    WMT::Device device, const void *bytecode, std::span<const Element> descs, uint32_t slot_count,
+    WMT::Device device, const void *bytecode, size_t length, std::span<const Element> descs, uint32_t slot_count,
     std::vector<SM50_IA_INPUT_ELEMENT> &elements, uint32_t &slot_mask
 ) {
   microsoft::CSignatureParser parser;
-  if (HRESULT hr = microsoft::DXBCGetInputSignature(bytecode, &parser, true); FAILED(hr))
+  if (HRESULT hr = microsoft::DXBCGetInputSignature(bytecode, length, &parser, true); FAILED(hr))
     return hr;
 
   constexpr bool d3d11 = std::is_same_v<Element, D3D11_INPUT_ELEMENT_DESC>;

@@ -2951,6 +2951,7 @@ struct SM50_SHADER_MESH_SHADER_DATA32 {
   uint32_t next;
   enum SM50_SHADER_COMPILATION_ARGUMENT_TYPE type;
   uint32_t pixel_shader_bytecode;
+  uint32_t pixel_shader_bytecode_length;
   bool conservative;
   bool amplified;
   uint32_t triangles;
@@ -3052,6 +3053,7 @@ sm50_compilation_argument32_convert(
     SM50_ARGUMENT32(SM50_SHADER_MESH_SHADER_DATA, &out->mesh);
     data->type = type;
     data->pixel_shader_bytecode = UInt32ToPtr(src->pixel_shader_bytecode);
+    data->pixel_shader_bytecode_length = src->pixel_shader_bytecode_length;
     data->conservative = src->conservative;
     data->amplified = src->amplified;
     data->triangles = src->triangles;

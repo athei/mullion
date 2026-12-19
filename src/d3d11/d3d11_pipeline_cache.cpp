@@ -301,13 +301,14 @@ class PipelineCache : public MTLD3D11PipelineCacheBase {
   }
 
   HRESULT AddInputLayout(const void *pShaderBytecodeWithInputSignature,
+                         SIZE_T BytecodeLength,
                          const D3D11_INPUT_ELEMENT_DESC *pInputElementDesc,
                          UINT NumElements,
                          IMTLD3D11InputLayout **ppInputLayout) override {
     MTL_INPUT_LAYOUT_DESC elements;
     uint32_t slots;
     HRESULT hr = ExtractInputLayout(
-        device->GetMTLDevice(), pShaderBytecodeWithInputSignature,
+        device->GetMTLDevice(), pShaderBytecodeWithInputSignature, BytecodeLength,
         std::span(pInputElementDesc, NumElements), device->vertex_inputs.slots, elements, slots
     );
     if (FAILED(hr))
@@ -344,7 +345,8 @@ class PipelineCache : public MTLD3D11PipelineCacheBase {
     if (*stage == D3D10_SB_GEOMETRY_SHADER && !(desc.GeometryShader = CreateShader(pShaderBytecode, BytecodeLength)))
       return E_INVALIDARG;
     if (HRESULT hr = ExtractStreamOutputElements(
-            pShaderBytecode, std::span(pEntries, NumEntries), std::span(pStrides, NumStrides), desc.Elements
+            pShaderBytecode, BytecodeLength, std::span(pEntries, NumEntries), std::span(pStrides, NumStrides),
+            desc.Elements
         );
         FAILED(hr))
       return hr;

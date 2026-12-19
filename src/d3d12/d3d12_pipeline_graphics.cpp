@@ -167,7 +167,7 @@ static uint32_t
 PixelShaderVaryings(const D3D12_SHADER_BYTECODE &PS) {
   using namespace microsoft;
   CSignatureParser parser;
-  if (!PS.pShaderBytecode || FAILED(DXBCGetInputSignature(PS.pShaderBytecode, &parser)))
+  if (!PS.pShaderBytecode || FAILED(DXBCGetInputSignature(PS.pShaderBytecode, PS.BytecodeLength, &parser)))
     return 0;
   const D3D11_SIGNATURE_PARAMETER *parameters;
   uint32_t scalars = 0, count = parser.GetParameters(&parameters);
@@ -213,7 +213,7 @@ static uint32_t
 VertexShaderVaryings(const D3D12_SHADER_BYTECODE &VS) {
   using namespace microsoft;
   CSignatureParser parser;
-  if (!VS.pShaderBytecode || FAILED(DXBCGetOutputSignature(VS.pShaderBytecode, &parser)))
+  if (!VS.pShaderBytecode || FAILED(DXBCGetOutputSignature(VS.pShaderBytecode, VS.BytecodeLength, &parser)))
     return 128;
   const D3D11_SIGNATURE_PARAMETER *parameters;
   uint32_t registers = 0, count = parser.GetParameters(&parameters);
@@ -528,8 +528,8 @@ CompileFunction(
       break;
     }
     case SM50_SHADER_MESH_SHADER: {
-      auto &[next, type, pixel, conservative, amplified, triangles, slices, flat, noperspective, barycentrics] =
-          *(SM50_SHADER_MESH_SHADER_DATA *)arg;
+      auto &[next, type, pixel, pixel_length, conservative, amplified, triangles, slices, flat, noperspective,
+             barycentrics] = *(SM50_SHADER_MESH_SHADER_DATA *)arg;
       hash(bool(pixel), conservative, amplified, triangles, slices, flat, noperspective, barycentrics);
       break;
     }
@@ -1506,16 +1506,16 @@ public:
     Name({&ids.vs, &ids.hs, &ids.ds, &ids.gs, &ids.ps, &ids.ms, &ids.as});
 
     struct RasterStage {
-      const void *bytecode;
+      D3D12_SHADER_BYTECODE code;
       const MTL_SHADER_REFLECTION *reflection;
       uint32_t primitive;
     };
-    RasterStage raster_stage{pDesc->VS.pShaderBytecode, &ref_vs, uint32_t(pDesc->PrimitiveTopologyType)};
+    RasterStage raster_stage{pDesc->VS, &ref_vs, uint32_t(pDesc->PrimitiveTopologyType)};
     if (mesh_shader) {
       if (FAILED(hr = InitializeShader(device_, ids.ms, &shader_ms, &ref_ms)) ||
           (AS.pShaderBytecode && FAILED(hr = InitializeShader(device_, ids.as, &shader_as, &ref_as))))
         return hr;
-      raster_stage = {MS.pShaderBytecode, &ref_ms, ref_ms.OutputPrimitive};
+      raster_stage = {MS, &ref_ms, ref_ms.OutputPrimitive};
       std::copy_n(ref_ms.ThreadgroupSize, 3, mesh_threads);
       if (AS.pShaderBytecode)
         std::copy_n(ref_as.ThreadgroupSize, 3, object_threads);
@@ -1525,12 +1525,12 @@ public:
       if (FAILED(hr = InitializeShader(device_, ids.hs, &shader_hs, &ref_hs)) ||
           FAILED(hr = InitializeShader(device_, ids.ds, &shader_ds, &ref_ds)))
         return hr;
-      raster_stage = {pDesc->DS.pShaderBytecode, &ref_ds, ref_hs.OutputPrimitive};
+      raster_stage = {pDesc->DS, &ref_ds, ref_hs.OutputPrimitive};
     }
     if (pDesc->GS.pShaderBytecode) {
       if (FAILED(hr = InitializeShader(device_, ids.gs, &shader_gs, &ref_gs)))
         return hr;
-      raster_stage = {pDesc->GS.pShaderBytecode, &ref_gs, ref_gs.OutputPrimitive};
+      raster_stage = {pDesc->GS, &ref_gs, ref_gs.OutputPrimitive};
     }
     // points and lines take no depth bias (D3D11.3 15.10). topology types match D3D_PRIMITIVE for these.
     unbiased = raster_stage.primitive == D3D_PRIMITIVE_POINT || raster_stage.primitive == D3D_PRIMITIVE_LINE;
@@ -1561,7 +1561,8 @@ public:
     SM50_SHADER_STREAM_OUTPUT_DATA so_data{};
     if (stream_output) {
       if (FAILED(hr = ExtractStreamOutputElements(
-              raster_stage.bytecode, std::span(pDesc->StreamOutput.pSODeclaration, pDesc->StreamOutput.NumEntries),
+              raster_stage.code.pShaderBytecode, raster_stage.code.BytecodeLength,
+              std::span(pDesc->StreamOutput.pSODeclaration, pDesc->StreamOutput.NumEntries),
               std::span(pDesc->StreamOutput.pBufferStrides, pDesc->StreamOutput.NumStrides), so_elements
           )))
         return hr;
@@ -1731,7 +1732,7 @@ public:
     if (!mesh_shader) {
       const auto &input = pDesc->InputLayout;
       hr = ExtractInputLayout(
-          device_->GetMTLDevice(), pDesc->VS.pShaderBytecode,
+          device_->GetMTLDevice(), pDesc->VS.pShaderBytecode, pDesc->VS.BytecodeLength,
           std::span(input.pInputElementDescs, input.NumElements), D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT,
           elements, slot_mask
       );
@@ -1889,7 +1890,10 @@ public:
     if (mesh_shader) {
       // the mesh shader names its outputs as the pixel shader's inputs, and without an amplification shader runs
       // DispatchMesh's grid itself (in parts, past Metal's limit)
-      SM50_SHADER_MESH_SHADER_DATA link{&common, SM50_SHADER_MESH_SHADER, pDesc->PS.pShaderBytecode};
+      SM50_SHADER_MESH_SHADER_DATA link{
+          &common, SM50_SHADER_MESH_SHADER, pDesc->PS.pShaderBytecode,
+          uint32_t(std::min<SIZE_T>(pDesc->PS.BytecodeLength, UINT32_MAX))
+      };
       link.amplified = AS.pShaderBytecode;
       object_stage = AS.pShaderBytecode || conservative;
       if (conservative) {
@@ -2376,7 +2380,7 @@ CreateGraphicsPipelineState(
         return FAIL(E_INVALIDARG);
       const void *part;
       UINT size;
-      if (FAILED(microsoft::DXBCGetRootSignature(code.pShaderBytecode, &part, &size)))
+      if (FAILED(microsoft::DXBCGetRootSignature(code.pShaderBytecode, code.BytecodeLength, &part, &size)))
         continue;
       if (signature) {
         if (size != signature_size || memcmp(part, signature, size))
