@@ -1699,7 +1699,11 @@ convert_dxbc_geometry_shader(
   llvm::Value *so_count[4] = {}, *so_strip[4] = {}, *so_ring[4] = {}, *so_base[4] = {}, *so_limit[4] = {},
               *so_snapshot[4] = {}, *so_address[4] = {}, *so_scratch = nullptr;
   auto i64 = [&](pvalue v) { return builder.CreateZExt(v, types._long); };
-  auto output_component = [&](const SM50_STREAM_OUTPUT_ELEMENT2 &e) {
+  auto output_component = [&](const SM50_STREAM_OUTPUT_ELEMENT2 &e) -> pvalue {
+    // after a tessellator without a geometry shader (pass_through_geometry) the declaration was matched against
+    // other bytecode than the domain shader's (output_components)
+    if (e.reg_id >= max_output_register || e.component >= 4)
+      return builder.getInt32(0);
     return builder.CreateLoad(
         types._int, builder.CreateGEP(
                         llvm::ArrayType::get(types._int4, max_output_register), resource_map.output.ptr_int4,
@@ -2931,14 +2935,31 @@ convert_pass_through_geometry_shader(
   return llvm::Error::success();
 }
 
+// the components of each output register the stage's output signature has. a stream output declaration without a
+// geometry shader is matched against the bytecode it was made with, which may be another stage's: what the bound one
+// does not output, past its registers or not in its signature, goes out as 0
+static std::vector<uint8_t>
+output_components(const SM50ShaderInternal &stage) {
+  std::vector<uint8_t> components(stage.max_output_register);
+  for (auto &out : stage.output_signature)
+    if (out.reg() < components.size())
+      components[out.reg()] |= out.mask() & 0xf;
+  return components;
+}
+static bool
+outputs_component(const std::vector<uint8_t> &components, const SM50_STREAM_OUTPUT_ELEMENT2 &e) {
+  return e.reg_id < components.size() && e.component < 4 && (components[e.reg_id] >> e.component & 1);
+}
+
 // stream output without a geometry shader, by an object threadgroup's threads: `valid` its whole primitives of
-// `primitive`, `vertices` the vertices' output registers in the payload, `group` its place in the draw and `before` the
-// primitives of the groups before it (second pass)
+// `primitive`, `vertices` the vertices' output registers in the payload, `components` those the vertex shader outputs
+// (output_components), `group` its place in the draw and `before` the primitives of the groups before it (second pass)
 static llvm::Error
 stream_out_primitives(
     llvm::IRBuilder<> &builder, llvm::air::AIRBuilder &air, air::AirType &types, SM50_SHADER_STREAM_OUTPUT_DATA *so,
-    pvalue targets, D3D10_SB_PRIMITIVE primitive, bool strip, pvalue vertices, uint32_t registers, pvalue lane,
-    uint32_t primitives, pvalue valid, pvalue group, pvalue before, pvalue carry
+    pvalue targets, D3D10_SB_PRIMITIVE primitive, bool strip, pvalue vertices, uint32_t registers,
+    const std::vector<uint8_t> &components, pvalue lane, uint32_t primitives, pvalue valid, pvalue group, pvalue before,
+    pvalue carry
 ) {
   auto &context = builder.getContext();
   uint32_t per_primitive = own_vertices(primitive).count;
@@ -3016,9 +3037,11 @@ stream_out_primitives(
           auto &e = so->elements[i];
           if (e.reg_id == ~0u || e.stream)
             continue;
-          auto value = builder.CreateLoad(
-              types._int, builder.CreateGEP(types._int, vertices, {builder.CreateAdd(builder.CreateMul(position, builder.getInt32(registers * 4)), builder.getInt32(e.reg_id * 4 + e.component))})
-          );
+          pvalue value = builder.getInt32(0);
+          if (outputs_component(components, e))
+            value = builder.CreateLoad(
+                types._int, builder.CreateGEP(types._int, vertices, {builder.CreateAdd(builder.CreateMul(position, builder.getInt32(registers * 4)), builder.getInt32(e.reg_id * 4 + e.component))})
+            );
           auto vertex = builder.CreateAdd(builder.CreateMul(g, builder.getInt64(per_primitive)), builder.getInt64(j));
           builder.CreateStore(value, device(types._int, builder.CreateAdd(
                                                             builder.CreateAdd(field(0, e.output_slot), snapshot[e.output_slot]),
@@ -3230,7 +3253,8 @@ tessellation_stream_output(
 }
 
 // one-pass stream output without a geometry shader or a rasterizer (SM50StreamOutputDirect), by the thread that ran
-// the vertex at `position` of its instance, its output registers in `outputs`: it writes the vertex wherever it is one
+// the vertex at `position` of its instance, its output registers in `outputs` (`components` of them the vertex shader
+// outputs, output_components): it writes the vertex wherever it is one
 // of a whole primitive's, the `whole` of the instance's, at `before` (those of the instances before) plus the
 // primitive's place. a strip's vertex is in up to as many primitives as a primitive has vertices, those of its object
 // threadgroup (from `first`, `primitives` of them), odd triangles as (n, n + 2, n + 1). with `last` (one thread of the
@@ -3238,8 +3262,9 @@ tessellation_stream_output(
 static llvm::Error
 stream_out_vertex(
     llvm::IRBuilder<> &builder, air::AirType &types, SM50_SHADER_STREAM_OUTPUT_DATA *so, pvalue targets,
-    D3D10_SB_PRIMITIVE primitive, bool strip, pvalue outputs, uint32_t registers, pvalue position, pvalue before,
-    pvalue first, uint32_t primitives, pvalue whole, pvalue last, pvalue total
+    D3D10_SB_PRIMITIVE primitive, bool strip, pvalue outputs, uint32_t registers,
+    const std::vector<uint8_t> &components, pvalue position, pvalue before, pvalue first, uint32_t primitives,
+    pvalue whole, pvalue last, pvalue total
 ) {
   auto &context = builder.getContext();
   auto own = own_vertices(primitive);
@@ -3291,12 +3316,14 @@ stream_out_vertex(
         auto &e = so->elements[i];
         if (e.reg_id == ~0u || e.stream)
           continue;
-        auto value = builder.CreateLoad(
-            types._int, builder.CreateGEP(
-                            llvm::ArrayType::get(types._int4, registers), outputs,
-                            {builder.getInt32(0), builder.getInt32(e.reg_id), builder.getInt32(e.component)}
-                        )
-        );
+        pvalue value = builder.getInt32(0);
+        if (outputs_component(components, e))
+          value = builder.CreateLoad(
+              types._int, builder.CreateGEP(
+                              llvm::ArrayType::get(types._int4, registers), outputs,
+                              {builder.getInt32(0), builder.getInt32(e.reg_id), builder.getInt32(e.component)}
+                          )
+          );
         builder.CreateStore(value, device(types._int, builder.CreateAdd(
                                                          builder.CreateAdd(field(0, e.output_slot), snapshot[e.output_slot]),
                                                          builder.CreateAdd(builder.CreateMul(vertex, builder.getInt64(so->strides[e.output_slot])), builder.getInt64(e.offset))
@@ -3909,7 +3936,7 @@ convert_dxbc_vertex_for_geometry_shader(
     );
     if (auto err = stream_out_vertex(
             builder, types, so, targets, input_primitive, strip, direct_outputs, max_output_register,
-            builder.CreateAdd(group_start, warp_vertex_id), single_before,
+            output_components(*pShaderInternal), builder.CreateAdd(group_start, warp_vertex_id), single_before,
             builder.CreateMul(warp_id, builder.getInt32(warp_primitive_count)), warp_primitive_count, single_whole, last,
             builder.CreateMul(builder.CreateZExt(instances, types._long), single_whole)
         ))
@@ -4080,7 +4107,8 @@ convert_dxbc_vertex_for_geometry_shader(
   // after the valid ones before it (a strip's from its last cut, odd triangles as (n, n + 2, n + 1))
   if (so && !pGeometryStage) {
     if (auto err = stream_out_primitives(builder, air, types, so, function->getArg(so_idx), input_primitive, is_strip,
-            payload_output_ptr, max_output_register, warp_vertex_id, warp_primitive_count, valid_primitive_mask,
+            payload_output_ptr, max_output_register, output_components(*pShaderInternal), warp_vertex_id,
+            warp_primitive_count, valid_primitive_mask,
             builder.CreateAdd(builder.CreateMul(instance_id, builder.CreateLoad(types._int, builder.CreateStructGEP(
                 stream_output_targets_type(context, types), function->getArg(so_idx), 4))), warp_id),
             so_before[0], strip_offset))
