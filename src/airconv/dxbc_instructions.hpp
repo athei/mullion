@@ -93,8 +93,15 @@ struct IndexByIndexableTempComponent {
   uint32_t offset;
 };
 
+// a system value's integer component: vOutputControlPointID's
+struct IndexByAttributeComponent {
+  shader::common::InputAttribute attribute;
+  uint8_t component;
+  uint32_t offset;
+};
+
 using OperandIndex =
-  std::variant<uint32_t, IndexByIndexableTempComponent, IndexByTempComponent>;
+    std::variant<uint32_t, IndexByIndexableTempComponent, IndexByTempComponent, IndexByAttributeComponent>;
 #pragma endregion
 
 enum class OperandDataType {

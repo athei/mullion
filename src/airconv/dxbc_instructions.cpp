@@ -66,6 +66,15 @@ auto readOperandRelativeIndex(
     };
   }
 
+  // FXC's v[vOutputControlPointID][n] in a hull shader's control point phase
+  case D3D11_SB_OPERAND_TYPE_OUTPUT_CONTROL_POINT_ID: {
+    return IndexByAttributeComponent{
+        .attribute = shader::common::InputAttribute::OutputControlPointId,
+        .component = (uint8_t)OpIndex.m_ComponentName,
+        .offset = offset,
+    };
+  }
+
   default:
     break;
   };

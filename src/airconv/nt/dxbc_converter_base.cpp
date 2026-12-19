@@ -65,6 +65,17 @@ Converter::LoadOperandIndex(const IndexByIndexableTempComponent &SrcOpIndex) {
 }
 
 llvm::Value *
+Converter::LoadOperandIndex(const IndexByAttributeComponent &SrcOpIndex) {
+  auto Comp = SrcOpIndex.component;
+  SrcOperandAttribute RelReg{
+      ._ = {{Comp, Comp, Comp, Comp}, false, false, OperandDataType::Integer},
+      .attribute = SrcOpIndex.attribute,
+  };
+  auto Rel = LoadOperand(RelReg, 0b1);
+  return ir.CreateAdd(Rel, ir.getInt32(SrcOpIndex.offset));
+}
+
+llvm::Value *
 Converter::LoadOperand(const SrcOperandConstantBuffer &SrcOp, mask_t Mask) {
 
   auto RangeId = SrcOp.rangeid;
