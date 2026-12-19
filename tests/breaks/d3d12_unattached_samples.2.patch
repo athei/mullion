@@ -1,0 +1,12 @@
+# a pass without attachments goes on for a pipeline of another sample count
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -3848,8 +3848,6 @@
+                    (colors != graphics_pso->rtv_mask || planes != graphics_pso->dsv_mask ||
+                     (graphics_pso->dual_source_blending && colors != pass_rtvs_)));
+       // a pass without attachments rasterizes its first pipeline's samples, which a pipeline of others cannot draw in
+-      restart |= !pass_rtvs_ && !pass->dsv_planar_flags &&
+-                 pass->default_raster_sample_count != graphics_pso->raster_samples;
+     }
+     if (restart)
+       allocator_->InvalidateCurrentPass();
