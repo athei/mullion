@@ -6575,17 +6575,18 @@ public:
     pso.threadgroup_size = {device_->GetSIMDWidth(), 1, 1};
     // the next compute dispatch binds its own pipeline again
     dirty_state_.set(DirtyState::ComputePipelineState);
-    if (rootsig_compute_) {
+    if (rootsig_compute_)
       BindComputeRootArguments();
-    } else {
-      // A pipeline with only local root signatures still runs dispatch_rays with both global buffers bound.
-      for (auto index : {SM50_BINDING_INDEX_ROOT_ARGUMENTS, SM50_BINDING_INDEX_STATIC_SAMPLERS}) {
-        auto &binding = allocator_->EncodeComputeCommand<wmtcmd_compute_setbuffer>();
-        binding.type = WMTComputeCommandSetBuffer;
-        binding.buffer = device_->GetNullBufferHandle();
-        binding.offset = 0;
-        binding.index = index;
-      }
+    // dispatch_rays takes both global buffers, which the null buffer stands in for: the root arguments of a pipeline
+    // with only local root signatures, and the static samplers of a root signature that has none
+    for (auto index : {SM50_BINDING_INDEX_ROOT_ARGUMENTS, SM50_BINDING_INDEX_STATIC_SAMPLERS}) {
+      if (rootsig_compute_ && (index == SM50_BINDING_INDEX_ROOT_ARGUMENTS || rootsig_compute_->NumStaticSamplers))
+        continue;
+      auto &binding = allocator_->EncodeComputeCommand<wmtcmd_compute_setbuffer>();
+      binding.type = WMTComputeCommandSetBuffer;
+      binding.buffer = device_->GetNullBufferHandle();
+      binding.offset = 0;
+      binding.index = index;
     }
     auto &functions = allocator_->EncodeComputeCommand<wmtcmd_compute_setvisiblefunctiontable>();
     functions.type = WMTComputeCommandSetVisibleFunctionTable;
