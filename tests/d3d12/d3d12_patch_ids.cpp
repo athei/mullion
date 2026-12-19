@@ -4,8 +4,12 @@
 // is used, the PrimitiveID resets to its starting value whenever a new instance begins" (8.17); the pixel shader gets
 // it as the first active stage after the domain shader (4.4.4). each quad patch covers its own 3x3 pixels and is
 // tessellated at factor 3, so each of its pixels is in another of its triangles; instances have rows of their own.
-// every pixel must be its patch's index in its instance plus one, drawn directly, indexed and through ExecuteIndirect
+// every pixel must be its patch's index in its instance plus one, drawn directly, indexed and through ExecuteIndirect.
+// the hull shader reads each input control point at its own SV_OutputControlPointID; its DXBC indexes the inputs by
+// vOutputControlPointID itself, v[vOutputControlPointID][0], as FXC writes a control point phase of moves alone
+// (vkd3d-proton's hs_layer_viewport)
 #include "d3d12_test.hpp"
+#include "../dxbc_tokens.hpp"
 
 static const char hlsl[] = R"hlsl(
 cbuffer Size : register(b0) { uint patches, instances; };
@@ -13,7 +17,7 @@ struct Point { float2 at : PIXEL; };
 Point vs(uint id : SV_VertexID, uint instance : SV_InstanceID) {
   uint patch = id / 4, corner = id % 4;
   Point p;
-  p.at = 3 * float2(patch + corner % 2, instance + corner / 2);
+  p.at = float2(patch + corner % 2, instance + corner / 2);
   return p;
 }
 struct Factors { float edges[4] : SV_TessFactor; float inside[2] : SV_InsideTessFactor; };
@@ -22,14 +26,53 @@ Factors factors() {
   f.edges[0] = f.edges[1] = f.edges[2] = f.edges[3] = f.inside[0] = f.inside[1] = 3;
   return f;
 }
+// a control point other than its input, so that FXC keeps the control point phase
 [domain("quad")] [partitioning("integer")] [outputtopology("triangle_cw")] [outputcontrolpoints(4)]
-[patchconstantfunc("factors")] Point hs(InputPatch<Point, 4> patch, uint i : SV_OutputControlPointID) { return patch[i]; }
+[patchconstantfunc("factors")] Point hs(InputPatch<Point, 4> patch, uint i : SV_OutputControlPointID) {
+  Point p;
+  p.at = 3 * patch[i].at;
+  return p;
+}
 [domain("quad")] float4 ds(Factors f, float2 uv : SV_DomainLocation, const OutputPatch<Point, 4> patch) : SV_Position {
   float2 at = lerp(lerp(patch[0].at, patch[1].at, uv.x), lerp(patch[2].at, patch[3].at, uv.x), uv.y);
   return float4(at.x / (3 * patches) * 2 - 1, 1 - at.y / (3 * instances) * 2, 0, 1);
 }
 uint ps(uint id : SV_PrimitiveID) : SV_Target { return id + 1; }
 )hlsl";
+
+// FXC copies the ID into r0.x and indexes the inputs by that: each input index relative to r0.x becomes relative to
+// vOutputControlPointID. empty when the hull shader has no such index
+static std::string
+by_control_point_id(const std::string &base) {
+  using namespace dxbc_tokens;
+  auto temp =
+      source(0)[0] & ~(D3D10_SB_OPERAND_4_COMPONENT_SELECTION_MODE_MASK | D3D10_SB_OPERAND_4_COMPONENT_SWIZZLE_MASK);
+  temp |= ENCODE_D3D10_SB_OPERAND_4_COMPONENT_SELECTION_MODE(D3D10_SB_OPERAND_4_COMPONENT_SELECT_1_MODE) |
+          ENCODE_D3D10_SB_OPERAND_4_COMPONENT_SELECT_1(D3D10_SB_4_COMPONENT_X);
+  const uint32_t id = ENCODE_D3D10_SB_OPERAND_NUM_COMPONENTS(D3D10_SB_OPERAND_1_COMPONENT) |
+                      ENCODE_D3D10_SB_OPERAND_TYPE(D3D11_SB_OPERAND_TYPE_OUTPUT_CONTROL_POINT_ID);
+  return rewrite(base, [&](Words &p) {
+    unsigned changed = 0;
+    for (size_t at = 2; at < p.size();) {
+      size_t size = DECODE_D3D10_SB_TOKENIZED_INSTRUCTION_LENGTH(p[at]);
+      if (!size || at + size > p.size())
+        return false;
+      for (size_t w = at + 1; w + 2 < at + size; w++)
+        if (DECODE_D3D10_SB_OPERAND_TYPE(p[w]) == D3D10_SB_OPERAND_TYPE_INPUT &&
+            DECODE_D3D10_SB_OPERAND_INDEX_DIMENSION(p[w]) == D3D10_SB_OPERAND_INDEX_2D &&
+            DECODE_D3D10_SB_OPERAND_INDEX_REPRESENTATION(0, p[w]) == D3D10_SB_OPERAND_INDEX_RELATIVE &&
+            p[w + 1] == temp && p[w + 2] == 0) {
+          p[w + 1] = id;
+          p.erase(p.begin() + w + 2);
+          p[at] = (p[at] & ~D3D10_SB_TOKENIZED_INSTRUCTION_LENGTH_MASK) |
+                  ENCODE_D3D10_SB_TOKENIZED_INSTRUCTION_LENGTH(--size);
+          changed++;
+        }
+      at += size;
+    }
+    return changed != 0;
+  });
+}
 
 int
 main(int argc, char **argv) {
@@ -42,6 +85,10 @@ main(int argc, char **argv) {
        ds = compiler.compile(hlsl, "ds", "ds"), ps = compiler.compile(hlsl, "ps", "ps");
   if (vs.empty() || hs.empty() || ds.empty() || ps.empty()) {
     printf("failed: HLSL did not compile\n");
+    return 1;
+  }
+  if (!compiler.dxc && (hs = by_control_point_id(hs)).empty()) {
+    printf("failed: the hull shader indexes no input by r0.x\n");
     return 1;
   }
   ComPtr<ID3D12Device> device;
