@@ -330,7 +330,11 @@ public:
 
   // a typed buffer view's descriptor (UAVTexelBufferGPUStorage). padding[0] is the buffer's address, which keys a
   // 64-bit or float atomic's lock, with log2 of the view's Metal texel size in the low bits that address leaves 0
-  // (SM50_TEXEL_BUFFER_TEXEL_SIZE), for a shader that declares the slot raw or structured
+  // (SM50_TEXEL_BUFFER_TEXEL_SIZE), for a shader that declares the slot raw or structured.
+  // a view that does not fit in the texture buffer window it starts in, of more elements than Metal's texture buffer
+  // width less that start (kTextureBufferWidth; Direct3D 12 promises 2^27 elements, which always fit, and AMD's and
+  // NVIDIA's drivers take more), is read and written through its memory as a sparse buffer's view is. an R32G32B32
+  // view stays in its window, as that path reads one texel an element
   static void
   AddTexelBuffer(UAVTexelBufferGPUStorage &gpu_storage, Buffer *Buffer, BufferViewKey View, const BufferSlice &Slice) {
     if (!Buffer) {
@@ -339,13 +343,14 @@ public:
     }
     auto format = Buffer->pixelFormat(View);
     auto [buffer_view, first] = Buffer->view_(View, Buffer->current(), Slice.firstElement);
-    uint32_t low = buffer_view.gpu_resource_id
-                       ? uint32_t(first)
-                       : (SM50_TEXEL_BUFFER_METADATA_SPARSE | uint32_t(ORIGINAL_FORMAT(format)));
+    bool wide =
+        !(Slice.elementCount & SM50_TEXEL_BUFFER_METADATA_RGB32) && first + Slice.elementCount > kTextureBufferWidth;
+    bool memory = !buffer_view.gpu_resource_id || wide;
+    uint32_t low = memory ? (SM50_TEXEL_BUFFER_METADATA_SPARSE | uint32_t(ORIGINAL_FORMAT(format))) : uint32_t(first);
     auto address = Buffer->current()->gpuAddress();
     auto texel_size = std::countr_zero(MTLGetTexelSize(format));
     assert(!(address & SM50_TEXEL_BUFFER_TEXEL_SIZE) && !(texel_size & ~SM50_TEXEL_BUFFER_TEXEL_SIZE));
-    gpu_storage.resource_id = buffer_view.gpu_resource_id;
+    gpu_storage.resource_id = memory ? 0 : buffer_view.gpu_resource_id;
     gpu_storage.metadata = ((uint64_t)Slice.elementCount << 32) | low;
     gpu_storage.padding[0] = address | texel_size;
     gpu_storage.padding[1] = address + Slice.byteOffset;
