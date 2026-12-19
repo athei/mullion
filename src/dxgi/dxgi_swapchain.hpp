@@ -739,8 +739,9 @@ public:
   HRESULT
   STDMETHODCALLTYPE
   GetDesc1(DXGI_SWAP_CHAIN_DESC1 *pDesc) final {
+    // E_INVALIDARG, as on Windows (Wine's test_create_swapchain)
     if (pDesc == NULL) {
-      return FAIL(E_POINTER);
+      return FAIL(E_INVALIDARG);
     }
     *pDesc = desc_;
     return S_OK;
@@ -750,7 +751,7 @@ public:
   STDMETHODCALLTYPE
   GetFullscreenDesc(DXGI_SWAP_CHAIN_FULLSCREEN_DESC *pDesc) final {
     if (pDesc == NULL) {
-      return FAIL(E_POINTER);
+      return FAIL(E_INVALIDARG);
     }
     *pDesc = fullscreen_desc_;
     return S_OK;
