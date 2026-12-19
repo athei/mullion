@@ -262,6 +262,10 @@ struct io_binding_map {
   llvm::Value *instance_id_with_base = nullptr;
   llvm::Value *base_vertex_id = nullptr;
   llvm::Value *base_instance_id = nullptr;
+  // the vertex function of a strip's geometry pipeline, whose threads run some vertices another thread runs too: true
+  // on the one thread that runs the vertex's UAV stores and atomics. the others run them as air.DiscardWrites does;
+  // null runs them everywhere
+  llvm::Value *uav_owner = nullptr;
 
   // a mesh shader's outputs, per DXIL element (per vertex, then per primitive): the clip or cull distance its first
   // component is, and for each of its components, row by row, the Metal mesh data the pixel shader takes it as (~0u

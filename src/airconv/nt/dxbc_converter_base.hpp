@@ -898,6 +898,10 @@ public:
   bool CoherentGroupSync() const;
 
 private:
+  // with res.uav_owner, makes `Convert`, the UAV store or atomic, where the thread owns its vertex and makes it again
+  // with air.DiscardWrites elsewhere, and returns true; without it returns false and makes nothing
+  bool OnlyOnUAVOwner(llvm::function_ref<void()> Convert);
+
   llvm::air::AIRBuilder &air;
   llvm::IRBuilderBase &ir;
 
