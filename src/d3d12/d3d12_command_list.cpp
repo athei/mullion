@@ -19,6 +19,7 @@
 #include <atomic>
 #include <bit>
 #include <functional>
+#include <map>
 #include <memory>
 #include "d3d12_command_allocator.hpp"
 #include "d3d12_acceleration_structure.hpp"
@@ -148,6 +149,14 @@ class MTLD3D12GraphicsCommandListImpl : public MTLD3D12DeviceChild<MTLD3D12Graph
   WMTIndexType index_type;
   uint64_t index_offset;
   D3D12_INDEX_BUFFER_VIEW index_view_{}; // what tessellation's object stage reads indices through
+  // the 32-bit copies of windows of a 16-bit index buffer view (WidenedIndices) that the strips without cuts after them
+  // in the pass read: the pass, the view, and per copy its first window, its last and its offset in the list's buffer.
+  // a draw that writes the indices ends the pass at the barrier after it (Order), so they do not change under a copy
+  struct {
+    const EncoderData *pass = nullptr;
+    D3D12_INDEX_BUFFER_VIEW view{};
+    std::map<uint64_t, std::pair<uint64_t, uint64_t>> copies;
+  } widened_;
   // the buffer the last address was found in and the addresses that find it too (LookupBufferByVA's pEnd): index
   // buffers and immediate writes mostly look up one buffer after another. a buffer the list uses lives until it has
   // run, so the entry stays right until Reset, or an aliasing barrier, after which another may take the addresses
@@ -957,6 +966,7 @@ public:
     index_type = {};
     index_offset = 0;
     index_view_ = {};
+    widened_ = {};
     va_found_ = nullptr;
     ForgetBuffers();
 
@@ -2295,6 +2305,60 @@ public:
     return targets;
   }
 
+  // copies `count` 16-bit indices to 32-bit ones at `to_offset` in the list's buffer, which the draw after it reads,
+  // and binds the draw's pipeline again
+  void
+  WidenIndices(WMT::Buffer from, uint64_t from_offset, uint64_t to_offset, UINT count) {
+    auto &widen = allocator_->EncodeRenderCommand<wmtcmd_render_setpso>();
+    widen.type = WMTRenderCommandSetPSO;
+    widen.pso = device_->GetLib().WidenIndices();
+    EncodeBuffer(WMTRenderCommandSetVertexBuffer, from_offset, kCustomBufferArgumentIndex0, obj_handle_t(from));
+    EncodeBuffer(WMTRenderCommandSetVertexBuffer, to_offset, kCustomBufferArgumentIndex1);
+    auto &copy = allocator_->EncodeRenderCommand<wmtcmd_render_draw>();
+    copy = {WMTRenderCommandDraw};
+    copy.primitive_type = WMTPrimitiveTypePoint;
+    copy.vertex_count = count;
+    copy.instance_count = 1;
+    auto &barrier = allocator_->EncodeRenderCommand<wmtcmd_render_memory_barrier>();
+    barrier.type = WMTRenderCommandMemoryBarrier;
+    barrier.scope = WMTBarrierScopeBuffers;
+    barrier.stages_after = WMTRenderStageVertex;
+    barrier.stages_before = WMTRenderStageVertex;
+    auto &draw = allocator_->EncodeRenderCommand<wmtcmd_render_setpso>();
+    draw.type = WMTRenderCommandSetPSO;
+    draw.pso = Pipeline();
+  }
+
+  // the offset in the list's buffer of a 32-bit copy of `count` 16-bit indices from `start` of the bound view, all in
+  // the view. a draw copies the windows of kWidenWindow indices its own are in unless a copy made in the pass holds
+  // them (widened_). each copy costs a draw and a barrier in the pass, which the short strips in a window share; 16384
+  // indices (64 KiB copied) hold the strips of a small buffer in one copy and bound what one short strip of a large
+  // view copies
+  static constexpr uint64_t kWidenWindow = 1u << 14;
+  std::optional<uint64_t>
+  WidenedIndices(UINT start, UINT count) {
+    if (widened_.pass != allocator_->encoder_current || memcmp(&widened_.view, &index_view_, sizeof(index_view_))) {
+      widened_.pass = allocator_->encoder_current;
+      widened_.view = index_view_;
+      widened_.copies.clear();
+    }
+    const uint64_t first = start / kWidenWindow, last = (uint64_t(start) + count - 1) / kWidenWindow;
+    // the copy that starts latest at or before the draw's first window holds the draw when it reaches its last
+    if (auto copy = widened_.copies.upper_bound(first);
+        copy != widened_.copies.begin() && (--copy)->second.first >= last)
+      return copy->second.second + (start - copy->first * kWidenWindow) * sizeof(uint32_t);
+    const uint64_t view = index_view_.SizeInBytes / sizeof(uint16_t), from = first * kWidenWindow;
+    const uint64_t length = std::min(view, (last + 1) * kWidenWindow) - from;
+    auto [wide, offset] = allocator_->AllocateGPUHeap(length * sizeof(uint32_t), sizeof(uint32_t));
+    if (!wide)
+      return std::nullopt;
+    if (allocator_->records_)
+      allocator_->RecordGPUHeap(wide, length * sizeof(uint32_t), "widened indices", 0, length * sizeof(uint32_t));
+    WidenIndices(index_buffer, index_offset + from * sizeof(uint16_t), offset, UINT(length));
+    widened_.copies[first] = {last, offset};
+    return offset + (start - from) * sizeof(uint32_t);
+  }
+
   // stream output (SM50_STREAM_OUTPUT_TARGETS at `TargetsOffset`) runs a draw twice: once counting each geometry
   // invocation's primitives, and after a barrier again, writing them and drawing. its scratch area holds the filled
   // sizes, a total per stream and object threadgroup, and a count per stream and invocation (at most a primitive per
@@ -2437,16 +2501,33 @@ public:
     // Metal reads behind the view; Direct3D reads zero there, including with no index buffer (D3D11.3 8.19.2)
     const uint64_t index_size = index_type == WMTIndexTypeUInt32 ? sizeof(uint32_t) : sizeof(uint16_t);
     const uint64_t there = index_buffer ? index_view_.SizeInBytes / index_size : 0;
-    auto draw = [&](WMT::Buffer indices, uint64_t indices_offset, UINT start, UINT count) {
+    // Metal cuts every strip at an index of all ones. without strip cuts, a 16-bit index of 0xffff is a vertex, which
+    // a 32-bit copy of the bound view's indices keeps (WidenedIndices); the zeros read past the view hold none
+    const bool widen = index_type == WMTIndexTypeUInt16 &&
+                       pso_graphics_->strip_cut == D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED &&
+                       (primitive_type == WMTPrimitiveTypeLineStrip || primitive_type == WMTPrimitiveTypeTriangleStrip);
+    auto draw = [&](WMT::Buffer indices, uint64_t indices_offset, UINT start, UINT count, bool bound) {
       if (!count)
         return;
+      auto type = index_type;
+      uint64_t size = index_size;
+      if (widen && bound) {
+        auto wide = WidenedIndices(start, count);
+        if (!wide)
+          return;
+        indices = allocator_->gpu_heap_buffer_;
+        indices_offset = *wide;
+        start = 0;
+        type = WMTIndexTypeUInt32;
+        size = sizeof(uint32_t);
+      }
       if (auto offset = Predicated(
               D3D12_DRAW_INDEXED_ARGUMENTS{count, InstanceCount, start, BaseVertexLocation, StartInstanceLocation}, 1
           )) {
         auto &cmd = allocator_->EncodeRenderCommand<wmtcmd_render_draw_indexed_indirect>();
         cmd.type = WMTRenderCommandDrawIndexedIndirect;
         cmd.primitive_type = primitive_type;
-        cmd.index_type = index_type;
+        cmd.index_type = type;
         cmd.index_buffer = indices;
         cmd.index_buffer_offset = indices_offset;
         cmd.indirect_args_buffer = allocator_->gpu_heap_buffer_;
@@ -2456,10 +2537,10 @@ public:
       auto &cmd_draw = allocator_->EncodeRenderCommand<wmtcmd_render_draw_indexed>();
       cmd_draw.type = WMTRenderCommandDrawIndexed;
       cmd_draw.primitive_type = primitive_type;
-      cmd_draw.index_type = index_type;
+      cmd_draw.index_type = type;
       cmd_draw.index_count = count;
       cmd_draw.index_buffer = indices;
-      cmd_draw.index_buffer_offset = indices_offset + start * index_size;
+      cmd_draw.index_buffer_offset = indices_offset + start * size;
       cmd_draw.instance_count = InstanceCount;
       cmd_draw.base_vertex = BaseVertexLocation;
       cmd_draw.base_instance = StartInstanceLocation;
@@ -2470,7 +2551,7 @@ public:
       const UINT start = (StartVertexLocation + consumed) % period;
       const UINT count = std::min<uint64_t>(IndexCountPerInstance - consumed, period - start);
       const UINT inside = start < there ? std::min<uint64_t>(count, there - start) : 0;
-      draw(index_buffer, index_offset, start, inside);
+      draw(index_buffer, index_offset, start, inside, true);
       if (auto outside = count - inside) {
         auto [zeros, offset] = allocator_->AllocateGPUHeap(outside * index_size, index_size);
         if (allocator_->records_)
@@ -2478,7 +2559,7 @@ public:
         if (!zeros)
           return;
         memset(zeros, 0, outside * index_size);
-        draw(allocator_->gpu_heap_buffer_, offset, 0, outside);
+        draw(allocator_->gpu_heap_buffer_, offset, 0, outside, false);
       }
       consumed += count;
     }

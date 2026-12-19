@@ -1,0 +1,12 @@
+# a strip without cuts draws from its 16-bit indices, which Metal cuts at 0xffff
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -2450,7 +2450,7 @@
+     const uint64_t there = index_buffer ? index_view_.SizeInBytes / index_size : 0;
+     // Metal cuts every strip at an index of all ones. without strip cuts, a 16-bit index of 0xffff is a vertex, which
+     // a 32-bit copy of the bound view's indices keeps (WidenedIndices); the zeros read past the view hold none
+-    const bool widen = index_type == WMTIndexTypeUInt16 &&
++    const bool widen = false && index_type == WMTIndexTypeUInt16 &&
+                        pso_graphics_->strip_cut == D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED &&
+                        (primitive_type == WMTPrimitiveTypeLineStrip || primitive_type == WMTPrimitiveTypeTriangleStrip);
+     auto draw = [&](WMT::Buffer indices, uint64_t indices_offset, UINT start, UINT count, bool bound) {
