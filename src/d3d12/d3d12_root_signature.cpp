@@ -323,7 +323,9 @@ private:
 
 // the serialized root signature in a container of the length the caller gives. what is not a container is an invalid
 // argument; a whole container with no root signature in it is E_FAIL on Windows (vkd3d-proton's
-// test_root_signature_empty_blob: "Has to be E_FAIL, not E_INVALIDARG, oddly enough")
+// test_root_signature_empty_blob: "Has to be E_FAIL, not E_INVALIDARG, oddly enough"), and a library without a root
+// signature subobject of the name asked for is an invalid argument
+// (test_raytracing_create_root_signature_from_subobject)
 static HRESULT
 RootSignaturePart(
     const void *pBytecode, SIZE_T Length, const void **ppPart, UINT *pSize, LPCWSTR Name = nullptr, bool *FromLibrary = nullptr
@@ -348,7 +350,9 @@ RootSignaturePart(
   }
   if (FromLibrary)
     *FromLibrary = found;
-  return found ? S_OK : FAIL(E_FAIL);
+  if (found)
+    return S_OK;
+  return Name ? FAIL(E_INVALIDARG) : FAIL(E_FAIL);
 }
 
 extern "C" HRESULT WINAPI
