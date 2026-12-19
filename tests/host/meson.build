@@ -154,6 +154,8 @@ test('host_lock', find_program('python3', native : true),
      args : files('lock.py') + [meson.project_source_root() / 'tests/run.py'], suite : 'host')
 test('host_kept', find_program('python3', native : true),
      args : files('kept.py') + [meson.project_source_root() / 'tests/run.py'], suite : 'host')
+test('host_linked_wine', find_program('python3', native : true),
+     args : files('linked_wine.py') + [meson.project_source_root() / 'tests/run.py'], suite : 'host')
 test('host_admission', find_program('python3', native : true),
      args : files('admission.py') + [meson.project_source_root() / 'tests/run.py'], suite : 'host')
 test('host_frames', find_program('python3', native : true),

@@ -701,7 +701,7 @@ def outside(binary, repeat, installed):
     """what a test's result depends on outside the build: this runner, the Wine (each file's size and time) but for
     the build's libraries installed in it, which a test's key holds as it loads them, the configuration file the
     libraries read from the directory the tests run in, the macOS and the GPU, and how many times each test runs"""
-    wine = binary.resolve().parent.parent
+    wine = installation(binary)
     files = [(str(path.relative_to(wine)), path.stat().st_size, path.stat().st_mtime_ns)
              for path in sorted((wine / "lib" / "wine").rglob("*")) if path.is_file() and path.name not in installed]
     configuration = [(name, digest(name)) for name in ("mullion.conf", "dxmt.conf") if Path(name).is_file()]
@@ -723,12 +723,18 @@ def killed(process, binary):
     process.check_returncode()
 
 
+def installation(binary):
+    """the directory of a Wine's bin/wine: its bin directory's parent. bin/wine can be a link to an app bundle's
+    executable outside the installation, whose lib directory stays beside bin"""
+    return binary.parent.resolve().parent
+
+
 def machines(binary):
     """the architectures of Windows programs a Wine runs: its own, and with an arm64 Wine x86_64 and i386 programs
     when it has FEX (xtajit64.dll, and xtajit.dll in a WoW64 Wine) to emulate them"""
     if binary is None:
         return set()
-    lib = binary.resolve().parent.parent / "lib" / "wine"
+    lib = installation(binary) / "lib" / "wine"
     own = {path.name.split("-")[0] for path in lib.glob("*-windows")}
     if "aarch64" in own:
         if not (lib / "aarch64-windows" / "xtajit64.dll").exists():
@@ -957,7 +963,7 @@ def own(args, tests, builds, binary, base):
     # a benchmark's numbers are its result, and a test of the host's own is not of the Wine's libraries: neither is kept
     keeping = binary is not None and not getattr(args, "benchmark", False)
     beyond = outside(binary, args.repeat, set(unix) | {path.name for path in pe.values()}) if keeping else None
-    wine = binary.resolve().parent.parent if binary else None
+    wine = installation(binary) if binary else None
     for old in CACHE.glob("*.json") if keeping else ():
         if time.time() - old.stat().st_mtime > 30 * 24 * 3600:
             old.unlink(missing_ok=True)
