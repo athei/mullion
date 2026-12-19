@@ -114,6 +114,10 @@ TextureAllocation::free(){
 #ifdef __i386__
   wsi::aligned_free(mappedMemory);
 #endif
+  // a shared texture's send right, made or opened, is the allocation's own: the texture does not hold it, and a name
+  // registered for it holds a right of its own
+  if (machPort)
+    WMTMachPortDeallocate(machPort);
   delete this;
 };
 
@@ -302,6 +306,7 @@ Texture::import(mach_port_t mach_port) {
     flags.set(TextureAllocationFlag::Shared);
     return wrap(std::move(texture), info, flags);
   }
+  WMTMachPortDeallocate(mach_port);
   assert(texture && "failed to import shared texture");
   return nullptr;
 }

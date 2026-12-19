@@ -292,7 +292,9 @@
   X(MTL4CommandBuffer_encodeComputePass)                                                                             \
   X(MTL4CommandQueue_feedback)                                                                                         \
   G(MTLDevice_maxBufferLength, uint64_t, obj_uint64_ret, (obj_handle_t device), (device),                              \
-      [(id<MTLDevice>)params->handle maxBufferLength])
+      [(id<MTLDevice>)params->handle maxBufferLength])                                                                 \
+  D(WMTMachPortDeallocate, obj_noret, (mach_port_t mach_port), (mach_port),                                            \
+      mach_port_deallocate(mach_task_self(), (mach_port_t)params->handle))
 
 #define WMT_UNPAREN(...) __VA_ARGS__
 #define WMT_UNIX_CALL_CODE(name, ...) WMTUnix_##name,
