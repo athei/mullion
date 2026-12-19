@@ -342,7 +342,8 @@ main(int argc, char **argv) {
   // and what it reports holds. one sample is a count a pass with no outputs takes ("will report a value of 1,
   // indicating simple-sampled only, for drivers that do not support the feature", DirectX-Specs, VulkanOn12), and the
   // others are counts of 1 to 16 (d3d12_unattached_samples draws each), a shader-visible heap of the largest size
-  // given is made, and none of the capabilities Mullion has no test for are reported
+  // given is made, and none of the capabilities Mullion has no test for are reported (d3d12_point_rounding tests
+  // PointSamplingAddressesNeverRoundUp)
   step("options 19");
   reference::D3D12_FEATURE_DATA_D3D12_OPTIONS19 options19{};
   if (expect(device->CheckFeatureSupport(D3D12_FEATURE(reference::D3D12_FEATURE_D3D12_OPTIONS19), &options19,
@@ -353,9 +354,9 @@ main(int argc, char **argv) {
         "sample counts %#x without outputs", options19.SupportedSampleCountsWithNoOutputs
     );
     expect(
-        !options19.MismatchingOutputDimensionsSupported && !options19.PointSamplingAddressesNeverRoundUp &&
-            !options19.RasterizerDesc2Supported && !options19.NarrowQuadrilateralLinesSupported &&
-            !options19.AnisoFilterWithPointMipSupported && !options19.ComputeOnlyCustomHeapSupported,
+        !options19.MismatchingOutputDimensionsSupported && !options19.RasterizerDesc2Supported &&
+            !options19.NarrowQuadrilateralLinesSupported && !options19.AnisoFilterWithPointMipSupported &&
+            !options19.ComputeOnlyCustomHeapSupported,
         "options 19 reports a capability"
     );
     expect(options19.MaxSamplerDescriptorHeapSize >= D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE &&
