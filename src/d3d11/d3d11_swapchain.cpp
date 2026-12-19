@@ -528,6 +528,10 @@ CreateSwapChain(
   default:
     return DXGI_ERROR_INVALID_CALL;
   }
+  // a swap chain of no format is refused with E_INVALIDARG whatever its swap effect (Wine's test_create_swapchain
+  // and test_swapchain_formats); the first ResizeBuffers would refuse a flip one with DXGI_ERROR_INVALID_CALL
+  if (pDesc->Format == DXGI_FORMAT_UNKNOWN)
+    return E_INVALIDARG;
   auto swapchain = Com<IDXGISwapChain1>::transfer(
       new MTLD3D11SwapChain(pFactory, pDevice, adapter.ptr(), hWnd, pDesc, pFullscreenDesc)
   );
