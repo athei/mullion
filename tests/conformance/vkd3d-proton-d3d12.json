@@ -831,9 +831,7 @@
   "verdict": "passed"
  },
  "test_large_texel_buffer_view": {
-  "verdict": "failed",
-  "failed": 21,
-  "first": "test_large_texel_buffer_view:5000:Test 2: Test failed: Got data 0, expected 0x1234567 at 0."
+  "verdict": "passed"
  },
  "test_layered_rendering_dxbc": {
   "verdict": "passed"

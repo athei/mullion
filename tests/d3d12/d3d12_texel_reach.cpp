@@ -4,16 +4,18 @@
 // Mullion reads a typed view through one Metal texture buffer over the whole buffer, at the view's first element
 // (Buffer::prepareAllocationViews), and Metal's texture buffers hold at most 2^28 texels (its feature set tables).
 // an R32 buffer one window past 2^28 elements is written through a raw view, element i holding i, then read through
-// a typed view whose window straddles 2^28, and through one past it
+// a typed view whose window straddles 2^28, through one past it, and at the same elements through a view of the whole
+// buffer, wider than a Metal texture buffer. a view of more than 2^27 elements is past what Direct3D 12 promises, and
+// AMD's and NVIDIA's drivers take one (VKD3D-Proton's test_large_texel_buffer_view reads and writes 2^29)
 #include "d3d12_test.hpp"
 
 static const char hlsl[] = R"hlsl(
-cbuffer C : register(b0) { uint first; }
+cbuffer C : register(b0) { uint first; uint at; }
 RWByteAddressBuffer whole : register(u0);
 RWByteAddressBuffer read_back : register(u1);
 Buffer<uint> window : register(t0);
 [numthreads(64, 1, 1)] void fill(uint i : SV_DispatchThreadID) { whole.Store((first + i) * 4, first + i); }
-[numthreads(64, 1, 1)] void copy(uint i : SV_DispatchThreadID) { read_back.Store(i * 4, window[i]); }
+[numthreads(64, 1, 1)] void copy(uint i : SV_DispatchThreadID) { read_back.Store(i * 4, window[at + i]); }
 )hlsl";
 
 int
@@ -33,7 +35,7 @@ main(int argc, char **argv) {
   D3D12_DESCRIPTOR_RANGE range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1};
   D3D12_ROOT_PARAMETER params[4] = {{D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS}, {D3D12_ROOT_PARAMETER_TYPE_UAV},
                                     {D3D12_ROOT_PARAMETER_TYPE_UAV}, {D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE}};
-  params[0].Constants = {0, 0, 1};
+  params[0].Constants = {0, 0, 2};
   params[1].Descriptor = {0, 0};
   params[2].Descriptor = {1, 0};
   params[3].DescriptorTable = {1, &range};
@@ -62,12 +64,24 @@ main(int argc, char **argv) {
   CHECK(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)));
   CHECK(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr, IID_PPV_ARGS(&list)));
   CHECK(list->Close());
-  // a window that straddles Metal's limit, and one wholly past it
-  for (UINT64 first : {metal_texels - span / 2, metal_texels}) {
-    step("a typed view of elements %llu to %llu", (unsigned long long)first, (unsigned long long)(first + span - 1));
+  // a window that straddles Metal's limit, one wholly past it, and the whole buffer read where the first does: the
+  // elements read from `first`, the view's from `view_first`
+  struct {
+    UINT64 first, view_first, view_count;
+  } reads[] = {
+      {metal_texels - span / 2, metal_texels - span / 2, span},
+      {metal_texels, metal_texels, span},
+      {metal_texels - span / 2, 0, elements},
+  };
+  for (auto [first, view_first, view_count] : reads) {
+    step(
+        "a typed view of elements %llu to %llu, at %llu to %llu", (unsigned long long)view_first,
+        (unsigned long long)(view_first + view_count - 1), (unsigned long long)first,
+        (unsigned long long)(first + span - 1)
+    );
     D3D12_SHADER_RESOURCE_VIEW_DESC view{DXGI_FORMAT_R32_UINT, D3D12_SRV_DIMENSION_BUFFER,
                                          D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING};
-    view.Buffer = {first, UINT(span)};
+    view.Buffer = {view_first, UINT(view_count)};
     device->CreateShaderResourceView(whole.Get(), &view, heap->GetCPUDescriptorHandleForHeapStart());
     CHECK(forget(readback.Get()));
     CHECK(allocator->Reset());
@@ -75,8 +89,8 @@ main(int argc, char **argv) {
     ID3D12DescriptorHeap *heaps[] = {heap.Get()};
     list->SetDescriptorHeaps(1, heaps);
     list->SetComputeRootSignature(rs.Get());
-    UINT first32 = UINT(first);
-    list->SetComputeRoot32BitConstants(0, 1, &first32, 0);
+    UINT constants[] = {UINT(first), UINT(first - view_first)};
+    list->SetComputeRoot32BitConstants(0, 2, constants, 0);
     list->SetComputeRootUnorderedAccessView(1, whole->GetGPUVirtualAddress());
     list->SetComputeRootUnorderedAccessView(2, read_back->GetGPUVirtualAddress());
     list->SetComputeRootDescriptorTable(3, heap->GetGPUDescriptorHandleForHeapStart());
