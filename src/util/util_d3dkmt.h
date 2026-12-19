@@ -112,8 +112,29 @@ typedef struct _D3DKMT_ESCAPE
   D3DKMT_HANDLE      hContext;
 } D3DKMT_ESCAPE;
 
+typedef struct _D3DKMT_CREATEDCFROMMEMORY
+{
+  void         *pMemory;
+  UINT          Format; /* D3DDDIFORMAT */
+  UINT          Width;
+  UINT          Height;
+  UINT          Pitch;
+  HDC           hDeviceDc;
+  PALETTEENTRY *pColorTable;
+  HDC           hDc;
+  HANDLE        hBitmap;
+} D3DKMT_CREATEDCFROMMEMORY;
+
+typedef struct _D3DKMT_DESTROYDCFROMMEMORY
+{
+  HDC    hDc;
+  HANDLE hBitmap;
+} D3DKMT_DESTROYDCFROMMEMORY;
+
 extern "C"
 {
   DECLSPEC_IMPORT NTSTATUS WINAPI D3DKMTEscape(const D3DKMT_ESCAPE *desc);
   DECLSPEC_IMPORT NTSTATUS WINAPI D3DKMTCloseAdapter(const D3DKMT_CLOSEADAPTER *desc);
+  DECLSPEC_IMPORT NTSTATUS WINAPI D3DKMTCreateDCFromMemory(D3DKMT_CREATEDCFROMMEMORY *desc);
+  DECLSPEC_IMPORT NTSTATUS WINAPI D3DKMTDestroyDCFromMemory(const D3DKMT_DESTROYDCFROMMEMORY *desc);
 }

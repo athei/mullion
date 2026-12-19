@@ -5,6 +5,10 @@
 #include "com/com_private_data.hpp"
 #include "d3d11_1.h"
 #include "dxgi1_2.h"
+#include "util_d3dkmt.h"
+#include <cstdint>
+#include <new>
+#include <vector>
 
 namespace mullion {
 
@@ -12,17 +16,26 @@ namespace mullion {
 // holds the resource (IDXGIResource1::CreateSubresourceSurface; Wine's test_subresource_surface)
 class MTLD3D11Surface final : public ComObject<IDXGISurface2> {
 public:
+  // the DC is the kernel's DC of memory (D3DKMTCreateDCFromMemory), as on Windows: its bitmap is a DIB without a
+  // section and with no image size (Wine's test_getdc)
   struct GDIState {
     mullion::mutex mutex;
     HDC dc = nullptr;
-    HGDIOBJ old = nullptr;
-    void *bits = nullptr;
+    HANDLE bitmap = nullptr;
+    std::vector<uint32_t> bits;
+
+    void
+    destroy() {
+      D3DKMT_DESTROYDCFROMMEMORY desc{dc, bitmap};
+      D3DKMTDestroyDCFromMemory(&desc);
+      dc = nullptr;
+      bitmap = nullptr;
+      std::vector<uint32_t>().swap(bits);
+    }
 
     ~GDIState() {
-      if (dc) {
-        DeleteObject(SelectObject(dc, old));
-        DeleteDC(dc);
-      }
+      if (dc)
+        destroy();
     }
   };
 
@@ -137,14 +150,23 @@ public:
     const auto &desc = desc_;
     if (gdi_->dc)
       return DXGI_ERROR_INVALID_CALL;
-    // top-down, as a texture's rows are
-    BITMAPINFO info{{sizeof(BITMAPINFOHEADER), LONG(desc.Width), -LONG(desc.Height), 1, WORD(8 * texel), BI_RGB}};
-    HDC dc = CreateCompatibleDC(nullptr);
-    HBITMAP bitmap = dc ? CreateDIBSection(dc, &info, DIB_RGB_COLORS, &gdi_->bits, nullptr, 0) : nullptr;
-    if (!bitmap) {
-      DeleteDC(dc);
+    try {
+      gdi_->bits.resize(size_t(desc.Width) * desc.Height);
+    } catch (const std::bad_alloc &) {
       return E_OUTOFMEMORY;
     }
+    // top-down, as a texture's rows are
+    D3DKMT_CREATEDCFROMMEMORY create{gdi_->bits.data(), dc_format, desc.Width, desc.Height, desc.Width * texel};
+    create.hDeviceDc = CreateCompatibleDC(nullptr);
+    bool made = create.hDeviceDc && !D3DKMTCreateDCFromMemory(&create);
+    if (create.hDeviceDc)
+      DeleteDC(create.hDeviceDc);
+    if (!made) {
+      std::vector<uint32_t>().swap(gdi_->bits);
+      return E_OUTOFMEMORY;
+    }
+    gdi_->dc = create.hDc;
+    gdi_->bitmap = create.hBitmap;
     if (!Discard) {
       Com<ID3D11Device> device;
       resource_->GetDevice(&device);
@@ -158,12 +180,11 @@ public:
         hr = context_->Map(staging.ptr(), 0, D3D11_MAP_READ, 0, &mapped);
       }
       if (FAILED(hr)) {
-        DeleteObject(bitmap);
-        DeleteDC(dc);
+        gdi_->destroy();
         return hr;
       }
       for (UINT y = 0; y < desc.Height; y++)
-        memcpy(static_cast<char *>(gdi_->bits) + size_t(y) * desc.Width * texel,
+        memcpy(reinterpret_cast<char *>(gdi_->bits.data()) + size_t(y) * desc.Width * texel,
                static_cast<char *>(mapped.pData) + size_t(y) * mapped.RowPitch, size_t(desc.Width) * texel);
       context_->Unmap(staging.ptr(), 0);
     }
@@ -190,9 +211,7 @@ public:
         target->Release();
     if (depth)
       depth->Release();
-    gdi_->old = SelectObject(dc, bitmap);
-    gdi_->dc = dc;
-    *phdc = dc;
+    *phdc = gdi_->dc;
     return S_OK;
   }
 
@@ -211,12 +230,10 @@ public:
       D3D11_BOX box{UINT(dirty.left), UINT(dirty.top), 0, UINT(dirty.right), UINT(dirty.bottom), 1};
       context_->UpdateSubresource(
           resource_, subresource_, &box,
-          static_cast<char *>(gdi_->bits) + (size_t(dirty.top) * desc.Width + dirty.left) * texel, desc.Width * texel, 0
+          gdi_->bits.data() + size_t(dirty.top) * desc.Width + dirty.left, desc.Width * texel, 0
       );
     }
-    DeleteObject(SelectObject(gdi_->dc, gdi_->old));
-    DeleteDC(gdi_->dc);
-    gdi_->dc = nullptr;
+    gdi_->destroy();
     return S_OK;
   }
 
@@ -234,6 +251,8 @@ private:
   // the bytes of a texel of the formats GDI has, DXGI_FORMAT_B8G8R8A8_UNORM and its sRGB form, which are a 32-bit
   // bitmap's
   static constexpr UINT texel = 4;
+  // D3DDDIFMT_A8R8G8B8, the D3DDDIFORMAT of the B8G8R8A8 formats' layout
+  static constexpr UINT dc_format = 21;
 
   ID3D11Resource *resource_;
   ID3D11DeviceContext *context_;
