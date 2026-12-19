@@ -18,6 +18,7 @@
 
 #pragma once
 #include "Metal.hpp"
+#include "mullion_kmt.hpp"
 #include "rc/util_rc_ptr.hpp"
 #include <windows.h>
 #include <atomic>
@@ -29,23 +30,13 @@ namespace mullion {
 using KeyedMutexAcquire = std::function<void(uint64_t)>;
 using KeyedMutexRelease = std::function<void(uint64_t)>;
 
-// the keyed mutex's shared state: it lives in the carrier of the share the mutex belongs to, past the share's own
-// identity, so one object carries both and every handle to the share is a handle to the state - a handle kept
-// after every resource of the share is released still names the key, its owner and its abandonment, which is what
-// a later open of that handle comes back with (tests/d3d11/d3d11_shared_texture_crossprocess.cpp). the GPU
-// ordering travels separately, on the shared event whose mach port is registered under the mutex's own name (the
-// carrier pattern of d3d11_fence.cpp). the state is the contract of IDXGIKeyedMutex: "the initial key is zero and
-// subsequent keys are those released" (Microsoft Learn, IDXGIKeyedMutex::AcquireSync), and "a keyed mutex does not
-// support recursive calls to the AcquireSync method"
-struct SharedMutexState {
-  char tag[20];
-  volatile LONG64 owner;     // the owning instance's token, 0 when the mutex is free
-  volatile LONG abandoned;   // set when the owner is destroyed while owning, and never cleared
-  volatile LONG waiters;     // the acquires asleep on the wake semaphore, or about to be
-  uint64_t current_key;      // the key the last release released with
-  uint64_t fence_value;      // the value the last release signaled on the shared event
-};
-
+// a shared texture's keyed mutex: Wine's D3DKMT keyed mutex, as DXMT's is, so the key, its owner and its abandonment
+// are the session's and a mutex DXMT made orders against this one. its private runtime data is the name its shared
+// event's mach port is published under, the event every instance orders its GPU work on: an acquire waits for the
+// fence value the last release signaled, and a release signals the next. the contract is IDXGIKeyedMutex's: "the
+// initial key is zero and subsequent keys are those released" (Microsoft Learn, IDXGIKeyedMutex::AcquireSync), and "a
+// keyed mutex does not support recursive calls to the AcquireSync method". D3DKMT's owner is the thread that acquired,
+// so the thread that acquires releases, and one that exits owning the mutex abandons it
 class KeyedMutex {
 public:
   void incRef();
@@ -53,18 +44,17 @@ public:
 
   ~KeyedMutex();
 
-  // `carrier` is the mapping that holds the state, `state_offset` bytes into it. each mutex keeps a handle to it
-  // and its own view of it, so the state is the share's own bytes and this mutex holds them open under its own
-  // handle, for as long as this mutex lives and no longer
-  static Rc<KeyedMutex> create(WMT::Device device, HANDLE carrier, size_t state_offset);
-  static Rc<KeyedMutex> import(WMT::Device device, HANDLE carrier, size_t state_offset, const char *event_name);
+  static Rc<KeyedMutex> create(WMT::Device device);
+  // the mutex whose D3DKMT global handle is `global`
+  static Rc<KeyedMutex> import(WMT::Device device, D3DKMT_HANDLE global);
 
   HRESULT acquire(KeyedMutexAcquire &&func_acquire, uint64_t key, uint32_t milliseconds);
   HRESULT release(KeyedMutexRelease &&func_release, uint64_t key);
 
-  const char *
-  name() const {
-    return name_;
+  // the handle a shared texture's record names the mutex by (SharedResourceData::mutex_handle)
+  D3DKMT_HANDLE
+  globalHandle() const {
+    return global_;
   }
 
   WMT::Reference<WMT::SharedEvent>
@@ -75,19 +65,11 @@ public:
 private:
   KeyedMutex() = default;
 
-  // maps the state out of the carrier, under a handle of this mutex's own
-  static Rc<KeyedMutex> mapCarrierState(HANDLE carrier, size_t state_offset);
-  // opens the semaphore every instance's waiters sleep on, named after the mutex
-  bool openWake();
-  // wakes every waiter, to look at the state again
-  void wake();
-
-  char name_[54] = {};         // the shared event's bootstrap name, which every instance looks its mach port up by
-  HANDLE mapping_ = nullptr;   // the carrier, kept open so the state outlives the mutex that mapped it
-  void *carrier_view_ = nullptr;
-  SharedMutexState *state_ = nullptr;
-  HANDLE wake_ = nullptr;
-  uint64_t token_ = 0;
+  D3DKMT_HANDLE local_ = 0;
+  D3DKMT_HANDLE global_ = 0;
+  // whether this instance owns the mutex: D3DKMT's owner is a thread, which another instance on it would pass for
+  std::atomic<bool> owned_ = false;
+  uint64_t fence_value_ = 0;
   // whether the event this mutex orders on is the share's own. an instance whose creator's event is gone makes an
   // event of its own, which counts only its own releases: it waits for what that event has, never for a value
   // nothing would signal

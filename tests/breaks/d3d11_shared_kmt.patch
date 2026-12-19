@@ -1,0 +1,12 @@
+# a keyed mutex opened in the publishing process does not keep its event's name
+diff --git a/src/mullion/mullion_keyed_mutex.cpp b/src/mullion/mullion_keyed_mutex.cpp
+--- a/src/mullion/mullion_keyed_mutex.cpp
++++ b/src/mullion/mullion_keyed_mutex.cpp
+@@ -103,7 +103,6 @@
+   if (WMTBootstrapLookUp(name, &mach_port)) {
+     WMT::SharedNameHold hold(name);
+     ret->event_ = device.newSharedEventWithMachPort(mach_port);
+-    hold.keep(ret->event_.handle);
+   }
+   if (!ret->event_) {
+     // the creator's event is gone: this instance has no earlier work of the share's to order against, so it orders

@@ -1,12 +1,15 @@
-# a release that wakes none of the instances waiting for the key it releases.
+# a release that leaves the key with its owner, so none of the instances waiting for the key it releases wakes.
 diff --git a/src/mullion/mullion_keyed_mutex.cpp b/src/mullion/mullion_keyed_mutex.cpp
 --- a/src/mullion/mullion_keyed_mutex.cpp
 +++ b/src/mullion/mullion_keyed_mutex.cpp
-@@ -309,7 +309,6 @@
-   func_release(fence);
-   if (!orders_shared_)
-     local_fence_ = fence;
--  wake();
+@@ -163,10 +163,6 @@
+   release.hKeyedMutex = local_;
+   release.Key = key;
+   release.FenceValue = fence;
+-  if (NTSTATUS status = Kmt()->release_mutex(&release)) {
+-    WARN("KeyedMutex: Failed to release keyed mutex: ", status);
+-    return E_FAIL;
+-  }
+   owned_.store(false, std::memory_order_release);
    return S_OK;
  }
- 

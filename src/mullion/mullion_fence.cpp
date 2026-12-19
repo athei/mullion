@@ -20,7 +20,9 @@
 #include "log/log.hpp"
 #include "util_env.hpp"
 #include <array>
+#include <cstdio>
 #include <mutex>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -67,7 +69,16 @@ EventListener::setEventOnValue(WMT::SharedEvent shared, HANDLE event, uint64_t v
 
 #ifdef _WIN32
 
-void makeUniqueName(char (&out)[54]);
+static void
+makeUniqueName(char (&out)[54]) {
+  std::random_device rd;
+  std::mt19937_64 gen(rd());
+  std::uniform_int_distribution<uint64_t> dis;
+  std::snprintf(
+      out, sizeof(out), "MULLION_shared_%016llx%016llx", static_cast<unsigned long long>(dis(gen)),
+      static_cast<unsigned long long>(dis(gen))
+  );
+}
 
 // a shared fence travels as an ordinary handle on any Wine: a file mapping whose contents name its event's mach port,
 // which winemetal's bootstrap resolves in any process of the session, so duplicated and inherited handles reopen it.

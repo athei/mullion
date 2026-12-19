@@ -1,0 +1,13 @@
+# a legacy handle that is not the D3DKMT resource's global handle
+diff --git a/src/mullion/mullion_shared_texture.hpp b/src/mullion/mullion_shared_texture.hpp
+--- a/src/mullion/mullion_shared_texture.hpp
++++ b/src/mullion/mullion_shared_texture.hpp
+@@ -52,7 +52,7 @@
+   // the legacy handle, which GetSharedHandle gives on every texture of a share that has one
+   HANDLE
+   legacyHandle() const {
+-    return reinterpret_cast<HANDLE>(uintptr_t(global_));
++    return reinterpret_cast<HANDLE>(uintptr_t(global_ & ~0xc0000000u));
+   }
+
+   // an NT handle to the share, published under `name` when one is given, inherited as `attributes` asks

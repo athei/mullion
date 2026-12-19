@@ -9,11 +9,13 @@
 // https://learn.microsoft.com/en-us/windows/win32/api/d3d11_3/nf-d3d11_3-id3d11fence-createsharedhandle
 // https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgiresource1-createsharedhandle
 // https://learn.microsoft.com/en-us/windows/win32/api/d3d11_1/nf-d3d11_1-id3d11device1-opensharedresource1
-// the leak bound is Mullion's own: macOS has no shared NT handles, so a shared fence, texture or keyed mutex is
-// published to other processes under a launchd name (MULLION_shared_..., winemetal_unix.c: shared_name), and launchd
-// keeps a name until the port registered under it dies. names that outlive their objects pile up for as long as the
-// user stays logged in, and some 20,000 of them stopped every Direct3D 12 command queue from being created. so every
-// name the objects here registered must be gone once the objects are released. launchd's names are read with
+// the leak bound is Mullion's own: macOS has no shared NT handles, so a shared fence is published to other processes
+// under a launchd name (MULLION_shared_..., winemetal_unix.c: shared_name), and launchd keeps a name until the port
+// registered under it dies. names that outlive their objects pile up for as long as the user stays logged in, and some
+// 20,000 of them stopped every Direct3D 12 command queue from being created. so every name the objects here registered
+// must be gone once the objects are released. a shared texture and its keyed mutex's event are published as DXMT
+// publishes them, by the one broker of their process, whose launchd name (DXMT_shared_v2_...) lives as long as the
+// process: they add no name of their own, and the broker's goes when its process ends. launchd's names are read with
 // launchctl, through a unix shell (ntdll's __wine_unix_spawnvp); a name another process registered meanwhile is not
 // counted. the objects open in this process and in a child, and each opened object shows its creator's value: an
 // initial fence value, or the texels a texture was created with. Windows keeps a shared object while any NT handle to
@@ -32,13 +34,14 @@
 namespace {
 
 const UINT fence_count = 8, texture_count = 8, planar_count = 2, side = 4;
-// names each object registers: its own, its keyed mutex's, and a planar texture's second plane's
-const size_t wanted_names = 2 * fence_count + texture_count + texture_count / 2 + planar_count * 3;
+// names the objects register: a fence's own; textures register none
+const size_t wanted_names = 2 * fence_count;
 const DWORD wait_ms = 10000;
+const char fence_prefix[] = "MULLION_shared_", broker_prefix[] = "DXMT_shared_v2_";
 
-// the names in launchd's domain for this user that Mullion registers
+// the names in launchd's domain for this user that start with `prefix`, or with either prefix Mullion registers
 std::set<std::string>
-names() {
+names(const char *prefix = fence_prefix) {
   std::set<std::string> found;
   using Spawn = LONG(WINAPI *)(char *const *, int);
   using UnixName = char *(CDECL *)(const WCHAR *);
@@ -61,8 +64,9 @@ names() {
   if (FILE *file = _wfopen(path, L"r")) {
     char line[512];
     while (fgets(line, sizeof(line), file)) {
-      if (char *name = strstr(line, "MULLION_shared_"))
-        found.insert(std::string(name, strcspn(name, " \t\r\n")));
+      for (const char *wanted : {fence_prefix, broker_prefix})
+        if (char *name = strstr(line, wanted); name && (!prefix || !strcmp(prefix, wanted)))
+          found.insert(std::string(name, strcspn(name, " \t\r\n")));
       whole = !strcmp(line, "}\n");
     }
     fclose(file);
@@ -330,7 +334,7 @@ main(int argc, char **argv) {
   expect(SUCCEEDED(d.device1->OpenSharedResource1(handles[2 * fence_count], IID_PPV_ARGS(&again))) &&
              holds(d.device11.Get(), d.context.Get(), again.Get(), color(0)),
          "the texture did not open again");
-  // the keyed mutex and the second plane have names of their own
+  // the keyed mutex's event and the second plane are published apart from the texture
   expect(SUCCEEDED(d.device1->OpenSharedResource1(handles[2 * fence_count + 1], IID_PPV_ARGS(&again_keyed))) &&
              SUCCEEDED(again_keyed.As(&again_mutex)) &&
              holds(d.device11.Get(), d.context.Get(), again_keyed.Get(), color(1)),
@@ -341,8 +345,7 @@ main(int argc, char **argv) {
              "the planar texture did not open again"))
     again_planar->GetDesc(&planar_desc);
   expect(planar_desc.Format == DXGI_FORMAT_NV12, "the planar texture opened again as format %u", planar_desc.Format);
-  // a keyed texture whose mutex lost its name still opens, its mutex then ordering against an event of its own: only
-  // the names show that the objects opened in this process hold them
+  // the names show that the fences opened in this process hold them
   auto held = among(registered, names());
   expect(held.size() == registered.size(), "%zu of the %zu names went while objects opened from them live",
          registered.size() - held.size(), registered.size());
@@ -428,7 +431,7 @@ main(int argc, char **argv) {
   HANDLE ready = CreateEventA(&inherit, TRUE, FALSE, nullptr), go = CreateEventA(&inherit, TRUE, FALSE, nullptr);
   if (!expect(ready && go, "CreateEvent: %lu", GetLastError()))
     return verdict();
-  auto quiet = names();
+  auto quiet = names(nullptr);
   command = "\"" + std::string(executable) + "\" --exit " + std::to_string(reinterpret_cast<uintptr_t>(ready)) + " " +
             std::to_string(reinterpret_cast<uintptr_t>(go));
   child = {};
@@ -439,11 +442,11 @@ main(int argc, char **argv) {
   CloseHandle(child.hThread);
   std::set<std::string> ended;
   if (expect(WaitForSingleObject(ready, wait_ms) == WAIT_OBJECT_0, "the ending child made no objects")) {
-    for (auto &name : names())
+    for (auto &name : names(nullptr))
       if (!quiet.count(name))
         ended.insert(name);
-    // a D3D12 and a D3D11 fence, and a keyed texture
-    expect(ended.size() >= 4, "the ending child registered %zu names, want 4", ended.size());
+    // a D3D12 and a D3D11 fence, and the broker of its keyed texture
+    expect(ended.size() >= 3, "the ending child registered %zu names, want 3", ended.size());
   }
   SetEvent(go);
   if (!expect(WaitForSingleObject(child.hProcess, wait_ms) == WAIT_OBJECT_0, "the ending child did not end"))
