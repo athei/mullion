@@ -1,7 +1,8 @@
 // contract: a pipeline state gives a cached blob, and a pipeline created from the same description with that blob
 // is created (D3D12_CACHED_PIPELINE_STATE: "intended to be filled with the data retrieved from
 // ID3D12PipelineState::GetCachedBlob"); a blob that is not one of this driver's is refused with
-// D3D12_ERROR_DRIVER_VERSION_MISMATCH, which tells the application to do without its cache; the device says it
+// D3D12_ERROR_DRIVER_VERSION_MISMATCH, which tells the application to do without its cache, and this driver's blob of
+// another pipeline with E_INVALIDARG, since it does not match the description; the device says it
 // supports this (D3D12_SHADER_CACHE_SUPPORT_SINGLE_PSO: "This is always supported"). a pipeline created from a blob
 // works: its dispatch writes what the shader computes. the same holds for a graphics pipeline's blob.
 // AtomicCopyBufferUINT and AtomicCopyBufferUINT64 copy their one element, in order with the list's other copies.
@@ -79,6 +80,15 @@ main(int argc, char **argv) {
       hr = create(foreign.data(), foreign.size(), refused);
       expect(hr == D3D12_ERROR_DRIVER_VERSION_MISMATCH && !refused, "another driver's blob", hr, D3D12_ERROR_DRIVER_VERSION_MISMATCH);
     }
+  }
+  // this driver's blob of another pipeline does not match the description: E_INVALIDARG, not a driver mismatch
+  // (vkd3d-proton's test_get_cached_blob, which runs on native drivers too: "Using mismatched shader code must fail")
+  for (int kind = 0; kind < 2; kind++) {
+    compute.CachedPSO = graphics.CachedPSO = {blobs[!kind]->GetBufferPointer(), blobs[!kind]->GetBufferSize()};
+    refused.Reset();
+    HRESULT hr = kind ? device->CreateGraphicsPipelineState(&graphics, IID_PPV_ARGS(&refused))
+                      : device->CreateComputePipelineState(&compute, IID_PPV_ARGS(&refused));
+    expect(hr == E_INVALIDARG && !refused, "another pipeline's blob", hr, E_INVALIDARG);
   }
   if (!again[0]) {
     printf("failed: no pipeline from a cached blob\n");
