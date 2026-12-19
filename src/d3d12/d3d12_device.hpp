@@ -875,12 +875,27 @@ struct MTLD3D12SamplerKeyHash {
 
 namespace replay {
 struct Recorder;
-}
+struct Threads;
+// whether this thread makes recorded pipelines again (d3d12_pipeline_replay.cpp): what it makes holds the device by a
+// private reference, as the replay does
+bool Replaying();
+// until the replay's `threads` on a device have ended, which run at the releasing thread's priority from then, at most
+// THREAD_PRIORITY_HIGHEST
+void Wait(Threads &threads);
+} // namespace replay
 
 class MTLD3D12Device : public ID3D12Device15 {
 public:
+  virtual void AddRefPrivate() = 0;
+  virtual void ReleasePrivate() = 0;
+  // whether the application holds a reference to the device, by its own or by an object of the device's
+  virtual bool Referenced() = 0;
   virtual WMT::Device GetMTLDevice() = 0;
   replay::Recorder *recorder = nullptr;
+  // the replay's threads on the device, which look at Referenced before each pipeline they make: the application's
+  // last release waits for them, so that none is still in a Metal compile once it has let the device go, also when its
+  // process ends right after. the threads share them, so that the last one's end does not touch a destroyed device
+  std::shared_ptr<replay::Threads> replay_threads;
   UINT64 max_buffer_length = 0;
   HRESULT ValidateResourceDescs(
       const D3D12_RESOURCE_DESC *pDesc, const D3D12_HEAP_PROPERTIES *pHeapProps, const D3D12_CLEAR_VALUE *clear

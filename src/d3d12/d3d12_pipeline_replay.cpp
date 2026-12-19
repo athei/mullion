@@ -24,6 +24,25 @@
 // of memory. what is left is made by a later launch
 namespace mullion::replay {
 
+// the recorded pipelines of a store, made again by the threads of one device after another (Run)
+struct Replay {
+  WMT::Reference<WMT::CacheReader> reader;
+  std::vector<Sha1Digest> keys;
+  std::atomic<size_t> next = 0, made = 0, marked = 0, failed = 0;
+  std::atomic<int> running = 0;
+  std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+};
+
+// the replay's threads on one device (MTLD3D12Device::replay_threads), shared by the device and each thread
+struct Threads {
+  std::atomic<uint32_t> count = 0;
+  mullion::mutex mutex;
+  // those still running, and the priority they run at: a release that waits for them raises it to its own, at most
+  // THREAD_PRIORITY_HIGHEST
+  std::vector<HANDLE> handles;
+  int priority = THREAD_PRIORITY_LOWEST;
+};
+
 struct Recorder {
   WMT::CacheWriter writer;
   mullion::mutex mutex;
@@ -32,6 +51,7 @@ struct Recorder {
   uint32_t sampler_emulations = 0;
   uint32_t part = 0;
   std::vector<Sha1Digest> current;
+  std::shared_ptr<Replay> replay;
 };
 
 namespace {
@@ -322,19 +342,155 @@ Make(MTLD3D12Device *device, const std::string &bytes, WMT::CacheReader &reader,
   return static_cast<MTLD3D12ComputePipelineState *>(made.ptr())->WaitPipeline();
 }
 
-// waits until a pipeline may be made: false once macOS is short of memory
+// waits until a pipeline may be made: false once macOS is short of memory, or the application released the device
 bool
 Turn(MTLD3D12Device *device, std::deque<ReplayInput> &last) {
   while (DeferredPipeline::ApplicationCompiles() || !device->ArchiveHasRoom()) {
-    if (memory::Governing())
+    if (memory::Governing() || !device->Referenced())
       return false;
     last.clear();
     Sleep(100);
   }
-  return !memory::Governing();
+  return !memory::Governing() && device->Referenced();
+}
+
+// the replay's last line, once its last thread has ended with each recorded pipeline taken
+void
+Ended(Replay &replay) {
+  if (replay.running.fetch_sub(1) != 1 || replay.next.load() < replay.keys.size())
+    return;
+  WARN(
+      "pipeline replay: made ", replay.made.load(), " pipelines, ", replay.failed.load(), " failed, ",
+      replay.marked.load(), " already marked, in ",
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - replay.start).count(),
+      " ms"
+  );
+}
+
+// one of the replay's threads, `held` its reference to the device
+void
+Body(Com<MTLD3D12Device, false> &held, Replay &replay, Threads &threads) {
+  HANDLE self = nullptr;
+  DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &self, 0, FALSE, DUPLICATE_SAME_ACCESS);
+  {
+    std::lock_guard lock(threads.mutex);
+    SetThreadPriority(GetCurrentThread(), threads.priority);
+    if (self)
+      threads.handles.push_back(self);
+  }
+  WMTSetThreadQoS(0);
+  replaying = true;
+  DeferredPipeline::EnterBackground();
+  held->KeepsArchive();
+  std::deque<ReplayInput> last;
+  auto &keys = replay.keys;
+  // a thread takes a pipeline once it may make it: the next device goes on with those not taken
+  for (size_t at; replay.next.load() < keys.size() && Turn(held.ptr(), last) &&
+                  (at = replay.next.fetch_add(1)) < keys.size();) {
+    auto &key = keys[at];
+    // a mark saves replay work only. the first draw still asks Metal and compiles on a miss
+    if (held->InArchive(key) || held->InArchive(SamplerVariantKey(key, held->UnusedSamplerEmulations()))) {
+      replay.marked.fetch_add(1);
+      continue;
+    }
+    auto stored = replay.reader.get(RecordKey(key));
+    bool ok = false;
+    if (stored) {
+      std::string bytes(stored.getBytes(nullptr, 0), '\0');
+      stored.getBytes(bytes.data(), bytes.size());
+      if (bytes.size() > sizeof(Sha1Digest)) {
+        size_t body = bytes.size() - sizeof(Sha1Digest);
+        if (!memcmp(Sha1HashState::compute(bytes.data(), body).data, bytes.data() + body, sizeof(Sha1Digest))) {
+          bytes.resize(body);
+          ok = Make(held.ptr(), bytes, replay.reader, last);
+        }
+      }
+    }
+    (ok ? replay.made : replay.failed).fetch_add(1);
+  }
+  Ended(replay);
+  if (self) {
+    std::lock_guard lock(threads.mutex);
+    std::erase(threads.handles, self);
+    CloseHandle(self);
+  }
+  // a release waiting for the threads holds the device until the last has let it go, and the count outlives the device
+  held = nullptr;
+  if (!--threads.count)
+    threads.count.notify_all();
+}
+
+// the replay's threads on `device`, a quarter of the CPUs at background QoS. they hold it by private references, as
+// what they make does (MTLD3D12DeviceChild), and take no more pipelines once the application has released it: the
+// count the application sees is its own, and its next D3D12CreateDevice makes a new device, which goes on with the
+// rest. its last release waits for them (MTLD3D12Device::replay_threads, Wait)
+void
+Run(MTLD3D12Device *device, const std::shared_ptr<Replay> &replay) {
+  size_t from = replay->next.load();
+  if (from >= replay->keys.size())
+    return;
+  int count = std::max<int>(1, mullion::thread::hardware_concurrency() / 4);
+  WARN(
+      "pipeline replay: checking ", replay->keys.size() - from, " of ", replay->keys.size(), " recorded pipelines on ",
+      count, " threads"
+  );
+  if (!device->replay_threads)
+    device->replay_threads = std::make_shared<Threads>();
+  auto threads = device->replay_threads;
+  for (int i = 0; i < count; i++) {
+    // counted before the thread starts, since it may end at once
+    replay->running++;
+    threads->count++;
+    try {
+      mullion::thread([held = Com<MTLD3D12Device, false>(device), replay, threads]() mutable {
+        Body(held, *replay, *threads);
+      }).detach();
+    } catch (const MTLD3DError &error) {
+      WARN("pipeline replay: ", error.message());
+      Ended(*replay);
+      if (!--threads->count)
+        threads->count.notify_all();
+      break;
+    }
+  }
 }
 
 } // namespace
+
+bool
+Replaying() {
+  return replaying;
+}
+
+void
+Wait(Threads &threads) {
+  // the replay's threads take a raised Windows priority at once, also while they wait for a compile: Wine sets their
+  // Mach policies from it, the throughput and latency QoS tiers included (server/thread.c). it reaches them only, not
+  // the compile pool's thread that runs a compile they wait for (DeferredPipeline, below normal), and where Wine leaves
+  // the scheduling to macOS (mullion_qos.hpp) not their QoS class, which only a thread itself changes. at most highest:
+  // a time-critical releaser would make them non-timeshare
+  {
+    std::lock_guard lock(threads.mutex);
+    int own = GetThreadPriority(GetCurrentThread());
+    int priority = std::min<int>(own, THREAD_PRIORITY_HIGHEST);
+    if (own != THREAD_PRIORITY_ERROR_RETURN && priority > threads.priority) {
+      threads.priority = priority;
+      for (auto handle : threads.handles)
+        SetThreadPriority(handle, priority);
+    }
+  }
+  uint32_t left = threads.count.load();
+  if (!left)
+    return;
+  auto start = std::chrono::steady_clock::now();
+  for (uint32_t running = left; running; running = threads.count.load())
+    threads.count.wait(running);
+  WARN(
+      "pipeline replay: the device's last release waited ",
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count(),
+      " ms for ", left, " threads"
+  );
+}
 
 void
 Record(MTLD3D12Device *device, const PipelineStateStream &stream, ID3D12RootSignature *signature, const Sha1Digest &key) {
@@ -385,9 +541,16 @@ Prebuild(MTLD3D12Device *device) {
   if (!first) {
     if (recorder.writer)
       device->recorder = &recorder;
+    // a device made once the application released the one the replay ran on goes on with it. one device's threads at
+    // a time: a device of another adapter made while they run leaves them the list, at a quarter of the CPUs, and when
+    // their device is released first the rest waits for the next device made. that loses warm-up, nothing else
+    if (recorder.replay && !recorder.replay->running.load())
+      Run(device, recorder.replay);
     return;
   }
-  auto keys = std::make_shared<std::vector<Sha1Digest>>();
+  auto replay = std::make_shared<Replay>();
+  replay->reader = reader;
+  auto &keys = replay->keys;
   Sha1Digest part[kPart];
   size_t count = kPart;
   while (auto stored = reader.get(PartKey(recorder.part))) {
@@ -397,7 +560,7 @@ Prebuild(MTLD3D12Device *device) {
       return;
     }
     count = size / sizeof(Sha1Digest);
-    keys->insert(keys->end(), part, part + count);
+    keys.insert(keys.end(), part, part + count);
     recorder.part++;
   }
   if (count < kPart) {
@@ -407,60 +570,12 @@ Prebuild(MTLD3D12Device *device) {
   recorder.writer = cache.getWriter();
   if (recorder.writer)
     device->recorder = &recorder;
-  if (keys->empty())
+  if (keys.empty())
     return;
-  recorder.keys.reserve(keys->size());
-  recorder.keys.insert(keys->begin(), keys->end());
-  // a quarter of the CPUs, at background QoS
-  int threads = std::max<int>(1, mullion::thread::hardware_concurrency() / 4);
-  auto next = std::make_shared<std::atomic<size_t>>(0);
-  auto made = std::make_shared<std::atomic<size_t>>(0), failed = std::make_shared<std::atomic<size_t>>(0);
-  auto kept = std::make_shared<std::atomic<size_t>>(0);
-  auto running = std::make_shared<std::atomic<int>>(threads);
-  WARN("pipeline replay: checking ", keys->size(), " recorded pipelines on ", threads, " threads");
-  Com<MTLD3D12Device> held = device;
-  for (int i = 0; i < threads; i++) {
-    mullion::thread([=]() mutable {
-      SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
-      WMTSetThreadQoS(0);
-      replaying = true;
-      DeferredPipeline::EnterBackground();
-      held->KeepsArchive();
-      auto start = std::chrono::steady_clock::now();
-      std::deque<ReplayInput> last;
-      for (size_t at; (at = next->fetch_add(1)) < keys->size();) {
-        auto &key = (*keys)[at];
-        // a mark saves replay work only. the first draw still asks Metal and compiles on a miss
-        if (held->InArchive(key) || held->InArchive(SamplerVariantKey(key, held->UnusedSamplerEmulations()))) {
-          kept->fetch_add(1);
-          continue;
-        }
-        if (!Turn(held.ptr(), last))
-          break;
-        auto stored = reader.get(RecordKey(key));
-        bool ok = false;
-        if (stored) {
-          std::string bytes(stored.getBytes(nullptr, 0), '\0');
-          stored.getBytes(bytes.data(), bytes.size());
-          if (bytes.size() > sizeof(Sha1Digest)) {
-            size_t body = bytes.size() - sizeof(Sha1Digest);
-            if (!memcmp(Sha1HashState::compute(bytes.data(), body).data, bytes.data() + body, sizeof(Sha1Digest))) {
-              bytes.resize(body);
-              ok = Make(held.ptr(), bytes, reader, last);
-            }
-          }
-        }
-        (ok ? made : failed)->fetch_add(1);
-      }
-      if (running->fetch_sub(1) == 1)
-        WARN(
-            "pipeline replay: made ", made->load(), " pipelines, ", failed->load(), " failed, ", kept->load(),
-            " archived already, of ", keys->size(), ", in ",
-            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count(),
-            " ms"
-        );
-    }).detach();
-  }
+  recorder.keys.reserve(keys.size());
+  recorder.keys.insert(keys.begin(), keys.end());
+  recorder.replay = replay;
+  Run(device, replay);
 }
 
 } // namespace mullion::replay

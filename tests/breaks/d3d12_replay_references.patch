@@ -1,0 +1,19 @@
+# the pipeline replay's threads hold the device by a public reference.
+--- a/src/d3d12/d3d12_pipeline_replay.cpp
++++ b/src/d3d12/d3d12_pipeline_replay.cpp
+@@ -380,6 +380,7 @@
+   }
+   WMTSetThreadQoS(0);
+   replaying = true;
++  held->AddRef();
+   DeferredPipeline::EnterBackground();
+   held->KeepsArchive();
+   std::deque<ReplayInput> last;
+@@ -415,6 +416,7 @@
+     CloseHandle(self);
+   }
+   // a release waiting for the threads holds the device until the last has let it go, and the count outlives the device
++  held->Release();
+   held = nullptr;
+   if (!--threads.count)
+     threads.count.notify_all();
