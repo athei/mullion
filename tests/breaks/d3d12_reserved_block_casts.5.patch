@@ -1,0 +1,12 @@
+# a twin's tile mapped after a mapping change keeps what its heap tile held, which a written sync copies into the texture
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -761,7 +761,7 @@
+       if (!capturable)
+         scope.inflight->cmdbuf.encodeWaitForEvent(mapped_->sharedEvent(), mapping_value_);
+       if (!refresh.empty())
+-        RefreshTwins(*scope.inflight, refresh);
++        (void)refresh;
+       Trace("tile mappings: done");
+     };
+     if (!Hold(work))

@@ -2754,7 +2754,11 @@ public:
       void **ppResource
   ) {
     InitReturnPtr(ppResource);
+    D3D12_RESOURCE_DESC1 written{};
+    if (pDesc)
+      written.Flags = pDesc->Flags, written.Format = pDesc->Format;
     if (pSession || (NumCastableFormats && !pCastableFormats) ||
+        WritesWithoutBarriers(pDesc ? &written : nullptr, InitialLayout) ||
         (pDesc && BufferMisused(pDesc->Dimension, InitialLayout, {pCastableFormats, NumCastableFormats})))
       return FAIL(E_INVALIDARG);
     return CreateReserved(
