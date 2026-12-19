@@ -475,6 +475,23 @@ public:
     return false;
   }
 
+  bool
+  Referenced() override {
+    return m_refCount.load();
+  }
+
+  ULONG STDMETHODCALLTYPE
+  Release() override {
+    // the private reference keeps the device while the replay's threads end. a replay thread does not wait for itself,
+    // and at DLL detach the process has ended the threads already
+    AddRefPrivate();
+    ULONG count = MTLD3D12Object::Release();
+    if (!count && replay_threads && !replay::Replaying() && !this_thread::isInModuleDetachment())
+      replay::Wait(*replay_threads);
+    ReleasePrivate();
+    return count;
+  }
+
   EventListener &
   GetEventListener() override {
     std::call_once(listening_, [this] { event_listener_ = std::make_unique<EventListener>(); });
