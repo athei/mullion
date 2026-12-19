@@ -167,7 +167,7 @@ static uint32_t
 PixelShaderVaryings(const D3D12_SHADER_BYTECODE &PS) {
   using namespace microsoft;
   CSignatureParser parser;
-  if (!PS.pShaderBytecode || FAILED(DXBCGetInputSignature(PS.pShaderBytecode, &parser)))
+  if (!PS.pShaderBytecode || FAILED(DXBCGetInputSignature(PS.pShaderBytecode, PS.BytecodeLength, &parser)))
     return 0;
   const D3D11_SIGNATURE_PARAMETER *parameters;
   uint32_t scalars = 0, count = parser.GetParameters(&parameters);
@@ -213,7 +213,7 @@ static uint32_t
 VertexShaderVaryings(const D3D12_SHADER_BYTECODE &VS) {
   using namespace microsoft;
   CSignatureParser parser;
-  if (!VS.pShaderBytecode || FAILED(DXBCGetOutputSignature(VS.pShaderBytecode, &parser)))
+  if (!VS.pShaderBytecode || FAILED(DXBCGetOutputSignature(VS.pShaderBytecode, VS.BytecodeLength, &parser)))
     return 128;
   const D3D11_SIGNATURE_PARAMETER *parameters;
   uint32_t registers = 0, count = parser.GetParameters(&parameters);
@@ -238,7 +238,7 @@ static bool
 VertexShaderOutputsPosition(const D3D12_SHADER_BYTECODE &VS) {
   using namespace microsoft;
   CSignatureParser parser;
-  if (!VS.pShaderBytecode || FAILED(DXBCGetOutputSignature(VS.pShaderBytecode, &parser)))
+  if (!VS.pShaderBytecode || FAILED(DXBCGetOutputSignature(VS.pShaderBytecode, VS.BytecodeLength, &parser)))
     return true;
   const D3D11_SIGNATURE_PARAMETER *parameters;
   uint32_t count = parser.GetParameters(&parameters);
@@ -250,7 +250,7 @@ VertexShaderOutputsPosition(const D3D12_SHADER_BYTECODE &VS) {
 
 HRESULT
 ExtractMTLInputLayoutElements(
-    MTLD3D12Device *device, const void *pShaderBytecodeWithInputSignature,
+    MTLD3D12Device *device, const void *pShaderBytecodeWithInputSignature, SIZE_T BytecodeLength,
     const D3D12_INPUT_ELEMENT_DESC *pInputElementDescs, uint32_t NumElements, SM50_IA_INPUT_ELEMENT *pInputLayout,
     uint32_t *pNumElementsOut
 ) {
@@ -260,7 +260,7 @@ ExtractMTLInputLayoutElements(
   uint32_t register_mask = 0;
 
   CSignatureParser parser;
-  HRESULT hr = DXBCGetInputSignature(pShaderBytecodeWithInputSignature, &parser);
+  HRESULT hr = DXBCGetInputSignature(pShaderBytecodeWithInputSignature, BytecodeLength, &parser);
   if (FAILED(hr)) {
     return hr;
   }
@@ -623,8 +623,8 @@ CompileFunction(
       break;
     }
     case SM50_SHADER_MESH_SHADER: {
-      auto &[next, type, pixel, conservative, amplified, triangles, slices, flat, noperspective, barycentrics] =
-          *(SM50_SHADER_MESH_SHADER_DATA *)arg;
+      auto &[next, type, pixel, pixel_length, conservative, amplified, triangles, slices, flat, noperspective,
+             barycentrics] = *(SM50_SHADER_MESH_SHADER_DATA *)arg;
       hash(bool(pixel), conservative, amplified, triangles, slices, flat, noperspective, barycentrics);
       break;
     }
@@ -1636,7 +1636,8 @@ public:
     SM50_SHADER_STREAM_OUTPUT_DATA so_data{};
     if (stream_output) {
       if (FAILED(hr = ExtractStreamOutputElements(
-              last_stage.pShaderBytecode, std::span(pDesc->StreamOutput.pSODeclaration, pDesc->StreamOutput.NumEntries),
+              last_stage.pShaderBytecode, last_stage.BytecodeLength,
+              std::span(pDesc->StreamOutput.pSODeclaration, pDesc->StreamOutput.NumEntries),
               std::span(pDesc->StreamOutput.pBufferStrides, pDesc->StreamOutput.NumStrides), so_elements
           )))
         return hr;
@@ -1806,8 +1807,8 @@ public:
     if (!mesh_shader) {
       elements.resize(pDesc->InputLayout.NumElements);
       hr = ExtractMTLInputLayoutElements(
-          device_, pDesc->VS.pShaderBytecode, pDesc->InputLayout.pInputElementDescs, pDesc->InputLayout.NumElements,
-          elements.data(), &data_ia_layout.num_elements
+          device_, pDesc->VS.pShaderBytecode, pDesc->VS.BytecodeLength, pDesc->InputLayout.pInputElementDescs,
+          pDesc->InputLayout.NumElements, elements.data(), &data_ia_layout.num_elements
       );
       if (FAILED(hr))
         return hr;
@@ -1961,7 +1962,10 @@ public:
     if (mesh_shader) {
       // the mesh shader names its outputs as the pixel shader's inputs, and without an amplification shader runs
       // DispatchMesh's grid itself (in parts, past Metal's limit)
-      SM50_SHADER_MESH_SHADER_DATA link{&common, SM50_SHADER_MESH_SHADER, pDesc->PS.pShaderBytecode};
+      SM50_SHADER_MESH_SHADER_DATA link{
+          &common, SM50_SHADER_MESH_SHADER, pDesc->PS.pShaderBytecode,
+          uint32_t(std::min<SIZE_T>(pDesc->PS.BytecodeLength, UINT32_MAX))
+      };
       link.amplified = AS.pShaderBytecode;
       object_stage = AS.pShaderBytecode || conservative;
       if (conservative) {
@@ -2431,7 +2435,7 @@ CreateGraphicsPipelineState(
         return FAIL(E_INVALIDARG);
       const void *part;
       UINT size;
-      if (FAILED(microsoft::DXBCGetRootSignature(code.pShaderBytecode, &part, &size)))
+      if (FAILED(microsoft::DXBCGetRootSignature(code.pShaderBytecode, code.BytecodeLength, &part, &size)))
         continue;
       if (signature) {
         if (size != signature_size || memcmp(part, signature, size))

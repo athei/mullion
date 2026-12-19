@@ -13,17 +13,17 @@ namespace mullion {
 
 // stream output's elements, from its declaration (D3D11's and D3D12's entries are one layout): each entry's components,
 // from the output register of its stream that carries its semantic, or a gap, at the next offset of its slot's vertex.
-// `pBytecode` is the stage before stream output: the geometry shader, or the vertex shader. `Strides` are the
-// application's, for the slots it gave one. what is refused is what Windows refuses in Wine's test_stream_output
-// (dlls/d3d11/tests/d3d11.c)
+// `pBytecode` is the stage before stream output: the geometry shader, or the vertex shader, `BytecodeLength` bytes.
+// `Strides` are the application's, for the slots it gave one. what is refused is what Windows refuses in Wine's
+// test_stream_output (dlls/d3d11/tests/d3d11.c)
 template <typename Entry>
 HRESULT
 ExtractStreamOutputElements(
-    const void *pBytecode, std::span<const Entry> Entries, std::span<const UINT> Strides,
+    const void *pBytecode, SIZE_T BytecodeLength, std::span<const Entry> Entries, std::span<const UINT> Strides,
     std::vector<SM50_STREAM_OUTPUT_ELEMENT2> &Elements
 ) {
   microsoft::CSignatureParser5 outputs;
-  if (HRESULT hr = microsoft::DXBCGetOutputSignature(pBytecode, &outputs); FAILED(hr))
+  if (HRESULT hr = microsoft::DXBCGetOutputSignature(pBytecode, BytecodeLength, &outputs); FAILED(hr))
     return hr;
   uint32_t offsets[4] = {};
   // the slots that take an output: one of gaps alone is refused

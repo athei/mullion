@@ -332,7 +332,7 @@ RootSignaturePart(
       microsoft::DXBCGetSizeAssumingValidPointer(pBytecode) > Length ||
       !ShaderContainerHolds(pBytecode, microsoft::DXBCGetSizeAssumingValidPointer(pBytecode)))
     return FAIL(E_INVALIDARG);
-  if (!Name && SUCCEEDED(microsoft::DXBCGetRootSignature(pBytecode, ppPart, pSize)))
+  if (!Name && SUCCEEDED(microsoft::DXBCGetRootSignature(pBytecode, Length, ppPart, pSize)))
     return S_OK;
   bool found = false;
   for (auto &subobject : ReadSubobjects({pBytecode, Length})) {
@@ -518,7 +518,7 @@ public:
         return hr;
       auto bytes = static_cast<const uint8_t *>(serialized->GetBufferPointer());
       blob_.assign(bytes, bytes + serialized->GetBufferSize());
-      if (FAILED(microsoft::DXBCGetRootSignature(blob_.data(), &pRawRootSig, &RawRootSigSize)))
+      if (FAILED(microsoft::DXBCGetRootSignature(blob_.data(), blob_.size(), &pRawRootSig, &RawRootSigSize)))
         return FAIL(E_FAIL);
     }
     Digest = Sha1HashState::compute(pRawRootSig, RawRootSigSize);
