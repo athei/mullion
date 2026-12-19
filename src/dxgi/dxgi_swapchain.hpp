@@ -20,6 +20,7 @@
 #include <atomic>
 #include <cfloat>
 #include <climits>
+#include <new>
 
 namespace mullion {
 
@@ -59,6 +60,52 @@ public:
     operator bool() { return protected_; }
   };
 };
+
+struct RestoreWindowData {
+  HWND window;
+  wsi::MullionWindowState state;
+  HMODULE module;
+};
+
+inline DWORD WINAPI
+RestoreWindowThread(void *param) {
+  auto data = static_cast<RestoreWindowData *>(param);
+  HMODULE module = data->module;
+  wsi::leaveFullscreenMode(data->window, &data->state, true);
+  delete data;
+  if (module)
+    FreeLibraryAndExitThread(module, 0);
+  return 0;
+}
+
+// a window of another thread is changed by waiting for that thread, which may
+// be waiting for this one, as when an application exits: as in wined3d's
+// set_window_state(), a new thread does it then, and keeps this module loaded
+// until it is done
+inline void
+RestoreWindow(HWND window, const wsi::MullionWindowState &state) {
+  if (GetWindowThreadProcessId(window, nullptr) == GetCurrentThreadId()) {
+    auto restored = state;
+    wsi::leaveFullscreenMode(window, &restored, true);
+    return;
+  }
+  auto data = new (std::nothrow) RestoreWindowData{window, state, nullptr};
+  if (!data)
+    return;
+  if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                          reinterpret_cast<LPCWSTR>(&RestoreWindowThread),
+                          &data->module))
+    data->module = nullptr;
+  if (HANDLE thread =
+          CreateThread(nullptr, 0, RestoreWindowThread, data, 0, nullptr)) {
+    CloseHandle(thread);
+    return;
+  }
+  ERR("DXGI: Failed to create a thread to restore the window");
+  if (data->module)
+    FreeLibrary(data->module);
+  delete data;
+}
 
 // what the D3D11 and D3D12 swap chains share: the window, its fullscreen state
 // and display modes, frame latency and the presentation settings. each makes
@@ -133,8 +180,18 @@ public:
   }
 
   ~SwapChain() {
-    if (!fullscreen_desc_.Windowed)
+    // a swap chain released in fullscreen mode puts the display mode and the
+    // window back, as wined3d does. not when the process exits: its other
+    // threads are gone, a new one would not run, and the system restores a
+    // mode set with CDS_FULLSCREEN when its process exits
+    if (!fullscreen_desc_.Windowed) {
       static_cast<MTLDXGIOutput *>(target_.ptr())->SetFullscreen(false);
+      if (!this_thread::isInModuleDetachment()) {
+        RestoreDisplayMode(monitor_);
+        if (wsi::isWindow(hWnd))
+          RestoreWindow(hWnd, window_state_);
+      }
+    }
     WMT::ReleaseMetalView(native_view_);
     if (present_semaphore_) {
       if (diag::profile)
