@@ -1519,9 +1519,7 @@
   "verdict": "passed"
  },
  "test_sm67_helper_lane_only_wave_ops": {
-  "verdict": "failed",
-  "failed": 1,
-  "first": "test_sm67_helper_lane_only_wave_ops:4949:Test PSO 0: Test failed: (1, 1): expected (-100.000000, 66.000000, 55.000000, 44.000000), got (-100.000000, 70.000000, 59.000000, 48.000000)."
+  "verdict": "passed"
  },
  "test_sm67_helper_lane_wave_ops": {
   "verdict": "passed"

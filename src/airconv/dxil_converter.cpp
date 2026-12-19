@@ -3144,15 +3144,24 @@ convert_dxil(
         // the first lane that is not a helper, as D3D has it, and its value for every lane, the helpers' too: in a
         // loop that runs until a lane's value is the first lane's (a "waterfall" over the wave's distinct values), a
         // helper given zero, or a first lane that is a helper, never matches, and the loop never ends (Dragon's
-        // Dogma 2's PS_Culltest hung the GPU). a loop only helpers are still in takes the first of them
+        // Dogma 2's PS_Culltest hung the GPU). a loop only helpers are still in takes the first of them, where the
+        // value is compared with the lane's own; anywhere else they get zero, as Windows' drivers give
+        // (vkd3d-proton's test_sm67_helper_lane_only_wave_ops)
         auto ctz = ctx.module.getOrInsertFunction(
             "air.ctz.i64", FunctionType::get(ir.getInt64Ty(), {ir.getInt64Ty(), ir.getInt1Ty()}, false)
         );
+        bool waterfall = llvm::any_of(call->users(), [&](User *user) {
+          auto compare = dyn_cast<CmpInst>(user);
+          return compare && compare->isEquality() && is_contained(compare->operands(), a(1));
+        });
         auto helper = is_helper();
         auto real = lanes_where(ir.CreateNot(helper));
         auto active = lanes_where(ir.getTrue());
-        auto lanes = ir.CreateSelect(ir.CreateICmpNE(real, ir.getInt64(0)), real, active);
+        auto any_real = ir.CreateICmpNE(real, ir.getInt64(0));
+        auto lanes = ir.CreateSelect(any_real, real, active);
         ret = move("simd_shuffle", a(1), {i16(ir.CreateCall(ctz, {lanes, ir.getFalse()}))});
+        if (!waterfall)
+          ret = ir.CreateSelect(any_real, ret, Constant::getNullValue(ty));
       } else
         ret = move("simd_broadcast_first", a(1), {});
       break;
