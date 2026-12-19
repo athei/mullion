@@ -20,6 +20,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -93,10 +94,24 @@ def wine_suite(dll, source, objects, out):
     return names, lambda name: ([exe, dll], {"MULLION_TEST": name, "WINETEST_PLATFORM": "windows"})
 
 
+def x86_64_compiler(cc):
+    """the compiler of a build's toolchain that makes x86_64 programs: the build's own, or the toolchain's x86_64 one,
+    found as the build's is (beside it, or on the PATH). an ARM64X build's is arm64ec's, which takes no x86 flag such
+    as -msse2"""
+    machine, toolchain = Path(cc[0]).name.split("-", 1)
+    if machine == "x86_64":
+        return cc
+    wanted = str(Path(cc[0]).with_name(f"x86_64-{toolchain}"))
+    found = shutil.which(wanted)
+    if not found:
+        sys.exit(f"vkd3d-proton's tests are built for x86_64, which {cc[0]} does not build for: {wanted} is not found")
+    return [found, *cc[1:]]
+
+
 def vkd3d_suite(checkout, builds, binary, env, out):
-    """vkd3d-proton's Direct3D 12 tests: the program, its tests, and how one of them is run"""
-    # the build's compiler, and the IDL compiler of its toolchain
-    cc = run.compiler(builds)
+    """vkd3d-proton's Direct3D 12 tests, for x86_64: the program, its tests, and how one of them is run"""
+    # the build's toolchain's compiler for x86_64, and its IDL compiler
+    cc = x86_64_compiler(run.compiler(builds))
     widl = cc[0].rsplit("-", 1)[0] + "-widl"
     meson = lambda path, name: re.findall(r"'(\w+\.\w+)'", re.search(rf"{name} = \[(.*?)\]", path.read_text(), re.S)[1])
     (out / "include").mkdir(parents=True, exist_ok=True)
