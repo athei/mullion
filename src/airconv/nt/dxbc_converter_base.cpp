@@ -1492,7 +1492,7 @@ Converter::operator()(const InstLoad &load) {
   for (uint8_t i = 0; i < 4; i++)
     if (GetMask(load.dst) & (1 << i))
       Used |= 1 << Tex->Swizzle[i];
-  auto [Value, Residency] = ReadTexel(*Tex, Address, ArrayIndex, SampleIndex, LOD, Used);
+  auto [Value, Residency] = ReadTexel(*Tex, Address, ArrayIndex, SampleIndex, LOD, Used, load.feedback.has_value());
 
   StoreOperand(load.dst, MaskSwizzle(Value, GetMask(load.dst), Tex->Swizzle));
   StoreFeedback(load.feedback, Residency);
@@ -1577,8 +1577,8 @@ Converter::WritableResidency(
   return Merged;
 }
 
-llvm::Value *
-Converter::ReadSparseTexelBuffer(const TextureResourceHandle &Tex, llvm::Value *Address) {
+std::pair<llvm::Value *, llvm::Value *>
+Converter::ReadSparseTexelBuffer(const TextureResourceHandle &Tex, llvm::Value *Address, bool Feedback) {
   auto TexelTy = air.getTexelType(Tex.Texture);
   bool IsFloat = Tex.Texture.sample_type == llvm::air::Texture::sample_float;
   auto Module = air.getModule();
@@ -1591,9 +1591,10 @@ Converter::ReadSparseTexelBuffer(const TextureResourceHandle &Tex, llvm::Value *
     auto I8 = ir.getInt8Ty();
     auto F32 = ir.getFloatTy();
     auto F16 = ir.getHalfTy();
+    // the texel, and the address of the element it was read from: 0 where nothing was read
+    auto ResultTy = llvm::StructType::get(ctx.llvm, {TexelTy, I64});
     Function = llvm::Function::Create(
-        llvm::FunctionType::get(TexelTy, {I64, I32, I32}, false),
-        llvm::GlobalValue::InternalLinkage, FnName, Module
+        llvm::FunctionType::get(ResultTy, {I64, I32, I32}, false), llvm::GlobalValue::InternalLinkage, FnName, Module
     );
     auto Entry = llvm::BasicBlock::Create(ctx.llvm, "entry", Function);
     auto Dispatch = llvm::BasicBlock::Create(ctx.llvm, "dispatch", Function);
@@ -1607,7 +1608,7 @@ Converter::ReadSparseTexelBuffer(const TextureResourceHandle &Tex, llvm::Value *
     B.CreateCondBr(OOB, DefaultBB, Dispatch);
 
     B.SetInsertPoint(DefaultBB);
-    B.CreateRet(ZeroVec);
+    B.CreateRet(llvm::ConstantStruct::get(ResultTy, {ZeroVec, B.getInt64(0)}));
 
     B.SetInsertPoint(Dispatch);
     auto Idx64 = B.CreateZExt(Idx, I64);
@@ -1626,6 +1627,11 @@ Converter::ReadSparseTexelBuffer(const TextureResourceHandle &Tex, llvm::Value *
       v = C.CreateInsertElement(v, a, uint64_t(3));
       return v;
     };
+    auto Return = [&](llvm::IRBuilder<> &C, llvm::Value *Texel, uint64_t StrideBytes) {
+      llvm::Value *Result = C.CreateInsertValue(llvm::UndefValue::get(ResultTy), Texel, {0u});
+      auto Element = C.CreateAdd(BaseAddr, C.CreateMul(Idx64, C.getInt64(StrideBytes)));
+      C.CreateRet(C.CreateInsertValue(Result, Element, {1u}));
+    };
 
     if (!IsFloat) {
       auto Z = B.getInt32(0), One = B.getInt32(1);
@@ -1641,7 +1647,7 @@ Converter::ReadSparseTexelBuffer(const TextureResourceHandle &Tex, llvm::Value *
             v = Signed ? C.CreateSExt(v, I32) : C.CreateZExt(v, I32);
           Vals[i] = v;
         }
-        C.CreateRet(MakeVec(C, Vals[0], Vals[1], Vals[2], Vals[3]));
+        Return(C, MakeVec(C, Vals[0], Vals[1], Vals[2], Vals[3]), Bytes * Comps);
       };
       AddIntCase(13, I8, 1, false);   // R8Uint
       AddIntCase(14, I8, 1, true);    // R8Sint
@@ -1671,7 +1677,7 @@ Converter::ReadSparseTexelBuffer(const TextureResourceHandle &Tex, llvm::Value *
         auto g = C.CreateAnd(C.CreateLShr(w, 10), C.getInt32(0x3ff));
         auto b = C.CreateAnd(C.CreateLShr(w, 20), C.getInt32(0x3ff));
         auto a = C.CreateLShr(w, 30);
-        C.CreateRet(MakeVec(C, r, g, b, a));
+        Return(C, MakeVec(C, r, g, b, a), 4);
       }
     } else {
       auto Zf = llvm::ConstantFP::get(F32, 0.0), Onef = llvm::ConstantFP::get(F32, 1.0);
@@ -1696,7 +1702,7 @@ Converter::ReadSparseTexelBuffer(const TextureResourceHandle &Tex, llvm::Value *
         }
         if (BGRA)
           std::swap(Vals[0], Vals[2]);
-        C.CreateRet(MakeVec(C, Vals[0], Vals[1], Vals[2], Vals[3]));
+        Return(C, MakeVec(C, Vals[0], Vals[1], Vals[2], Vals[3]), Bytes * Comps);
       };
       auto AddFloatCase = [&](uint32_t Code, llvm::Type *ElemTy, unsigned Comps) {
         auto BB = llvm::BasicBlock::Create(ctx.llvm, "", Function);
@@ -1710,7 +1716,7 @@ Converter::ReadSparseTexelBuffer(const TextureResourceHandle &Tex, llvm::Value *
             v = C.CreateFPExt(v, F32);
           Vals[i] = v;
         }
-        C.CreateRet(MakeVec(C, Vals[0], Vals[1], Vals[2], Vals[3]));
+        Return(C, MakeVec(C, Vals[0], Vals[1], Vals[2], Vals[3]), Bytes * Comps);
       };
       AddNormCase(10, I8, 1, false);  // R8Unorm
       AddNormCase(12, I8, 1, true);   // R8Snorm
@@ -1741,13 +1747,19 @@ Converter::ReadSparseTexelBuffer(const TextureResourceHandle &Tex, llvm::Value *
         auto g = UnpackUnorm(C, C.CreateAnd(C.CreateLShr(w, 10), C.getInt32(0x3ff)), 1.0 / 1023.0);
         auto b = UnpackUnorm(C, C.CreateAnd(C.CreateLShr(w, 20), C.getInt32(0x3ff)), 1.0 / 1023.0);
         auto a = UnpackUnorm(C, C.CreateLShr(w, 30), 1.0 / 3.0);
-        C.CreateRet(MakeVec(C, r, g, b, a));
+        Return(C, MakeVec(C, r, g, b, a), 4);
       }
     }
   }
   auto BaseAddr = ir.CreateLoad(ir.getInt64Ty(), ir.CreateConstGEP1_32(ir.getInt64Ty(), Tex.Range, 1));
   auto Fmt = ir.CreateAnd(ir.CreateTrunc(Tex.Metadata, ir.getInt32Ty()), ir.getInt32(0x7fffffff));
-  return ir.CreateCall(Function, {BaseAddr, Fmt, Address});
+  auto Result = ir.CreateCall(Function, {BaseAddr, Fmt, Address});
+  auto Texel = ir.CreateExtractValue(Result, {0u});
+  if (!Feedback)
+    return {Texel, ir.getInt32(0)};
+  // an element of at most 16 bytes starts at a multiple of its size, so its first byte's tile holds all of it
+  auto Element = ir.CreateIntToPtr(ir.CreateExtractValue(Result, {1u}), llvm::PointerType::get(ctx.llvm, 1));
+  return {Texel, BufferResidency(Element)};
 }
 
 void
@@ -1930,7 +1942,7 @@ Converter::WriteTexel(
 std::pair<llvm::Value *, llvm::Value *>
 Converter::ReadTexel(
     const TextureResourceHandle &Tex, llvm::Value *Address, llvm::Value *ArrayIndex, llvm::Value *SampleIndex,
-    llvm::Value *Level, mask_t Used
+    llvm::Value *Level, mask_t Used, bool Feedback
 ) {
   if (Tex.Logical == llvm::air::Texture::texture_buffer && Tex.Range) {
     auto From = ir.GetInsertBlock();
@@ -1941,7 +1953,7 @@ Converter::ReadTexel(
     ir.CreateCondBr(DecodeTextureBufferSparse(Tex.Metadata), SparseBB, HWBB);
 
     ir.SetInsertPoint(SparseBB);
-    auto SparseVal = ReadSparseTexelBuffer(Tex, Address);
+    auto [SparseVal, SparseRes] = ReadSparseTexelBuffer(Tex, Address, Feedback);
     auto SparseEnd = ir.GetInsertBlock();
     ir.CreateBr(Done);
 
@@ -1972,6 +1984,7 @@ Converter::ReadTexel(
       P->addIncoming(Wide, ThreeEnd);
       HWOut = P;
     }
+    auto HWResWide = ir.CreateZExt(HWRes, SparseRes->getType());
     auto HWEnd = ir.GetInsertBlock();
     ir.CreateBr(Done);
 
@@ -1979,13 +1992,9 @@ Converter::ReadTexel(
     auto Merged = ir.CreatePHI(SparseVal->getType(), 2);
     Merged->addIncoming(SparseVal, SparseEnd);
     Merged->addIncoming(HWOut, HWEnd);
-    llvm::Value *MergedRes = nullptr;
-    if (HWRes) {
-      auto ResPhi = ir.CreatePHI(HWRes->getType(), 2);
-      ResPhi->addIncoming(llvm::ConstantInt::get(HWRes->getType(), 0), SparseEnd);
-      ResPhi->addIncoming(HWRes, HWEnd);
-      MergedRes = ResPhi;
-    }
+    auto MergedRes = ir.CreatePHI(SparseRes->getType(), 2);
+    MergedRes->addIncoming(SparseRes, SparseEnd);
+    MergedRes->addIncoming(HWResWide, HWEnd);
     return {Merged, MergedRes};
   }
   auto [Value, Residency] =
@@ -2030,7 +2039,8 @@ Converter::operator()(const InstLoadUAVTyped &load) {
   const int32_t NoOffset[3] = {};
   auto [Address, ArrayIndex] = TexelAddress(*Tex, LoadOperand(load.src_address, kMaskAll), NoOffset, nullptr);
 
-  auto [Value, Residency] = ReadTexel(*Tex, Address, ArrayIndex, nullptr, air.getInt(0));
+  auto [Value, Residency] =
+      ReadTexel(*Tex, Address, ArrayIndex, nullptr, air.getInt(0), kMaskAll, load.feedback.has_value());
 
   StoreOperand(load.dst, MaskSwizzle(Value, GetMask(load.dst), Tex->Swizzle));
   StoreFeedback(load.feedback, Residency);

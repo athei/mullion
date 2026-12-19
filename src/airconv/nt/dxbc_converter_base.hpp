@@ -659,15 +659,18 @@ public:
       const TextureResourceHandle &Tex, llvm::Value *Address, llvm::Value *ArrayIndex, llvm::Value *Level,
       llvm::Value *Residency
   );
-  // `Used`: the components the caller takes of the texel
+  // `Used`: the components the caller takes of the texel. `Feedback`: whether the caller stores the residency; a read
+  // of a reserved texel buffer looks its element up in the sparse mapping table only then
   std::pair<llvm::Value *, llvm::Value *> ReadTexel(
       const TextureResourceHandle &Tex, llvm::Value *Address, llvm::Value *ArrayIndex, llvm::Value *SampleIndex,
-      llvm::Value *Level, mask_t Used = kMaskAll
+      llvm::Value *Level, mask_t Used = kMaskAll, bool Feedback = true
   );
   void WriteTexel(
       const TextureResourceHandle &Tex, llvm::Value *Address, llvm::Value *ArrayIndex, llvm::Value *Value
   );
-  llvm::Value *ReadSparseTexelBuffer(const TextureResourceHandle &Tex, llvm::Value *Address);
+  // the texel, and the residency of the element it reads as BufferResidency gives it; with no `Feedback`, mapped
+  std::pair<llvm::Value *, llvm::Value *>
+  ReadSparseTexelBuffer(const TextureResourceHandle &Tex, llvm::Value *Address, bool Feedback);
   void WriteSparseTexelBuffer(const TextureResourceHandle &Tex, llvm::Value *Address, llvm::Value *Value);
   llvm::Value *ExtractBits(llvm::Value *Width, llvm::Value *Offset, llvm::Value *Src, bool Signed);
   llvm::Value *InsertBits(llvm::Value *Width, llvm::Value *Offset, llvm::Value *Src, llvm::Value *Dst);
