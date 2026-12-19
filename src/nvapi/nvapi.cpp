@@ -1194,14 +1194,16 @@ static void *QueryInterfaceImpl(NvU32 id) {
 
 }; // namespace mullion
 
-// NVAPI answers only programs Mullion shows an NVIDIA GPU to: those DXGI turns NVEXT on for (NvidiaExtensionRequested
-// in dxgi.cpp: MULLION_ENABLE_NVEXT=1, or dxgi.customVendorId = 10de unless MULLION_ENABLE_NVEXT=0). Avoid calling
-// Config::getInstance() under the PE loader lock; NvAPI_Initialize() checks DXGI's NVEXT state for config gating.
+// NVAPI loads only in programs Mullion shows an NVIDIA GPU to: those DXGI turns NVEXT on for (NvidiaExtensionRequested
+// in dxgi.cpp: MULLION_ENABLE_NVEXT=1, or dxgi.customVendorId = 10de unless MULLION_ENABLE_NVEXT=0). any other, Steam's
+// GPU queries among them, finds no NVAPI, as on Windows without NVIDIA's driver: several entry points answer NVAPI_OK
+// before NvAPI_Initialize. DXGI decides in its own DllMain, as for nvngx.dll, so the configuration is read in DXGI's
+// module only, and the answer needs no lock that a thread holding the loader lock could wait for
 extern "C" BOOL WINAPI
 DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
   if (reason != DLL_PROCESS_ATTACH)
     return TRUE;
-  if (mullion::env::getEnvVar("MULLION_ENABLE_NVEXT") == "0")
+  if (FAILED(DXGIGetDebugInterface1(0, MULLION_NVEXT_GUID, nullptr)))
     return FALSE;
   DisableThreadLibraryCalls(instance);
   return TRUE;

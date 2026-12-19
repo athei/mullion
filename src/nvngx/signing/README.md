@@ -32,5 +32,7 @@ A game sees DLSS when Mullion shows it an NVIDIA RTX GPU and NGX finds the signe
   (quoted: an unquoted value ends at its first space) in the game's section of the configuration;
 - the signed `nvngx.dll` in the prefix's System32 and in Wine's own `lib/wine/<arch>-windows` (`install.sh` puts both).
 
-Games using Streamline also load `nvapi64.dll` from System32. Steam's own processes hang when it is there, so those
-need `nvapi64` disabled (`HKCU\Software\Wine\AppDefaults\<exe>\DllOverrides`, an empty value).
+Games using Streamline also load `nvapi64.dll` from System32. Like `nvngx.dll`, it fails to load in a process without
+NVEXT, as on Windows without NVIDIA's driver. Steam's own processes hang when it loads, so where NVEXT is on for them
+(`MULLION_ENABLE_NVEXT=1` they inherit) they need `nvapi64` disabled
+(`HKCU\Software\Wine\AppDefaults\<exe>\DllOverrides`, an empty value).
