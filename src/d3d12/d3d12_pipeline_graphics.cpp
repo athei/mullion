@@ -1269,13 +1269,14 @@ public:
       }
     }
 
-    // a description left at zero has one sample (Unreal Engine 5's pipelines; vkd3d-proton draws them so). a pass
-    // with no targets rasterizes the forced count (d3d12_command_list.cpp), and its pipeline with it, but for a
-    // target-independent rasterizer's one
+    // a description left at zero has one sample (Unreal Engine 5's pipelines; vkd3d-proton draws them so). a pipeline
+    // with no targets rasterizes its forced count, but for a target-independent rasterizer's one, and otherwise the
+    // description's count; a pass that binds none of its targets rasterizes as many (d3d12_command_list.cpp)
     uint32_t samples = !rtv_mask && !dsv_mask && pDesc->RasterizerState.ForcedSampleCount
                            ? (forced ? 1 : pDesc->RasterizerState.ForcedSampleCount)
                            : std::max(pDesc->SampleDesc.Count, 1u);
     info.raster_sample_count = RasterSampleCount(device_->GetMTLDevice(), samples);
+    raster_samples = info.raster_sample_count;
     paired_samples = info.raster_sample_count < samples;
     // refused before its shaders are compiled for a pipeline Metal would refuse
     if (!info.raster_sample_count) {

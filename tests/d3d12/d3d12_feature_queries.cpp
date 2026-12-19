@@ -340,20 +340,24 @@ main(int argc, char **argv) {
   // titles ask for OPTIONS19, 20 and 21 (Onimusha: Way of the Sword, dttdrv/mullion#69), and so does D3DX12's
   // CD3DX12FeatureSupport (DirectX-Headers, d3dx12_check_feature_support.h): each is answered, with its size checked,
   // and what it reports holds. one sample is a count a pass with no outputs takes ("will report a value of 1,
-  // indicating simple-sampled only, for drivers that do not support the feature", DirectX-Specs, VulkanOn12), a
-  // shader-visible heap of the largest size given is made, and none of the capabilities Mullion has no test for are
-  // reported
+  // indicating simple-sampled only, for drivers that do not support the feature", DirectX-Specs, VulkanOn12), and the
+  // others are counts of 1 to 16 (d3d12_unattached_samples draws each), a shader-visible heap of the largest size
+  // given is made, and none of the capabilities Mullion has no test for are reported
   step("options 19");
   reference::D3D12_FEATURE_DATA_D3D12_OPTIONS19 options19{};
   if (expect(device->CheckFeatureSupport(D3D12_FEATURE(reference::D3D12_FEATURE_D3D12_OPTIONS19), &options19,
                                          sizeof(options19)) == S_OK,
              "options 19 query failed")) {
-    expect(options19.SupportedSampleCountsWithNoOutputs == 1, "sample counts %#x without outputs",
-           options19.SupportedSampleCountsWithNoOutputs);
-    expect(!options19.MismatchingOutputDimensionsSupported && !options19.PointSamplingAddressesNeverRoundUp &&
-               !options19.RasterizerDesc2Supported && !options19.NarrowQuadrilateralLinesSupported &&
-               !options19.AnisoFilterWithPointMipSupported && !options19.ComputeOnlyCustomHeapSupported,
-           "options 19 reports a capability");
+    expect(
+        (options19.SupportedSampleCountsWithNoOutputs & 1) && !(options19.SupportedSampleCountsWithNoOutputs & ~0x1fu),
+        "sample counts %#x without outputs", options19.SupportedSampleCountsWithNoOutputs
+    );
+    expect(
+        !options19.MismatchingOutputDimensionsSupported && !options19.PointSamplingAddressesNeverRoundUp &&
+            !options19.RasterizerDesc2Supported && !options19.NarrowQuadrilateralLinesSupported &&
+            !options19.AnisoFilterWithPointMipSupported && !options19.ComputeOnlyCustomHeapSupported,
+        "options 19 reports a capability"
+    );
     expect(options19.MaxSamplerDescriptorHeapSize >= D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE &&
                options19.MaxSamplerDescriptorHeapSizeWithStaticSamplers >= D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE &&
                options19.MaxViewDescriptorHeapSize >= D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1,

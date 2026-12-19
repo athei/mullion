@@ -1471,7 +1471,7 @@ public:
           render->sample_positions[i] = sample_positions_[i << paired];
       }
       if (effective_rtvs == 0) {
-        render->default_raster_sample_count = std::max(1u, pso_graphics_->forced_sample_count);
+        render->default_raster_sample_count = pso_graphics_->raster_samples;
       }
 
       FoldClears(render);
@@ -3511,6 +3511,10 @@ public:
     bool restart = !pso_graphics_ || pso_graphics_->forced_sample_count != graphics_pso->forced_sample_count;
     if (auto pass = static_cast<RenderEncoderData *>(allocator_->encoder_current);
         !restart && pass && pass->type == EncoderType::Render) {
+      // a pass without attachments rasterizes its first pipeline's samples, which a pipeline of others cannot draw in
+      bool unattached = !pass->depth.attachment && !pass->stencil.attachment &&
+                        std::ranges::none_of(pass->colors, [](auto &color) { return !!color.attachment; });
+      restart |= unattached && pass->default_raster_sample_count != graphics_pso->raster_samples;
       for (unsigned i = 0; i < num_rtvs; i++)
         restart |= (graphics_pso->rtv_mask & (1u << i)) && rtvs[i].Texture && !pass->colors[i].attachment;
       restart |= dsv.Texture && (graphics_pso->dsv_mask & DepthStencilPlanarFlags(dsv.Texture->pixelFormat(dsv.View)) &

@@ -770,8 +770,13 @@ public:
   // it rasterizes points or lines, which take no depth bias (D3D11.3 15.10); Metal gives them one with a stray slope
   // when an indirect command buffer draws them, so none is set
   bool unbiased = false;
-  // the samples a pass without targets rasterizes (RasterSampleCount of ForcedSampleCount), 0 for its targets'
+  // the samples a ForcedSampleCount makes the pipeline rasterize (RasterSampleCount of it, 1 for a target-independent
+  // rasterizer without targets), 0 without one. a pass starts again for a pipeline that forces another count, and a
+  // pipeline that forces one sample keeps the targets' sample positions in the pass (programmed_samples)
   uint32_t forced_sample_count = 0;
+  // the samples its Metal pipeline rasterizes, which a pass that binds none of its targets rasterizes too: Metal draws
+  // a pipeline only in a pass of its raster sample count
+  uint32_t raster_samples = 1;
   // a pipeline that could not be made, given to the application with d3d12.ignoreFailedPipelines: its draws are dropped
   // before they reach a pass
   bool failed = false;
