@@ -121,9 +121,9 @@ HRESULT PopulateWMTTextureInfo(
     std::span<const DXGI_FORMAT> Castable = {}, bool *DeferredFormatView = nullptr
 );
 
-void ApplyPlacedTextureUsage(
-    MTLD3D12Device *Device, WMTTextureInfo &Info, const MTL_DXGI_FORMAT_DESC &Format,
-    std::span<const DXGI_FORMAT> Castable = {}
+WMTSizeAndAlign ApplyPlacedTextureUsage(
+    MTLD3D12Device *Device, WMTTextureInfo &Info, const D3D12_RESOURCE_DESC &Desc, const MTL_DXGI_FORMAT_DESC &Format,
+    std::span<const DXGI_FORMAT> Castable, UINT64 Alignment
 );
 
 template <typename T>
@@ -2853,17 +2853,17 @@ public:
         resource_info.SizeInBytes = 0;
         resource_info.Alignment = 0;
         auto castable = pCastable ? pCastable[i] : std::span<const DXGI_FORMAT>();
-        for (UINT plane = 0; plane < planes; plane++) {
-          if (plane)
-            PopulateWMTTextureInfo(this, texture_info, *desc, plane, castable);
-          ApplyPlacedTextureUsage(this, texture_info, format, castable);
-          auto size_and_align = GetMTLDevice().heapTextureSizeAndAlign(texture_info);
-          resource_info.SizeInBytes = align(resource_info.SizeInBytes, size_and_align.align) + size_and_align.size;
-          resource_info.Alignment = std::max<UINT64>(resource_info.Alignment, size_and_align.align);
-        }
         auto requested_alignment = desc->Alignment              ? desc->Alignment
                                    : desc->SampleDesc.Count > 1 ? D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT
                                                                 : D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+        for (UINT plane = 0; plane < planes; plane++) {
+          if (plane)
+            PopulateWMTTextureInfo(this, texture_info, *desc, plane, castable);
+          auto size_and_align =
+              ApplyPlacedTextureUsage(this, texture_info, *desc, format, castable, requested_alignment);
+          resource_info.SizeInBytes = align(resource_info.SizeInBytes, size_and_align.align) + size_and_align.size;
+          resource_info.Alignment = std::max<UINT64>(resource_info.Alignment, size_and_align.align);
+        }
         // the alignment asked for is the one given, as native drivers give it, and a game places by it (Marvel's
         // Spider-Man 2 puts a 4KB texture at a multiple of 4KB, dttdrv/mullion#204). where Metal's is more, the size has
         // room for the texture to begin at Metal's next multiple, where it is then placed (MTLD3D12Texture::Initialize),

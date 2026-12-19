@@ -41,6 +41,15 @@ SmallResourceEstimate(const D3D12_RESOURCE_DESC &Desc, const MTL_DXGI_FORMAT_DES
   return size > UINT64_MAX ? UINT64_MAX : uint64_t(size);
 }
 
+// "Textures with UNKNOWN layout without MSAA and without render-target nor depth-stencil flags may be created with 4KB
+// Alignment" (D3D12_RESOURCE_DESC, Alignment), where their size estimate allows it as well
+static bool
+SmallPlacementShape(const D3D12_RESOURCE_DESC &Desc) {
+  return Desc.Layout == D3D12_TEXTURE_LAYOUT_UNKNOWN &&
+         !(Desc.Flags & (D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL | D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)) &&
+         Desc.SampleDesc.Count == 1;
+}
+
 // D3D12's format lists (VulkanOn12, Format List Casting): the formats a texture's views may take beside its own family's.
 // a list holds formats of the texture's unit size, none planar, and compressed ones only for a compressed texture.
 // Metal views a color texture as any color format of its size (makeTextureView), the rest as their own family: a
@@ -105,10 +114,18 @@ FormatsAllow(MTLD3D12Device *Device, const D3D12_RESOURCE_DESC &Desc, std::span<
   return true;
 }
 
-void
+// the most memory, slices, depth and mip levels together, a small placed texture is made uncompressed for: sampling an
+// array of 64KB slices as large uncompressed is within 1% of its compressed speed, and one of 4MB is 6% slower; a 3D
+// R8 texture of 128x128 slices stays within 0.5% up to 16MB (a native probe on an M5 Max, bilinear compute sampling of
+// smooth images, 21 alternating rounds)
+constexpr uint64_t kUncompressedTextureLimit = 2 << 20;
+
+// the usage of a texture of `Desc` placed by `Alignment`, and Metal's size and alignment of it as it is then made,
+// which GetResourceAllocationInfo and CreatePlacedResource both take from here so that they agree
+WMTSizeAndAlign
 ApplyPlacedTextureUsage(
-    MTLD3D12Device *Device, WMTTextureInfo &Info, const MTL_DXGI_FORMAT_DESC &Format,
-    std::span<const DXGI_FORMAT> Castable
+    MTLD3D12Device *Device, WMTTextureInfo &Info, const D3D12_RESOURCE_DESC &Desc, const MTL_DXGI_FORMAT_DESC &Format,
+    std::span<const DXGI_FORMAT> Castable, UINT64 Alignment
 ) {
   // on Apple8 and earlier, MTLTextureUsageShaderWrite disables lossless compression; limit the uncompressed layout
   // match to placed textures whose format has an sRGB/linear twin or an explicit castable list so ordinary placed
@@ -123,6 +140,27 @@ ApplyPlacedTextureUsage(
       !(Info.usage & WMTTextureUsageShaderWrite) &&
       (has_srgb_twin || !Castable.empty()))
     Info.usage = WMTTextureUsage(Info.usage | WMTTextureUsagePixelFormatView);
+
+  auto size_and_align = Device->GetMTLDevice().heapTextureSizeAndAlign(Info);
+  // a texture Metal keeps losslessly compressed is larger by the compression's metadata, about a byte for every 32
+  // texels: 1KB for a 256x128 R8G8 texture, which then takes 128KB at 64KB alignment instead of 64KB. a small texture,
+  // one D3D12 lets be placed at 4KB, of at most kUncompressedTextureLimit in all, is made uncompressed where the
+  // metadata takes it past a multiple of its alignment, as native drivers' small textures take only their texels' bytes
+  // (vkd3d-proton's test_suballocate_small_textures_size). any other texture keeps its compression
+  if (!SmallPlacementShape(Desc) || (Format.Flag & MTL_DXGI_FORMAT_VIDEO_PLANAR) ||
+      SmallResourceEstimate(Desc, Format) > D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT)
+    return size_and_align;
+  WMTTextureInfo uncompressed = Info;
+  uncompressed.usage = WMTTextureUsage(Info.usage | WMTTextureUsageUncompressed);
+  auto uncompressed_size = Device->GetMTLDevice().heapTextureSizeAndAlign(uncompressed);
+  // where Metal's alignment is more than the one asked for, the allocation has room to reach it (AllocationInfo)
+  auto placed = [Alignment](const WMTSizeAndAlign &size) {
+    return align(size.size + (size.align > Alignment ? size.align - Alignment : 0), Alignment);
+  };
+  if (uncompressed_size.size > kUncompressedTextureLimit || placed(size_and_align) <= placed(uncompressed_size))
+    return size_and_align;
+  Info = uncompressed;
+  return uncompressed_size;
 }
 
 HRESULT
@@ -346,13 +384,7 @@ PopulateWMTTextureInfo(
     if (Desc.Alignment == D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT) {
       // a refusal here is D3D12's answer to an application that asks for 4KB first and then for the default, as
       // Microsoft's D3D12SmallResources sample and D3D12MA do, not a failure, so it is not logged as one
-      // Textures with UNKNOWN layout without MSAA and without render-target nor depth-stencil flags may be created with
-      // 4KB Alignment
-      if (Desc.Layout != D3D12_TEXTURE_LAYOUT_UNKNOWN)
-        return E_INVALIDARG;
-      if (Desc.Flags & (D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL | D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET))
-        return E_INVALIDARG;
-      if (Desc.SampleDesc.Count > 1)
+      if (!SmallPlacementShape(Desc))
         return E_INVALIDARG;
 
       // "applications can create smaller aligned resources when the estimated size of the most-detailed mip level is a
@@ -677,8 +709,7 @@ public:
       }
       WMTSizeAndAlign size_and_align{};
       if (pHeap) {
-        ApplyPlacedTextureUsage(device_, texture_info, format, castable_);
-        size_and_align = device_->GetMTLDevice().heapTextureSizeAndAlign(texture_info);
+        size_and_align = ApplyPlacedTextureUsage(device_, texture_info, desc_, format, castable_, desc_.Alignment);
         // Metal's alignment may be more than the one the texture was placed by (4KB): its allocation has the room
         // (GetResourceAllocationInfo)
         offset = align(offset, size_and_align.align);
