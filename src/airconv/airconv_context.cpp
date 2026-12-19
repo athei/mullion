@@ -48,6 +48,7 @@
 #include "transforms/merge_minmax_branches.hpp"
 #include "transforms/simdgroup_implicit_membarrier.hpp"
 #include "transforms/hoist_loads.hpp"
+#include "transforms/hoist_derivatives.hpp"
 
 // dxbc_converter.hpp
 namespace mullion::dxbc {
@@ -438,6 +439,7 @@ runOptimizationPasses(llvm::Module &M, llvm::raw_ostream &Error) {
     GlobalCleanupPM.addPass(InstCombinePass());
 
     GlobalCleanupPM.addPass(SimplifyCFGPass(SimplifyCFGOptions().convertSwitchRangeToICmp(true)));
+    GlobalCleanupPM.addPass(air::HoistDerivativesPass());
 
     GlobalCleanupPM.addPass(air::Lower16BitTexReadPass());
     // MULLION_AIRCONV_SKIP names what the converter leaves out, to find the one a shader goes wrong with
