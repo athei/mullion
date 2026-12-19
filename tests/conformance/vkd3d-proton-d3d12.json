@@ -1614,9 +1614,7 @@
   "verdict": "passed"
  },
  "test_static_sampler_dynamic_index": {
-  "verdict": "failed",
-  "failed": 3,
-  "first": "test_static_sampler_dynamic_index:6774: Test failed: Output 1: expected 1.000000, got 2.000000."
+  "verdict": "passed"
  },
  "test_stencil_export_dxbc": {
   "verdict": "passed"
