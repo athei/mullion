@@ -1093,9 +1093,7 @@
   "verdict": "passed"
  },
  "test_raytracing": {
-  "verdict": "failed",
-  "failed": 58,
-  "first": "test_raytracing:1977:Test: Plain: Test failed: Ray color [6].x mismatch (1003.000000 != 1002.000000)."
+  "verdict": "passed"
  },
  "test_raytracing_acceleration_structure_validation": {
   "verdict": "failed",
