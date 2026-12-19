@@ -1,0 +1,13 @@
+# a copy into a marker's word goes before the open render pass, and the marker after it
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -2943,8 +2943,7 @@
+     if (!render || render->type != EncoderType::Render || render != targets_pass_ || predication_region_ ||
+         !LeftBefore(pDst, DstSubresource, D3D12_RESOURCE_STATE_COPY_DEST) ||
+         !((SUCCEEDED(pSrc->GetHeapProperties(&heap, nullptr)) && heap.Type == D3D12_HEAP_TYPE_UPLOAD) ||
+-          LeftBefore(pSrc, SrcSubresource, D3D12_RESOURCE_STATE_COPY_SOURCE)) ||
+-        Marks(pDst))
++          LeftBefore(pSrc, SrcSubresource, D3D12_RESOURCE_STATE_COPY_SOURCE)))
+       return PreBlit();
+     // a copy hoisted before the open render pass does not advance its command count
+     discarded_.clear();

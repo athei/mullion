@@ -738,6 +738,8 @@ class MTLD3D12GraphicsCommandListImpl : public MTLD3D12DeviceChild<MTLD3D12Graph
     PredicatedPasses(MTLD3D12GraphicsCommandListImpl *list) : allocator(list->allocator_.ptr()) {
       if (!list->predication_region_)
         return;
+      // WriteBufferImmediate is not predicated: the markers that wait go before the passes a skip leaves out
+      list->WriteMarkers();
       allocator->InvalidateCurrentPass();
       predicate = allocator->AllocatePass<PredicateEncoderData>();
       predicate->type = EncoderType::Predicate;
@@ -987,6 +989,7 @@ public:
     discarded_.clear();
     stores_.clear();
     markers_.clear();
+    marked_placed_ = marked_mapped_ = false;
     plain_pass_ = nullptr;
     order_serial_ = 0;
     overlap_targets_.clear();
@@ -2748,6 +2751,16 @@ public:
       render->cmd_head.next.set(0);
       render->cmd_tail = (wmtcmd_base *)&render->cmd_head;
     }
+    // the markers that wait go first, in a pass after all the work before them that the list has anyway: the open pass,
+    // not one linked before it already, as a copy hoisted before the open render pass (PreCopy) or a structure run's
+    // blit pass (StructureBlits) is
+    auto open = allocator_->encoder_current;
+    if (open != allocator_->encoder_last && !open->next) {
+      for (auto &marker : markers_)
+        EncodeImmediate(marker.buffer, marker.offset, &marker.value, sizeof(marker.value));
+      markers_.clear();
+      marked_placed_ = marked_mapped_ = false;
+    }
     return true;
   }
 
@@ -2923,10 +2936,11 @@ public:
   ) {
     auto render = allocator_->encoder_current;
     D3D12_HEAP_PROPERTIES heap{};
-    if (!render || render->type != EncoderType::Render || render != targets_pass_ ||
-        predication_region_ || !LeftBefore(pDst, DstSubresource, D3D12_RESOURCE_STATE_COPY_DEST) ||
+    if (!render || render->type != EncoderType::Render || render != targets_pass_ || predication_region_ ||
+        !LeftBefore(pDst, DstSubresource, D3D12_RESOURCE_STATE_COPY_DEST) ||
         !((SUCCEEDED(pSrc->GetHeapProperties(&heap, nullptr)) && heap.Type == D3D12_HEAP_TYPE_UPLOAD) ||
-          LeftBefore(pSrc, SrcSubresource, D3D12_RESOURCE_STATE_COPY_SOURCE)))
+          LeftBefore(pSrc, SrcSubresource, D3D12_RESOURCE_STATE_COPY_SOURCE)) ||
+        Marks(pDst))
       return PreBlit();
     // a copy hoisted before the open render pass does not advance its command count
     discarded_.clear();
@@ -3885,7 +3899,15 @@ public:
         continue;
       scope = pixel_only ? Scope::Pixels : Scope::All;
     }
-    WriteMarkers();
+    // the markers that wait are written before a transition of a buffer they write, which leaves COPY_DEST, and an
+    // aliasing barrier that may hand their memory to another resource; any other barrier leaves them waiting
+    if (std::ranges::any_of(std::span(barriers, Count), [&](auto &barrier) {
+          return barrier.Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION
+                     ? Marks(barrier.Transition.pResource)
+                     : barrier.Type == D3D12_RESOURCE_BARRIER_TYPE_ALIASING &&
+                           AliasesMarkers(barrier.Aliasing.pResourceBefore, barrier.Aliasing.pResourceAfter);
+        }))
+      WriteMarkers();
     if (scope != Scope::None)
       OrderingPoint(scope >= Scope::All);
     constexpr auto uav = D3D12_RESOURCE_STATE_UNORDERED_ACCESS, draw_writes = uav | D3D12_RESOURCE_STATE_RENDER_TARGET |
@@ -5768,36 +5790,81 @@ public:
           return;
         }
     // a DEFAULT value is written in order with the list's other work. a marker (MARKER_IN, MARKER_OUT: written once
-    // the work before has begun, or has completed) waits for the next barrier, DEFAULT write or Close, which write
-    // the markers waiting together: a title writes thousands a frame (dttdrv/mullion#32: Starfield about 5,000), and
-    // a write of its own ends the pass around it. nothing else reads or writes a marker's buffer before then, as that
-    // needs a barrier out of COPY_DEST, which writing one promotes the buffer to
+    // the work before has begun, or has completed) waits for the next blit pass the list opens or goes on with, a
+    // DEFAULT write, a barrier that may let other work reach its buffer (Marks, AliasesMarkers) or Close, which write
+    // the markers waiting together: a title writes thousands a frame (dttdrv/mullion#32: Starfield about 5,000), and a
+    // write of its own ends the pass around it. what else reaches a marker's buffer before then is a copy into it,
+    // which writes it in COPY_DEST as the marker does and so after it, as one copy's writes follow another's: such a
+    // copy goes after the markers (PreCopy, PreBlit). anything else needs a barrier out of COPY_DEST, which writing one
+    // promotes the buffer to
     for (UINT i = 0; i < Count; i++) {
       auto &param = pParams[i];
       if (pModes && pModes[i] != D3D12_WRITEBUFFERIMMEDIATE_MODE_DEFAULT) {
-        // a marker says how far the GPU got, to an application that reads it after a device removal and at no other
-        // time (d3d12.immediateMarkers)
-        if (device_->immediate_markers)
-          markers_.push_back({param.Dest, param.Value});
+        // a marker says how far the GPU got, to an application that reads it after a device removal
+        // (d3d12.immediateMarkers)
+        uint64_t offset;
+        auto allocation = device_->immediate_markers ? LookupBuffer(param.Dest, &offset) : nullptr;
+        if (!allocation)
+          continue;
+        markers_.push_back({param.Dest, allocation->buffer().handle, offset, param.Value});
+        markers_low_ = markers_.size() == 1 ? param.Dest : std::min(markers_low_, param.Dest);
+        markers_high_ = markers_.size() == 1 ? param.Dest : std::max(markers_high_, param.Dest);
+        marked_placed_ |= allocation->flags().test(BufferAllocationFlag::AllocatedOnHeap);
+        marked_mapped_ |= allocation->sparse_tile_bytes || device_->ImportedAliases();
         continue;
       }
-      WriteMarkers();
       WriteImmediate(param.Dest, &param.Value, sizeof(param.Value));
     }
   }
 
-  // WriteBufferImmediate's markers that wait, in the order they were given
+  // WriteBufferImmediate's markers that wait, in the order they were given, with the lowest and highest address they
+  // write; and whether a buffer one is in shares a heap with other resources (placed), or may share its memory with a
+  // resource at other addresses (reserved, whose tiles a heap holds, or over the application's memory)
   struct Marker {
     D3D12_GPU_VIRTUAL_ADDRESS address;
+    obj_handle_t buffer;
+    uint64_t offset;
     UINT value;
   };
   std::vector<Marker> markers_;
+  D3D12_GPU_VIRTUAL_ADDRESS markers_low_ = 0, markers_high_ = 0;
+  bool marked_placed_ = false, marked_mapped_ = false;
 
   void
   WriteMarkers() {
-    for (auto &marker : markers_)
-      WriteImmediate(marker.address, &marker.value, sizeof(marker.value));
-    markers_.clear();
+    if (!markers_.empty())
+      PreBlit();
+  }
+
+  // whether a marker that waits writes into `resource`, by the addresses the application gave: a placed buffer may lie
+  // inside an allocation that covers others (LookupBufferByVA), so the allocations do not tell. a texture has none
+  bool
+  Marks(ID3D12Resource *resource) {
+    if (markers_.empty() || !resource)
+      return false;
+    D3D12_GPU_VIRTUAL_ADDRESS start = resource->GetGPUVirtualAddress();
+    if (!start)
+      return false;
+    D3D12_GPU_VIRTUAL_ADDRESS end = start + resource->GetDesc().Width;
+    return start <= markers_high_ && markers_low_ < end &&
+           std::ranges::any_of(markers_, [&](auto &marker) { return marker.address >= start && marker.address < end; });
+  }
+
+  // whether an aliasing barrier, from `before` to `after`, may hand memory a marker that waits writes to another
+  // resource. placed buffers share memory where their addresses overlap, so one between two of them does when either
+  // has a marker's address; one that names a texture, a reserved buffer or nothing does when a marker's buffer is
+  // placed, as which memory those cover is not known by address, and any does when a marker's buffer is reserved or
+  // over the application's memory
+  bool
+  AliasesMarkers(ID3D12Resource *before, ID3D12Resource *after) {
+    if (markers_.empty())
+      return false;
+    auto addressed = [](ID3D12Resource *resource) {
+      auto res = static_cast<MTLD3D12Resource *>(resource);
+      return res && res->buffer && !res->buffer->current()->sparse_tile_bytes;
+    };
+    return Marks(before) || Marks(after) || marked_mapped_ ||
+           (marked_placed_ && !(addressed(before) && addressed(after)));
   }
 
   // the buffer and offset a GPU address is in
@@ -5832,6 +5899,12 @@ public:
     auto allocation = LookupBuffer(VA, &offset);
     if (!allocation || !PreBlit())
       return;
+    EncodeImmediate(allocation->buffer().handle, offset, Data, Length);
+  }
+
+  // bytes at an offset into a buffer, copied from the upload heap in the open blit pass
+  void
+  EncodeImmediate(obj_handle_t Buffer, uint64_t BufferOffset, const void *Data, size_t Length) {
     auto [Mapped, Offset] = allocator_->AllocateGPUHeap(Length, sizeof(uint64_t));
     if (allocator_->records_)
       allocator_->RecordGPUHeap(Mapped, Length, "immediate data");
@@ -5840,8 +5913,8 @@ public:
     cmd.type = WMTBlitCommandCopyFromBufferToBuffer;
     cmd.src = allocator_->gpu_heap_buffer_;
     cmd.src_offset = Offset;
-    cmd.dst = allocation->buffer();
-    cmd.dst_offset = offset;
+    cmd.dst = Buffer;
+    cmd.dst_offset = BufferOffset;
     cmd.copy_length = Length;
   }
 
@@ -6807,7 +6880,6 @@ public:
   // enhanced barriers order work as ResourceBarrier does
   void
   OrderEnhancedBarriers(UINT32 NumBarrierGroups, const D3D12_BARRIER_GROUP *pBarrierGroups) {
-    WriteMarkers();
     barrier_serial_++;
     constexpr auto pixels =
         D3D12_BARRIER_SYNC_PIXEL_SHADING | D3D12_BARRIER_SYNC_DEPTH_STENCIL | D3D12_BARRIER_SYNC_RENDER_TARGET;
@@ -6838,7 +6910,7 @@ public:
     // Resource Aliasing), after which another may take the addresses. once a reserved buffer exists, an access from
     // NO_ACCESS, which makes a resource the one that uses the memory, is ordered as ResourceBarrier orders an ALIASING
     // barrier; the access to NO_ACCESS before it needs nothing of its own, as that orders all the work before it
-    bool aliasing = false, activates = false;
+    bool aliasing = false, activates = false, reached = false;
     for (auto &group : std::span(pBarrierGroups, NumBarrierGroups))
       for (UINT32 i = 0; i < group.NumBarriers; i++) {
         auto [before, after] =
@@ -6849,7 +6921,20 @@ public:
                       : std::pair{group.pBufferBarriers[i].AccessBefore, group.pBufferBarriers[i].AccessAfter};
         aliasing |= before == D3D12_BARRIER_ACCESS_NO_ACCESS || after == D3D12_BARRIER_ACCESS_NO_ACCESS;
         activates |= before == D3D12_BARRIER_ACCESS_NO_ACCESS;
+        // a buffer has no layout: a global barrier after copy writes (common access is any), or one on a buffer the
+        // markers that wait write, lets work reach what they write, as one that hands their memory to another
+        // resource does (AliasesMarkers, the resource standing for both sides)
+        auto resource = group.Type == D3D12_BARRIER_TYPE_GLOBAL    ? nullptr
+                        : group.Type == D3D12_BARRIER_TYPE_TEXTURE ? group.pTextureBarriers[i].pResource
+                                                                   : group.pBufferBarriers[i].pResource;
+        bool copies = group.Type == D3D12_BARRIER_TYPE_GLOBAL &&
+                      (before == D3D12_BARRIER_ACCESS_COMMON ||
+                       (before != D3D12_BARRIER_ACCESS_NO_ACCESS && (before & D3D12_BARRIER_ACCESS_COPY_DEST)));
+        bool hands = before == D3D12_BARRIER_ACCESS_NO_ACCESS || after == D3D12_BARRIER_ACCESS_NO_ACCESS;
+        reached |= !markers_.empty() && (copies || (hands ? AliasesMarkers(resource, resource) : Marks(resource)));
       }
+    if (reached)
+      WriteMarkers();
     if (aliasing)
       clear_joinable_ = false, va_found_ = nullptr;
     if (activates && (device_->HasSparseBuffers() || device_->ImportedAliases())) {
