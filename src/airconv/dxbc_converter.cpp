@@ -1256,7 +1256,9 @@ llvm::Error convert_dxbc_pixel_shader(
 
   resource_map.input = alloca_registers(builder, types._int4, types._float4, max_input_register);
   resource_map.input_element_count = max_input_register;
-  resource_map.output = alloca_registers(builder, types._int4, types._float4, max_output_register);
+  // an output a path leaves unwritten is undefined (D3D11.3 17.15); zero, as WARP gives, where undef lets LLVM take
+  // the value another path wrote
+  resource_map.output = alloca_registers(builder, types._int4, types._float4, max_output_register, true);
   resource_map.output_element_count = max_output_register;
 
   setup_temp_register(shader_info, resource_map, types, module, builder);

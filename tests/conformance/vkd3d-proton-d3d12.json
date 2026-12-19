@@ -1812,14 +1812,10 @@
   "verdict": "passed"
  },
  "test_uninitialized_pixel_output_dxbc": {
-  "verdict": "failed",
-  "failed": 1,
-  "first": "test_uninitialized_pixel_output_dxbc:14796: Test failed: Got {5.01960814e-01, 0.00000000e+00, 0.00000000e+00, 1.00000000e+00}, expected {0.00000000e+00, 0.00000000e+00, 0.00000000e+00, 0.00000000e+00} at (0, 0)."
+  "verdict": "passed"
  },
  "test_uninitialized_pixel_output_dxil": {
-  "verdict": "failed",
-  "failed": 1,
-  "first": "test_uninitialized_pixel_output_dxil:14796: Test failed: Got {5.01960814e-01, 0.00000000e+00, 0.00000000e+00, 1.00000000e+00}, expected {0.00000000e+00, 0.00000000e+00, 0.00000000e+00, 0.00000000e+00} at (0, 0)."
+  "verdict": "passed"
  },
  "test_unknown_dsv_format": {
   "verdict": "passed"
