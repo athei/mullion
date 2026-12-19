@@ -364,6 +364,8 @@ public:
   // copies a one-pass stream output draw's filled sizes to its scratch inside its render pass, a slot a vertex
   // (stream_output_snapshot, SM50StreamOutputSinglePass)
   WMT::RenderPipelineState StreamOutputSnapshot();
+  // copies a strip's 16-bit indices to 32-bit ones inside its render pass, an index a vertex (widen_indices)
+  WMT::RenderPipelineState WidenIndices();
   // the kernel `name` as a compute pipeline, made once for the device
   WMT::Reference<WMT::ComputePipelineState> ComputePipeline(const std::string &name);
   // the pipeline that draws a clear's rectangles into a target of `format` and `sample_count`, or with `resolve` a
@@ -399,7 +401,8 @@ private:
   WMT::Reference<WMT::Library> library_;
   WMT::Device device_;
   mullion::mutex pipelines_mutex_;
-  WMT::Reference<WMT::RenderPipelineState> pipeline_statistics_draw_[2], zero_words_, stream_output_snapshot_;
+  WMT::Reference<WMT::RenderPipelineState> pipeline_statistics_draw_[2], zero_words_, stream_output_snapshot_,
+      widen_indices_;
   std::unordered_map<std::string, WMT::Reference<WMT::ComputePipelineState>> compute_pipelines_;
   // every thread that records a clear or a resolve reads these, and one of them makes each
   mullion::mutex clear_mutex_;

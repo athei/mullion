@@ -1,0 +1,12 @@
+# a strip without cuts across two windows of indices reads the copy of the first alone
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -2299,7 +2299,7 @@
+     const uint64_t first = start / kWidenWindow, last = (uint64_t(start) + count - 1) / kWidenWindow;
+     // the copy that starts latest at or before the draw's first window holds the draw when it reaches its last
+     if (auto copy = widened_.copies.upper_bound(first);
+-        copy != widened_.copies.begin() && (--copy)->second.first >= last)
++        copy != widened_.copies.begin() && (--copy, true))
+       return copy->second.second + (start - copy->first * kWidenWindow) * sizeof(uint32_t);
+     const uint64_t view = index_view_.SizeInBytes / sizeof(uint16_t), from = first * kWidenWindow;
+     const uint64_t length = std::min(view, (last + 1) * kWidenWindow) - from;

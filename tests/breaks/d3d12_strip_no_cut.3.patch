@@ -1,0 +1,11 @@
+# a strip without cuts reads the copy of its indices made in an earlier pass, before a draw wrote them
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -2292,6 +2292,6 @@
+   std::optional<uint64_t>
+   WidenedIndices(UINT start, UINT count) {
+-    if (widened_.pass != allocator_->encoder_current || memcmp(&widened_.view, &index_view_, sizeof(index_view_))) {
++    if (memcmp(&widened_.view, &index_view_, sizeof(index_view_))) {
+       widened_.pass = allocator_->encoder_current;
+       widened_.view = index_view_;
+       widened_.copies.clear();

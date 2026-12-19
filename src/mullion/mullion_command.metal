@@ -42,6 +42,12 @@ static void add_count(device ulong &count, ulong value) {
   words[word] = 0;
 }
 
+// a strip's 16-bit indices as 32-bit ones, among which 0xffff is a vertex and no index cuts the strip
+[[vertex]] void widen_indices(device const ushort *from [[buffer(kCustomBufferArgumentIndex0)]],
+                              device uint *to [[buffer(kCustomBufferArgumentIndex1)]], uint index [[vertex_id]]) {
+  to[index] = from[index];
+}
+
 [[kernel]] void pipeline_statistics_dispatch(
     device PipelineStatisticsDispatch &count [[buffer(kCustomBufferArgumentIndex0)]],
     device const uint *arguments [[buffer(kCustomBufferArgumentIndex1)]]) {

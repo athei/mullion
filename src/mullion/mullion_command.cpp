@@ -96,6 +96,11 @@ WMT::RenderPipelineState InternalCommandLibrary::StreamOutputSnapshot() {
 }
 
 WMT::RenderPipelineState
+InternalCommandLibrary::WidenIndices() {
+  return VertexPipeline(widen_indices_, "widen_indices");
+}
+
+WMT::RenderPipelineState
 InternalCommandLibrary::VertexPipeline(WMT::Reference<WMT::RenderPipelineState> &pipeline, const char *name) {
   std::lock_guard lock(pipelines_mutex_);
   if (!pipeline) {
