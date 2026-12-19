@@ -513,6 +513,17 @@ enum SM50_SHADER_METAL_VERSION {
    view's Metal texel size: a shader that declares the slot raw or structured reads the view's elements of that size,
    three to an element of an SM50_TEXEL_BUFFER_METADATA_RGB32 view */
 #define SM50_TEXEL_BUFFER_TEXEL_SIZE 7u
+/* the upper half of the last qword of a raw or structured buffer view's descriptor (its first qword the view's address,
+   its second its byte length), null ones included. no typed view's or texture's descriptor writes it there: a typed
+   view's last qword is an address, below 2^63, and a texture's holds no more than 16 bits above bit 47. a constant
+   buffer or acceleration structure view written over a raw one leaves it: a typed slot then reads that view's memory
+   to the byte length in its second qword (a constant buffer's size, 0 for an acceleration structure), which is no
+   harm. a typed slot reads such a view as texels of 32-bit components (Direct3D leaves it undefined): as many as the
+   low bits (SM50_TEXEL_BUFFER_RAW_COMPONENTS) hold less one, one for a raw view as NVIDIA's drivers and VKD3D-Proton
+   read it, and for a structured one the most of four whose size divides its stride, as NVIDIA's drivers read it
+   (AMD's read both otherwise) */
+#define SM50_TEXEL_BUFFER_RAW (0x80000000ull << 32)
+#define SM50_TEXEL_BUFFER_RAW_COMPONENTS 3u
 // a texture's or texel buffer's metadata: its texture stands for an unbound one, and what it answers is dropped. the
 // bit is above every array length, W slice and element count the metadata holds
 #define SM50_TEXTURE_METADATA_UNBOUND (1ull << 62)

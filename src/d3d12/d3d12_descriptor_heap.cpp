@@ -87,12 +87,22 @@ struct UAVTexelBufferGPUStorage {
 
 using SRVTexelBufferGPUStorage = UAVTexelBufferGPUStorage;
 
+// a raw or structured view: its first byte, its byte length, its counter's address. `raw` tells it from a typed
+// view's descriptor to a shader that declares the slot typed, and says the texels that shader reads (RawTexels)
 struct UAVBufferGPUStorage {
   uint64_t pointer;
   uint64_t metadata;
   uint64_t counter_pointer;
-  uint64_t padding;
+  uint64_t raw;
 };
+
+// SM50_TEXEL_BUFFER_RAW for a view of `stride` bytes to an element, 0 for a raw view: a texel of one 32-bit
+// component, or for a structured view of the most of four whose size divides its stride
+static uint64_t
+RawTexels(uint32_t stride) {
+  uint32_t components = !stride ? 1 : !(stride % 16) ? 4 : !(stride % 12) ? 3 : !(stride % 8) ? 2 : 1;
+  return SM50_TEXEL_BUFFER_RAW | (components - 1);
+}
 
 using SRVBufferGPUStorage = UAVBufferGPUStorage;
 
@@ -368,7 +378,9 @@ public:
   }
 
   virtual HRESULT
-  AddUnorderedAccessView(UINT Index, Buffer *UAVBuffer, BufferSlice Slice, Buffer *Counter, UINT CounterOffsetInBytes) {
+  AddUnorderedAccessView(
+      UINT Index, Buffer *UAVBuffer, BufferSlice Slice, UINT Stride, Buffer *Counter, UINT CounterOffsetInBytes
+  ) {
     if (Index >= descriptors_.size())
       return FAIL(E_INVALIDARG);
     auto &cpu_storage = descriptors_[Index];
@@ -386,6 +398,7 @@ public:
         gpu_storage.UAVBuffer.metadata = 0;
         gpu_storage.UAVBuffer.counter_pointer = 0;
       }
+      gpu_storage.UAVBuffer.raw = RawTexels(Stride);
     }
     return S_OK;
   }
@@ -416,7 +429,8 @@ public:
     return S_OK;
   }
 
-  virtual HRESULT AddShaderResourceView(UINT Index, Buffer *Buffer, BufferSlice Slice) {
+  virtual HRESULT
+  AddShaderResourceView(UINT Index, Buffer *Buffer, BufferSlice Slice, UINT Stride) {
     if (Index >= descriptors_.size())
       return FAIL(E_INVALIDARG);
     auto &cpu_storage = descriptors_[Index];
@@ -432,6 +446,7 @@ public:
         gpu_storage.SRVBuffer.pointer = device_->GetNullBuffer();
         gpu_storage.SRVBuffer.metadata = 0;
       }
+      gpu_storage.SRVBuffer.raw = RawTexels(Stride);
     }
     return S_OK;
   }
@@ -448,9 +463,12 @@ public:
       auto &gpu_storage = mapped_argument_buffer_[Index];
       gpu_storage.ZeroFilled = {{}};
       if (pDesc->ViewDimension == D3D12_SRV_DIMENSION_BUFFER &&
-          (pDesc->Format == DXGI_FORMAT_UNKNOWN || pDesc->Buffer.Flags & D3D12_BUFFER_SRV_FLAG_RAW))
+          (pDesc->Format == DXGI_FORMAT_UNKNOWN || pDesc->Buffer.Flags & D3D12_BUFFER_SRV_FLAG_RAW)) {
+        // a raw view of no bytes, which a typed slot reads as one
         gpu_storage.SRVBuffer.pointer = device_->GetNullBuffer();
-      else
+        gpu_storage.SRVBuffer.raw =
+            RawTexels(pDesc->Buffer.Flags & D3D12_BUFFER_SRV_FLAG_RAW ? 0 : pDesc->Buffer.StructureByteStride);
+      } else
         AddUnboundTexture(gpu_storage, TextureType(pDesc->ViewDimension), pDesc->Format, false);
     }
     return S_OK;
@@ -468,9 +486,12 @@ public:
       auto &gpu_storage = mapped_argument_buffer_[Index];
       gpu_storage.ZeroFilled = {{}};
       if (pDesc->ViewDimension == D3D12_UAV_DIMENSION_BUFFER &&
-          (pDesc->Format == DXGI_FORMAT_UNKNOWN || pDesc->Buffer.Flags & D3D12_BUFFER_UAV_FLAG_RAW))
+          (pDesc->Format == DXGI_FORMAT_UNKNOWN || pDesc->Buffer.Flags & D3D12_BUFFER_UAV_FLAG_RAW)) {
+        // a raw view of no bytes, which a typed slot reads as one
         gpu_storage.UAVBuffer.pointer = device_->GetNullBuffer();
-      else
+        gpu_storage.UAVBuffer.raw =
+            RawTexels(pDesc->Buffer.Flags & D3D12_BUFFER_UAV_FLAG_RAW ? 0 : pDesc->Buffer.StructureByteStride);
+      } else
         // a multisample one is a view of planes, a 2D array (SM50_TEXTURE_MULTISAMPLE_METADATA_PLANE_COUNT)
         AddUnboundTexture(
             gpu_storage,

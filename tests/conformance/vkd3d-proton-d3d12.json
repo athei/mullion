@@ -1748,7 +1748,7 @@
   "verdict": "passed"
  },
  "test_undefined_descriptor_heap_mismatch_types": {
-  "verdict": "failed",
+  "verdict": "partly",
   "skipped": [
    "Accessing type 0 is not compatible with descriptor type 2, got NULL result instead.",
    "Accessing type 0 is not compatible with descriptor type 3 (as expected, expected 11.000000, got 10.000000).",
@@ -1770,9 +1770,7 @@
    "Accessing type 5 is not compatible with descriptor type 1, got NULL result instead.",
    "Accessing type 6 is not compatible with descriptor type 0, got NULL result instead.",
    "Accessing type 6 is not compatible with descriptor type 1, got NULL result instead."
-  ],
-  "failed": 4,
-  "first": "test_undefined_descriptor_heap_mismatch_types:5132: Test failed: Descriptor type 2, Shader type 3, expected 10.000000, got 0.000000."
+  ]
  },
  "test_undefined_read_typed_buffer_as_untyped_simple_dxbc": {
   "verdict": "passed"
@@ -1792,13 +1790,13 @@
  },
  "test_undefined_structured_raw_read_typed_dxbc": {
   "verdict": "failed",
-  "failed": 552,
-  "first": "test_undefined_structured_raw_read_typed_dxbc:1154: Test failed: output 0, index 0, expected (1, 1, 1, 1), got (0, 0, 0, 0)"
+  "failed": 592,
+  "first": "test_undefined_structured_raw_read_typed_dxbc:1161: Test failed: output 4, index 0, expected (5, 5, 5, 5), got (5, 0, 0, 0)"
  },
  "test_undefined_structured_raw_read_typed_dxil": {
   "verdict": "failed",
-  "failed": 552,
-  "first": "test_undefined_structured_raw_read_typed_dxil:1154: Test failed: output 0, index 0, expected (1, 1, 1, 1), got (0, 0, 0, 0)"
+  "failed": 592,
+  "first": "test_undefined_structured_raw_read_typed_dxil:1161: Test failed: output 4, index 0, expected (5, 5, 5, 5), got (5, 0, 0, 0)"
  },
  "test_undefined_typed_read_structured_raw_dxbc": {
   "verdict": "failed",

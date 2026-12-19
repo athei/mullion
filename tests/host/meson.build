@@ -143,6 +143,11 @@ test('host_simdgroup_barrier',
                 include_directories : llvm_include_path_darwin, dependencies : airconv_dep_darwin,
                 cpp_args : ['-w', '-fno-rtti'], override_options : ['cpp_std=c++20'], native : true),
      suite : 'host', timeout : 120)
+# the sparse mapping table walks of typed buffer reads, in the module Apple's verifier prints
+test('host_texel_residency',
+     executable('host_texel_residency', 'texel_residency.cpp', dependencies : airconv_host_dep,
+                cpp_args : ['-w'], override_options : ['cpp_std=c++20'], native : true),
+     suite : 'host', timeout : 120)
 test('host_air_opt',
      executable('host_air_opt', 'air_opt.cpp', dependencies : airconv_host_dep,
                 cpp_args : ['-w'], override_options : ['cpp_std=c++20'], native : true),

@@ -206,7 +206,8 @@ public:
       Slice.elementCount = ViewDesc.Buffer.NumElements;
       Slice.byteOffset = ViewDesc.Buffer.FirstElement * Stride;
       Slice.byteLength = ViewBytes(ViewDesc.Buffer.NumElements, Stride);
-      return Heap->AddShaderResourceView(Index, buffer.ptr(), Slice);
+      bool raw = ViewDesc.Buffer.Flags & D3D12_BUFFER_SRV_FLAG_RAW;
+      return Heap->AddShaderResourceView(Index, buffer.ptr(), Slice, raw ? 0 : Stride);
     }
 
     MTL_DXGI_FORMAT_DESC Format;
@@ -256,12 +257,13 @@ public:
       Slice.elementCount = ViewDesc.Buffer.NumElements;
       Slice.byteOffset = ViewDesc.Buffer.FirstElement * Stride;
       Slice.byteLength = ViewBytes(ViewDesc.Buffer.NumElements, Stride);
+      bool raw = ViewDesc.Buffer.Flags & D3D12_BUFFER_UAV_FLAG_RAW;
       if (!pCounter)
-        return Heap->AddUnorderedAccessView(Index, buffer.ptr(), Slice, nullptr, 0);
+        return Heap->AddUnorderedAccessView(Index, buffer.ptr(), Slice, raw ? 0 : Stride, nullptr, 0);
 
       auto Counter = static_cast<MTLD3D12Buffer *>(pCounter);
       return Heap->AddUnorderedAccessView(
-          Index, buffer.ptr(), Slice, Counter->buffer.ptr(), ViewDesc.Buffer.CounterOffsetInBytes
+          Index, buffer.ptr(), Slice, raw ? 0 : Stride, Counter->buffer.ptr(), ViewDesc.Buffer.CounterOffsetInBytes
       );
     }
 

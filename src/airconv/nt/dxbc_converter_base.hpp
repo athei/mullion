@@ -643,10 +643,12 @@ public:
   // a D3D texel address (texel coordinates, then the array slice) as Metal's position and array index. texel
   // buffers are addressed inside their view. a position past the view, or at a `Level` below the view's min-LOD
   // clamp (D3D11.3 5.8.5), becomes all ones: Metal reads zero there and drops the write. a multisample UAV's address
-  // is its `Sample`'s layer, sample 0 where it is null
+  // is its `Sample`'s layer, sample 0 where it is null. `RawView`: the caller reads or writes the texel with
+  // ReadTexel or WriteTexel, which take a raw or structured view's descriptor in a typed slot (ReadRawTexel); every
+  // position of such a descriptor is past the view otherwise, as its texture handle is none
   std::pair<llvm::Value *, llvm::Value *> TexelAddress(
       const TextureResourceHandle &Tex, llvm::Value *Coord, const int32_t Offset[3], llvm::Value *Level,
-      llvm::Value *Sample = nullptr
+      llvm::Value *Sample = nullptr, bool RawView = false
   );
 
   // D3D converts float to half toward zero, with overflow to the largest finite half (D3D11.3 3.2.2)
@@ -661,10 +663,11 @@ public:
       llvm::Value *Residency
   );
   // `Used`: the components the caller takes of the texel. `Feedback`: whether the caller stores the residency; a read
-  // of a reserved texel buffer looks its element up in the sparse mapping table only then
+  // of a reserved texel buffer, or of a raw or structured view, looks its element up in the sparse mapping table only
+  // then. neither has a default, so each caller says whether it stores the residency
   std::pair<llvm::Value *, llvm::Value *> ReadTexel(
       const TextureResourceHandle &Tex, llvm::Value *Address, llvm::Value *ArrayIndex, llvm::Value *SampleIndex,
-      llvm::Value *Level, mask_t Used = kMaskAll, bool Feedback = true
+      llvm::Value *Level, mask_t Used, bool Feedback
   );
   void WriteTexel(
       const TextureResourceHandle &Tex, llvm::Value *Address, llvm::Value *ArrayIndex, llvm::Value *Value
@@ -673,6 +676,12 @@ public:
   std::pair<llvm::Value *, llvm::Value *>
   ReadSparseTexelBuffer(const TextureResourceHandle &Tex, llvm::Value *Address, bool Feedback);
   void WriteSparseTexelBuffer(const TextureResourceHandle &Tex, llvm::Value *Address, llvm::Value *Value);
+  // a raw or structured view's descriptor in a typed slot (DecodeTextureBufferRaw), read and written as texels of its
+  // memory (SM50_TEXEL_BUFFER_RAW_COMPONENTS): the texel, and its residency as BufferResidency gives it; with no
+  // `Feedback`, mapped, as the sparse mapping table is walked only for a caller that stores the residency
+  std::pair<llvm::Value *, llvm::Value *>
+  ReadRawTexel(const TextureResourceHandle &Tex, llvm::Value *Address, bool Feedback);
+  void WriteRawTexel(const TextureResourceHandle &Tex, llvm::Value *Address, llvm::Value *Value);
   llvm::Value *ExtractBits(llvm::Value *Width, llvm::Value *Offset, llvm::Value *Src, bool Signed);
   llvm::Value *InsertBits(llvm::Value *Width, llvm::Value *Offset, llvm::Value *Src, llvm::Value *Dst);
   llvm::Value *MaskedSumOfAbsDiff(llvm::Value *Ref, llvm::Value *Src, llvm::Value *Accum);
@@ -811,6 +820,25 @@ public:
   llvm::Value *
   DecodeTextureBufferSparse(llvm::Value *Metadata) {
     return ir.CreateICmpNE(ir.CreateAnd(Metadata, uint64_t(SM50_TEXEL_BUFFER_METADATA_SPARSE)), ir.getInt64(0));
+  }
+
+  // the last qword of a texel buffer's descriptor in a descriptor table (Tex.Range)
+  llvm::Value *
+  LoadTextureBufferLast(const TextureResourceHandle &Tex) {
+    return ir.CreateLoad(ir.getInt64Ty(), ir.CreateConstGEP1_32(ir.getInt64Ty(), Tex.Range, 1));
+  }
+
+  // whether a texel buffer's descriptor in a descriptor table is a raw or structured view's (SM50_TEXEL_BUFFER_RAW)
+  llvm::Value *
+  DecodeTextureBufferRaw(const TextureResourceHandle &Tex) {
+    return ir.CreateICmpEQ(ir.CreateLShr(LoadTextureBufferLast(Tex), 32uLL), ir.getInt64(SM50_TEXEL_BUFFER_RAW >> 32));
+  }
+
+  // how many 32-bit components a texel of a raw or structured view's descriptor holds, 1 to 4
+  llvm::Value *
+  DecodeTextureBufferRawComponents(const TextureResourceHandle &Tex) {
+    auto Low = ir.CreateTrunc(LoadTextureBufferLast(Tex), air.getIntTy());
+    return ir.CreateAdd(ir.CreateAnd(Low, SM50_TEXEL_BUFFER_RAW_COMPONENTS), air.getInt(1));
   }
 
   llvm::Value *ClampArrayIndex(llvm::Value *ShaderValue, llvm::Value *Metadata);

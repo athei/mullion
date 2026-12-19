@@ -2423,13 +2423,17 @@ convert_dxil(
     auto lod = sample ? ir.getInt32(0) : ir.CreateExtractElement(coord, 3);
     // a multisample UAV's sample is a layer of its planes
     bool planes = dxbc.PlanesUAV(t);
-    auto [address, array] = dxbc.TexelAddress(t, coord, offset, sample ? nullptr : lod, planes ? sample : nullptr);
-    return dxbc.ReadTexel(t, address, array, planes ? nullptr : sample, lod, used(call) & kMaskAll);
+    auto [address, array] =
+        dxbc.TexelAddress(t, coord, offset, sample ? nullptr : lod, planes ? sample : nullptr, true);
+    // the status is the fifth member of the result (DXIL.rst, ResRet): the sparse mapping table is walked only for a
+    // load whose status is taken
+    auto taken = used(call);
+    return dxbc.ReadTexel(t, address, array, planes ? nullptr : sample, lod, taken & kMaskAll, taken & (1u << 4));
   };
   auto texel_write = [&](Handle &h, Value *coord, CallInst *call, unsigned first, Value *sample = nullptr) {
     auto &t = *h.texture;
     const int32_t no_offset[3] = {};
-    auto [address, array] = dxbc.TexelAddress(t, coord, no_offset, nullptr, sample);
+    auto [address, array] = dxbc.TexelAddress(t, coord, no_offset, nullptr, sample, true);
     auto texel = air.getTexelType(t.Texture);
     Value *value = UndefValue::get(texel);
     for (unsigned i = 0; i < 4; i++) {
