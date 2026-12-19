@@ -312,7 +312,9 @@ public:
     follower_.follow(hWnd, native_view_);
     bool window_minimized = wsi::isMinimized(hWnd);
     bool window_occluded = isWindowOccluded(native_view_, window_minimized);
-    if ((window_occluded || desc_.Width == 0 || desc_.Height == 0)
+    // DXGI reports a blt-model swap chain occluded only while its window is minimized: a hidden or covered window
+    // presents with S_OK. macOS occlusion only skips the drawing and paces the present below
+    if ((window_minimized || desc_.Width == 0 || desc_.Height == 0)
         // MSDN: You will not receive DXGI_STATUS_OCCLUDED if you're using a flip model swap chain.
         && desc_.SwapEffect <= DXGI_SWAP_EFFECT_SEQUENTIAL)
       hr = DXGI_STATUS_OCCLUDED;
