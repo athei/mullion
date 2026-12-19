@@ -163,6 +163,9 @@ CommandQueue::~CommandQueue() {
 
 void
 CommandQueue::Drain() {
+  // nothing consumes the work at process exit (Shutdown)
+  if (this_thread::isInModuleDetachment())
+    return;
   drain_last_seq_ = CurrentSeqId() - 1;
   draining_.store(true, std::memory_order_release);
   ready_for_encode.fetch_add(1, std::memory_order_release);
@@ -178,9 +181,11 @@ void
 CommandQueue::Shutdown() {
   if (stopped.load())
     return;
-  // what was committed runs to its end, with its completions
-  for (uint64_t ongoing; (ongoing = chunk_ongoing.load(std::memory_order_acquire));)
-    chunk_ongoing.wait(ongoing, std::memory_order_acquire);
+  // what was committed runs to its end, with its completions. at process exit the queue's threads are gone before DLL
+  // detach: nothing would end the wait, and nothing is left to use what the device frees
+  if (!this_thread::isInModuleDetachment())
+    for (uint64_t ongoing; (ongoing = chunk_ongoing.load(std::memory_order_acquire));)
+      chunk_ongoing.wait(ongoing, std::memory_order_acquire);
   if (stopped.exchange(true))
     return;
   TRACE("Destructing command queue");

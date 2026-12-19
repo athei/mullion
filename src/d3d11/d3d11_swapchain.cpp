@@ -77,7 +77,10 @@ public:
   };
 
   ~MTLD3D11SwapChain() {
-    device_context_->WaitUntilGPUIdle();
+    // at process exit the queue's threads are gone before DLL detach, so nothing would end the wait, and nothing is
+    // left to present
+    if (!this_thread::isInModuleDetachment())
+      device_context_->WaitUntilGPUIdle();
   }
 
   void
