@@ -2872,10 +2872,14 @@ public:
     }
     auto state = presenter->synchronizeLayerProperties();
     state.layer_props.display_sync_enabled = after > 0;
+    // a held present keeps its buffers through private references: the application holds no reference of its own to
+    // them, and ResizeBuffers refuses to retire buffers that have one
     if (Holding() &&
-        Hold([this, swapchain = Com(swapchain), presenter, backbuffer = Com(backbuffer), view, hLantecyWaitable, after,
-              id, number, state, previous = Com(previous), copies, scaler = Rc(scaler),
-              upscaled = WMT::Reference<WMT::Texture>(upscaled), occluded] {
+        Hold([this, swapchain = Com(swapchain), presenter,
+              backbuffer = Com<MTLD3D12Resource, false>(static_cast<MTLD3D12Resource *>(backbuffer)), view,
+              hLantecyWaitable, after, id, number, state,
+              previous = Com<MTLD3D12Resource, false>(static_cast<MTLD3D12Resource *>(previous)), copies,
+              scaler = Rc(scaler), upscaled = WMT::Reference<WMT::Texture>(upscaled), occluded] {
           Commit(
               presenter, backbuffer.ptr(), view, state, hLantecyWaitable, after, id, number, previous.ptr(), copies,
               scaler.ptr(), upscaled, occluded
