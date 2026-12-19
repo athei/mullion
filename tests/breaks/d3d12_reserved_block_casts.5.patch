@@ -1,0 +1,21 @@
+# a twin's tile mapped after a mapping change keeps what its heap tile held, which a written sync copies into the texture
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -1033,8 +1033,6 @@
+       TRACE_IN(Resource, "queue ", this, ": tile mapping queued; queues: ", QueuesInFlight());
+       if constexpr (Metal4) {
+         // the marker's own work follows the mappings it is committed with
+-        if (!mirror.refresh.empty() && scope.inflight->cmdbuf)
+-          RefreshTwins(*scope.inflight, mirror.refresh);
+         scope.inflight->mapping = [this, update = std::move(update)](MetalCommandBuffer marker) mutable {
+           // order the resource-state stage against both neighbours. each wait follows its signal on this queue.
+           queue_.signalEvent(mapped_, ++mapping_value_);
+@@ -1064,8 +1062,6 @@
+         static const bool capturable = env::getEnvVar("MTL_CAPTURE_ENABLED") == "1";
+         if (!capturable)
+           scope.inflight->cmdbuf.encodeWaitForEvent(mapped_, mapping_value_);
+-        if (!mirror.refresh.empty())
+-          RefreshTwins(*scope.inflight, mirror.refresh);
+       }
+       Trace("tile mappings: done");
+     };
