@@ -83,6 +83,10 @@ task_scheduler<Task>::worker_func() {
         });
       }
 
+      // a destroyed scheduler drops what is queued: its owner frees the tasks once the workers are joined
+      if (destroyed.load())
+        break;
+
       if (!task_continuation_queue_.empty()) {
         task = task_continuation_queue_.front();
         task_continuation_queue_.pop();
