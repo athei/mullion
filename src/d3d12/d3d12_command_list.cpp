@@ -207,8 +207,9 @@ class MTLD3D12GraphicsCommandListImpl : public MTLD3D12DeviceChild<MTLD3D12Graph
   Com<MTLD3D12RootSignature, false> rootsig_compute_;
   uint64_t rootarg_compute_staging_[MTLD3D12RootSignature::kMaxUploadQwords];
 
-  // GPU addresses of the bound CBV/SRV/UAV and sampler heaps (SetDescriptorHeaps)
+  // GPU addresses of the bound CBV/SRV/UAV and sampler heaps (SetDescriptorHeaps), and their sizes in bytes
   uint64_t resource_heap_ = 0, sampler_heap_ = 0;
+  uint64_t resource_heap_bytes_ = 0, sampler_heap_bytes_ = 0;
 
   // a bundle keeps its calls, and ExecuteBundle replays them on the calling list: they read the state the caller set and
   // leave theirs set, as bundles inherit and pass state
@@ -279,6 +280,25 @@ class MTLD3D12GraphicsCommandListImpl : public MTLD3D12DeviceChild<MTLD3D12Graph
     if (rootsig->SamplerHeapQword != ~0u)
       write(rootsig->SamplerHeapQword, sampler_heap_);
     write(rootsig->AtomicLocksQword, device_->GetAtomicLocks());
+  }
+
+  // the tables into a heap that SetDescriptorHeaps replaces keep their offset, into the heap of their type that
+  // replaces it. Direct3D leaves them undefined until they are set again; NVIDIA's drivers and vkd3d-proton read them
+  // at the same offset in the new heap (vkd3d-proton's test_descriptor_heap_rebind_invalidation)
+  void
+  RebaseTables(
+      MTLD3D12RootSignature *rootsig, uint64_t *staging, DirtyState dirty, uint64_t old_heap, uint64_t old_bytes,
+      uint64_t new_heap, uint64_t new_bytes
+  ) {
+    if (!rootsig)
+      return;
+    for (uint32_t i = 0; i < rootsig->ParameterSlots; i++) {
+      if (rootsig->SlotTypes[i] != D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE)
+        continue;
+      uint64_t table = staging[rootsig->SlotQwordOffsets[i]];
+      if (table >= old_heap && table - old_heap < old_bytes && table - old_heap < new_bytes)
+        SetRootQword(rootsig, staging, dirty, i, new_heap + (table - old_heap));
+    }
   }
 
   // a root constant buffer view of address 0 is a null view, and one the application has not set since the root
@@ -3799,13 +3819,29 @@ public:
   void STDMETHODCALLTYPE SetDescriptorHeaps(UINT HeapCount, ID3D12DescriptorHeap *const *Heaps) {
     if (Bundled() && Record([heaps = std::vector<Com<ID3D12DescriptorHeap>>(Heaps, Heaps + HeapCount)](auto *l) { l->SetDescriptorHeaps(heaps.size(), reinterpret_cast<ID3D12DescriptorHeap *const *>(heaps.data())); }))
       return;
-    // tables carry their full address in their root argument; only directly indexed heaps need the heaps
+    // tables carry their full address in their root argument, moved to a heap that replaces theirs (RebaseTables);
+    // directly indexed heaps read the heaps' addresses
     for (unsigned i = 0; i < HeapCount; i++) {
       D3D12_DESCRIPTOR_HEAP_DESC desc;
       D3D12_GPU_DESCRIPTOR_HANDLE start;
       Heaps[i]->GetDesc(&desc);
       Heaps[i]->GetGPUDescriptorHandleForHeapStart(&start);
-      (desc.Type == D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER ? sampler_heap_ : resource_heap_) = start.ptr;
+      bool samplers = desc.Type == D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
+      auto &heap = samplers ? sampler_heap_ : resource_heap_;
+      auto &bytes = samplers ? sampler_heap_bytes_ : resource_heap_bytes_;
+      uint64_t new_bytes = uint64_t(desc.NumDescriptors) * device_->GetDescriptorHandleIncrementSize(desc.Type);
+      if (heap && heap != start.ptr) {
+        RebaseTables(
+            rootsig_graphics_.ptr(), rootarg_graphics_staging_, DirtyState::GraphicsRootArguments, heap, bytes,
+            start.ptr, new_bytes
+        );
+        RebaseTables(
+            rootsig_compute_.ptr(), rootarg_compute_staging_, DirtyState::ComputeRootArguments, heap, bytes, start.ptr,
+            new_bytes
+        );
+      }
+      heap = start.ptr;
+      bytes = new_bytes;
     }
     WriteHeapArguments(rootsig_graphics_.ptr(), rootarg_graphics_staging_, DirtyState::GraphicsRootArguments);
     WriteHeapArguments(rootsig_compute_.ptr(), rootarg_compute_staging_, DirtyState::ComputeRootArguments);

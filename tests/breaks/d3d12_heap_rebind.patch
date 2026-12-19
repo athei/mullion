@@ -1,0 +1,12 @@
+# tables keep pointing into a heap SetDescriptorHeaps replaced
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -3874,7 +3874,7 @@
+       auto &heap = samplers ? sampler_heap_ : resource_heap_;
+       auto &bytes = samplers ? sampler_heap_bytes_ : resource_heap_bytes_;
+       uint64_t new_bytes = uint64_t(desc.NumDescriptors) * device_->GetDescriptorHandleIncrementSize(desc.Type);
+-      if (heap && heap != start.ptr) {
++      if (false && heap && heap != start.ptr) {
+         RebaseTables(
+             rootsig_graphics_.ptr(), rootarg_graphics_staging_, DirtyState::GraphicsRootArguments, heap, bytes,
+             start.ptr, new_bytes
