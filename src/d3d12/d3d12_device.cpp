@@ -1002,7 +1002,7 @@ public:
 
   D3D12_DEVICE_CONFIGURATION_DESC *STDMETHODCALLTYPE
   GetDesc(D3D12_DEVICE_CONFIGURATION_DESC *desc) {
-    *desc = {D3D12_DEVICE_FLAG_NONE, 0, D3D12_SDK_VERSION, UINT(experimental_shader_models_)};
+    *desc = {D3D12_DEVICE_FLAG_NONE, 0, kAgilitySDKVersion, UINT(experimental_shader_models_)};
     return desc;
   }
 
