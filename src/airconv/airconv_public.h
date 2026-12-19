@@ -508,6 +508,10 @@ enum SM50_SHADER_METAL_VERSION {
 // buffer, so the descriptor stores this bit | WMTPixelFormat in the low half and shaders load/store through the
 // buffer's raw GPU address in padding[1]
 #define SM50_TEXEL_BUFFER_METADATA_SPARSE (1u << 31)
+/* a texel buffer descriptor's third qword is its buffer's address, whose low bits, 0 in an address, hold log2 of the
+   view's Metal texel size: a shader that declares the slot raw or structured reads the view's elements of that size,
+   three to an element of an SM50_TEXEL_BUFFER_METADATA_RGB32 view */
+#define SM50_TEXEL_BUFFER_TEXEL_SIZE 7u
 // a texture's or texel buffer's metadata: its texture stands for an unbound one, and what it answers is dropped. the
 // bit is above every array length, W slice and element count the metadata holds
 #define SM50_TEXTURE_METADATA_UNBOUND (1ull << 62)

@@ -25,6 +25,7 @@
 #include "log/log.hpp"
 #include "log/trace.hpp"
 #include <bit>
+#include <cassert>
 #include <set>
 
 namespace mullion {
@@ -76,7 +77,8 @@ using UAVTextureGPUStorage = SRVTextureGPUStorage;
 // a typed buffer view: its texture, then (element count << 32) | its first element in the texture. padding[1] is
 // the view's first byte in memory, for a shader that declares the slot structured or raw, as games give a typed
 // R32 view to a StructuredBuffer<uint> (Hogwarts Legacy's tile lists; dxbc_binding_rootsig's GetBufferDescriptor
-// tells the two apart by the upper half of the metadata, which a structured or raw view's byte length leaves 0)
+// tells the two apart by the upper half of the metadata, which a structured or raw view's byte length leaves 0), and
+// padding[0] says the size of its elements (AddTexelBuffer)
 struct UAVTexelBufferGPUStorage {
   uint64_t resource_id;
   uint64_t metadata;
@@ -326,6 +328,29 @@ public:
     return S_OK;
   }
 
+  // a typed buffer view's descriptor (UAVTexelBufferGPUStorage). padding[0] is the buffer's address, which keys a
+  // 64-bit or float atomic's lock, with log2 of the view's Metal texel size in the low bits that address leaves 0
+  // (SM50_TEXEL_BUFFER_TEXEL_SIZE), for a shader that declares the slot raw or structured
+  static void
+  AddTexelBuffer(UAVTexelBufferGPUStorage &gpu_storage, Buffer *Buffer, BufferViewKey View, const BufferSlice &Slice) {
+    if (!Buffer) {
+      gpu_storage = {};
+      return;
+    }
+    auto format = Buffer->pixelFormat(View);
+    auto [buffer_view, first] = Buffer->view_(View, Buffer->current(), Slice.firstElement);
+    uint32_t low = buffer_view.gpu_resource_id
+                       ? uint32_t(first)
+                       : (SM50_TEXEL_BUFFER_METADATA_SPARSE | uint32_t(ORIGINAL_FORMAT(format)));
+    auto address = Buffer->current()->gpuAddress();
+    auto texel_size = std::countr_zero(MTLGetTexelSize(format));
+    assert(!(address & SM50_TEXEL_BUFFER_TEXEL_SIZE) && !(texel_size & ~SM50_TEXEL_BUFFER_TEXEL_SIZE));
+    gpu_storage.resource_id = buffer_view.gpu_resource_id;
+    gpu_storage.metadata = ((uint64_t)Slice.elementCount << 32) | low;
+    gpu_storage.padding[0] = address | texel_size;
+    gpu_storage.padding[1] = address + Slice.byteOffset;
+  }
+
   virtual HRESULT
   AddUnorderedAccessView(UINT Index, Buffer *UAVBuffer, BufferViewKey View, BufferSlice Slice) {
     if (Index >= descriptors_.size())
@@ -335,24 +360,8 @@ public:
     cpu_storage.UAVTexelBuffer.buffer = UAVBuffer;
     cpu_storage.UAVTexelBuffer.slice = Slice;
     cpu_storage.UAVTexelBuffer.view = View;
-    if (mapped_argument_buffer_) { 
-      auto &gpu_storage = mapped_argument_buffer_[Index];
-      if (UAVBuffer) {
-        auto [buffer_view, first] = UAVBuffer->view_(View, UAVBuffer->current(), Slice.firstElement);
-        uint32_t low = buffer_view.gpu_resource_id
-            ? uint32_t(first)
-            : (SM50_TEXEL_BUFFER_METADATA_SPARSE | uint32_t(ORIGINAL_FORMAT(UAVBuffer->pixelFormat(View))));
-        gpu_storage.UAVTexelBuffer.resource_id = buffer_view.gpu_resource_id;
-        gpu_storage.UAVTexelBuffer.metadata = ((uint64_t)Slice.elementCount << 32) | low;
-        gpu_storage.UAVTexelBuffer.padding[0] = UAVBuffer->current()->gpuAddress();
-        gpu_storage.UAVTexelBuffer.padding[1] = UAVBuffer->current()->gpuAddress() + Slice.byteOffset;
-      } else {
-        gpu_storage.UAVTexelBuffer.resource_id = 0;
-        gpu_storage.UAVTexelBuffer.metadata = 0;
-        gpu_storage.UAVTexelBuffer.padding[0] = 0;
-        gpu_storage.UAVTexelBuffer.padding[1] = 0;
-      }
-    }
+    if (mapped_argument_buffer_)
+      AddTexelBuffer(mapped_argument_buffer_[Index].UAVTexelBuffer, UAVBuffer, View, Slice);
     return S_OK;
   }
 
@@ -387,22 +396,8 @@ public:
     cpu_storage.SRVTexelBuffer.buffer = Buffer;
     cpu_storage.SRVTexelBuffer.slice = Slice;
     cpu_storage.SRVTexelBuffer.view = View;
-    if (mapped_argument_buffer_) { 
-      auto &gpu_storage = mapped_argument_buffer_[Index];
-      if (Buffer) {
-        auto [buffer_view, first] = Buffer->view_(View, Buffer->current(), Slice.firstElement);
-        uint32_t low = buffer_view.gpu_resource_id
-            ? uint32_t(first)
-            : (SM50_TEXEL_BUFFER_METADATA_SPARSE | uint32_t(ORIGINAL_FORMAT(Buffer->pixelFormat(View))));
-        gpu_storage.UAVTexelBuffer.resource_id = buffer_view.gpu_resource_id;
-        gpu_storage.UAVTexelBuffer.metadata = ((uint64_t)Slice.elementCount << 32) | low;
-        gpu_storage.UAVTexelBuffer.padding[1] = Buffer->current()->gpuAddress() + Slice.byteOffset;
-      } else {
-        gpu_storage.UAVTexelBuffer.resource_id = 0;
-        gpu_storage.UAVTexelBuffer.metadata = 0;
-        gpu_storage.UAVTexelBuffer.padding[1] = 0;
-      }
-    }
+    if (mapped_argument_buffer_)
+      AddTexelBuffer(mapped_argument_buffer_[Index].SRVTexelBuffer, Buffer, View, Slice);
     return S_OK;
   }
 
