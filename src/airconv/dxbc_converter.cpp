@@ -1894,12 +1894,12 @@ static int SM50InitializeUncached(
   bool library = dxilBlobIdx != DXBC_BLOB_NOT_FOUND &&
                  *(const uint32_t *)DXBCParser.GetBlob(dxilBlobIdx) >> 16 == kShaderLibrary;
   CSignatureParser inputParser;
-  if (!library && DXBCGetInputSignature(pBytecode, &inputParser) != S_OK) {
+  if (!library && DXBCGetInputSignature(pBytecode, BytecodeSize, &inputParser) != S_OK) {
     errorOut << "Invalid DXBC bytecode: input signature not found\0";
     return fail();
   }
   CSignatureParser5 outputParser;
-  if (!library && DXBCGetOutputSignature(pBytecode, &outputParser) != S_OK) {
+  if (!library && DXBCGetOutputSignature(pBytecode, BytecodeSize, &outputParser) != S_OK) {
     errorOut << "Invalid DXBC bytecode: output signature not found\0";
     return fail();
   }
@@ -1918,7 +1918,7 @@ static int SM50InitializeUncached(
   if (dxilBlobIdx != DXBC_BLOB_NOT_FOUND) {
     // hull and domain shaders carry one; it names each tessellation factor register
     CSignatureParser patchParser;
-    DXBCGetPatchConstantSignature(pBytecode, &patchParser);
+    DXBCGetPatchConstantSignature(pBytecode, BytecodeSize, &patchParser);
     if (auto err = read_dxil(DXBCParser.GetBlob(dxilBlobIdx), sm50_shader, inputParser, outputParser, patchParser)) {
       errorOut << llvm::toString(std::move(err));
       delete sm50_shader;

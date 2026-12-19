@@ -3012,7 +3012,7 @@ sm50_compilation_argument32_convert(
       break;
     }
     case SM50_SHADER_MESH_SHADER: {
-      // next, type, then the pixel shader's bytecode
+      // next, type, then the pixel shader's bytecode and its length
       uint32_t *src = (void *)args32;
       struct SM50_SHADER_MESH_SHADER_DATA *data = calloc(1, sizeof(struct SM50_SHADER_MESH_SHADER_DATA));
       last_arg->next = data;
@@ -3020,6 +3020,7 @@ sm50_compilation_argument32_convert(
       last_arg->next = NULL;
       data->type = args32->type;
       data->pixel_shader_bytecode = UInt32ToPtr(src[2]);
+      data->pixel_shader_bytecode_length = src[3];
       break;
     }
     case SM50_SHADER_RAY_SHADER: {

@@ -51,7 +51,7 @@ public:
 };
 
 HRESULT ExtractMTLInputLayoutElements(
-    MTLD3D11Device *device, const void *pShaderBytecodeWithInputSignature,
+    MTLD3D11Device *device, const void *pShaderBytecodeWithInputSignature, SIZE_T BytecodeLength,
     const D3D11_INPUT_ELEMENT_DESC *pInputElementDescs, uint32_t NumElements,
     MTL_SHADER_INPUT_LAYOUT_ELEMENT_DESC *pInputLayoutElementOut,
     uint32_t *pNumElementsOut);
