@@ -1467,9 +1467,7 @@
   "verdict": "passed"
  },
  "test_shader_io_mismatch": {
-  "verdict": "failed",
-  "failed": 61,
-  "first": "test_shader_io_mismatch:4704:Test 2: Test failed: Got hr 0, expected 0x80070057."
+  "verdict": "passed"
  },
  "test_shader_sample_position_dxbc": {
   "verdict": "passed"
