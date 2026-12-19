@@ -68,6 +68,18 @@ enum SM50_RAY_VERDICT {
   SM50_RAY_VERDICT_END_SEARCH,
 };
 
+/* a ray through an edge or a vertex that triangles share intersects only one of them (DXR, "Fixed function
+   ray-triangle intersection specification"), where Metal's intersection query can return each of them. TraceRay
+   (mullion_command.metal) and RayQuery's Proceed (dxil_converter.cpp) pass over a triangle candidate that is on an
+   edge, its smallest barycentric at most SM50_RAY_EDGE_BARYCENTRIC, when one of the last SM50_RAY_EDGES such
+   candidates has its instance and a distance that differs from its own by at most SM50_RAY_EDGE_DISTANCE of it.
+   rounding larger than the barycentric bound, as for a small triangle far from the origin, leaves a candidate off
+   every edge, and each triangle then reports the hit; two triangles of an instance whose edges the ray meets at
+   distances closer than the distance bound report one hit */
+#define SM50_RAY_EDGE_BARYCENTRIC 0x1p-20f
+#define SM50_RAY_EDGE_DISTANCE 0x1p-20f
+#define SM50_RAY_EDGES 4
+
 /* buffer bindings of the pipeline's kernel, after the root arguments and static samplers every kernel has */
 enum SM50_RAY_BINDING {
   SM50_RAY_BINDING_DISPATCH = 2,

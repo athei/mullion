@@ -2049,9 +2049,10 @@ convert_dxil(
   // ray queries. DXIL's are handles: here the order they are allocated in, which still selects the query when a
   // handle reaches an operation through a phi. Metal's are objects, allocated at the function's start and
   // deallocated at its end, with what Metal does not keep for a query: its ray flags, and the address of its
-  // structure's instances (AccelerationStructureHeader in d3d12_acceleration_structure.hpp)
+  // structure's instances (AccelerationStructureHeader in d3d12_acceleration_structure.hpp), and the distances and
+  // instances of its last triangle candidates on an edge, with their count (Proceed)
   struct RayQuery {
-    Value *query, *flags, *instances, *constant_flags;
+    Value *query, *flags, *instances, *constant_flags, *edge_distances, *edge_instances, *edges;
   };
   std::vector<RayQuery> ray_queries;
   auto opaque = [&](const char *name) {
@@ -2082,6 +2083,9 @@ convert_dxil(
         b.CreateAlloca(b.getInt32Ty()),
         b.CreateAlloca(b.getInt64Ty()),
         call->getArgOperand(1),
+        b.CreateAlloca(ArrayType::get(b.getFloatTy(), SM50_RAY_EDGES)),
+        b.CreateAlloca(ArrayType::get(b.getInt32Ty(), SM50_RAY_EDGES)),
+        b.CreateAlloca(b.getInt32Ty()),
     });
     b.SetInsertPoint(epilogue);
     ray_query_call("deallocate", b.getVoidTy(), {ray_queries.back().query});
@@ -5011,6 +5015,7 @@ convert_dxil(
       ir.CreateStore(ir.CreateLoad(i64, ir.CreateConstGEP1_32(i64, header, 1)), ray_query(a(1), &RayQuery::instances));
       auto flags = ir.CreateOr(a(3), ray_query(a(1), &RayQuery::constant_flags));
       ir.CreateStore(flags, ray_query(a(1), &RayQuery::flags));
+      ir.CreateStore(ir.getInt32(0), ray_query(a(1), &RayQuery::edges));
       // RAY_FLAG's pairs are Metal's modes: 1 for the first flag, 2 for the second
       auto pair = [&](unsigned first) { return ir.CreateAnd(ir.CreateLShr(flags, std::countr_zero(first)), 3); };
       auto vector = [&](unsigned first) {
@@ -5033,9 +5038,70 @@ convert_dxil(
       );
       break;
     }
-    case RayQuery_Proceed:
-      ret = ray_query_call("next", ir.getInt1Ty(), {ray_query(a(1), &RayQuery::query)});
+    case RayQuery_Proceed: {
+      // Metal's next, passing over a triangle candidate that repeats the hit of one of the last on an edge
+      // (airconv_ray.h). distances are at least the ray's TMin, which is not negative
+      auto query = ray_query(a(1), &RayQuery::query);
+      auto distances = ray_query(a(1), &RayQuery::edge_distances);
+      auto instances = ray_query(a(1), &RayQuery::edge_instances);
+      auto edges = ray_query(a(1), &RayQuery::edges);
+      Type *f32 = ir.getFloatTy(), *i32 = ir.getInt32Ty();
+      auto distances_ty = ArrayType::get(f32, SM50_RAY_EDGES), instances_ty = ArrayType::get(i32, SM50_RAY_EDGES);
+      auto head = ir.GetInsertBlock();
+      auto done = SplitBlock(head, call);
+      auto block = [&](const char *name) { return llvm::BasicBlock::Create(ctx.llvm, name, ctx.function, done); };
+      auto next = block("ray_query_next"), candidate = block("ray_query_candidate"),
+           triangle = block("ray_query_triangle"), edge = block("ray_query_edge"), record = block("ray_query_record");
+      head->getTerminator()->eraseFromParent();
+      ir.SetInsertPoint(head);
+      ir.CreateBr(next);
+      ir.SetInsertPoint(next);
+      ir.CreateCondBr(ray_query_call("next", ir.getInt1Ty(), {query}), candidate, done);
+      ir.SetInsertPoint(candidate);
+      auto type = ray_query_call("get_candidate_intersection_type", i32, {query});
+      ir.CreateCondBr(ir.CreateICmpEQ(type, ir.getInt32(1)), triangle, done);
+      ir.SetInsertPoint(triangle);
+      auto barycentrics =
+          ray_query_call("get_candidate_triangle_barycentric_coord", FixedVectorType::get(f32, 2), {query});
+      auto u = ir.CreateExtractElement(barycentrics, uint64_t(0)), v = ir.CreateExtractElement(barycentrics, 1);
+      auto bound = ConstantFP::get(f32, SM50_RAY_EDGE_BARYCENTRIC);
+      auto on_edge = ir.CreateOr(
+          ir.CreateOr(ir.CreateFCmpOLE(u, bound), ir.CreateFCmpOLE(v, bound)),
+          ir.CreateFCmpOLE(ir.CreateFSub(ir.CreateFSub(ConstantFP::get(f32, 1.0), u), v), bound)
+      );
+      ir.CreateCondBr(on_edge, edge, done);
+      ir.SetInsertPoint(edge);
+      auto distance = ray_query_call("get_candidate_triangle_distance", f32, {query});
+      auto instance = ray_query_call("get_candidate_instance_id", i32, {query});
+      auto near = ir.CreateFMul(distance, ConstantFP::get(f32, SM50_RAY_EDGE_DISTANCE));
+      auto count = ir.CreateLoad(i32, edges);
+      Value *again = ir.getFalse();
+      for (unsigned i = 0; i < SM50_RAY_EDGES; i++) {
+        auto other = ir.CreateLoad(f32, ir.CreateConstInBoundsGEP2_32(distances_ty, distances, 0, i));
+        auto other_instance = ir.CreateLoad(i32, ir.CreateConstInBoundsGEP2_32(instances_ty, instances, 0, i));
+        auto close = ir.CreateAnd(
+            ir.CreateFCmpOLE(ir.CreateFSub(distance, other), near),
+            ir.CreateFCmpOLE(ir.CreateFSub(other, distance), near)
+        );
+        auto same = ir.CreateAnd(ir.CreateICmpEQ(other_instance, instance), close);
+        // an entry not written yet is no candidate's
+        again = ir.CreateOr(again, ir.CreateSelect(ir.CreateICmpULT(ir.getInt32(i), count), same, ir.getFalse()));
+      }
+      ir.CreateCondBr(again, next, record);
+      ir.SetInsertPoint(record);
+      auto slot = ir.CreateURem(count, ir.getInt32(SM50_RAY_EDGES));
+      ir.CreateStore(distance, ir.CreateInBoundsGEP(distances_ty, distances, {ir.getInt32(0), slot}));
+      ir.CreateStore(instance, ir.CreateInBoundsGEP(instances_ty, instances, {ir.getInt32(0), slot}));
+      ir.CreateStore(ir.CreateAdd(count, ir.getInt32(1)), edges);
+      ir.CreateBr(done);
+      auto proceeds = PHINode::Create(ir.getInt1Ty(), 4, "", &done->front());
+      proceeds->addIncoming(ir.getFalse(), next);
+      proceeds->addIncoming(ir.getTrue(), candidate);
+      proceeds->addIncoming(ir.getTrue(), triangle);
+      proceeds->addIncoming(ir.getTrue(), record);
+      ret = proceeds;
       break;
+    }
     case RayQuery_Abort:
       ray_query_call("abort", ir.getVoidTy(), {ray_query(a(1), &RayQuery::query)});
       break;
