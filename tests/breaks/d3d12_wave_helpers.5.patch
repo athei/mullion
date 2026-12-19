@@ -1,14 +1,16 @@
-# WaveReadLaneFirst of lanes that are all helpers reads no lane
+# WaveReadLaneFirst of lanes that are all helpers gives zero in a waterfall loop too
 diff --git a/src/airconv/dxil_converter.cpp b/src/airconv/dxil_converter.cpp
-index f93b9886..81f71e91 100644
 --- a/src/airconv/dxil_converter.cpp
 +++ b/src/airconv/dxil_converter.cpp
-@@ -2418,7 +2418,7 @@ convert_dxil(
-         auto helper = simd("simd_is_helper_thread", ir.getInt1Ty(), {});
-         auto real = simd("simd_ballot", ir.getInt64Ty(), {ir.CreateNot(helper)}, ir.getInt64Ty());
-         auto active = simd("simd_ballot", ir.getInt64Ty(), {ir.getTrue()}, ir.getInt64Ty());
--        auto lanes = ir.CreateSelect(ir.CreateICmpNE(real, ir.getInt64(0)), real, active);
-+        auto lanes = real;
-         ret = move("simd_shuffle", a(1), {i16(ir.CreateCall(ctz, {lanes, ir.getFalse()}))});
-       } else
-         ret = move("simd_broadcast_first", a(1), {});
+@@ -3155,10 +3155,7 @@ convert_dxil(
+         auto ctz = ctx.module.getOrInsertFunction(
+             "air.ctz.i64", FunctionType::get(ir.getInt64Ty(), {ir.getInt64Ty(), ir.getInt1Ty()}, false)
+         );
+-        bool waterfall = llvm::any_of(call->users(), [&](User *user) {
+-          auto compare = dyn_cast<CmpInst>(user);
+-          return compare && compare->isEquality() && is_contained(compare->operands(), a(1));
+-        });
++        bool waterfall = false;
+         auto helper = is_helper();
+         auto real = lanes_where(ir.CreateNot(helper));
+         auto active = lanes_where(ir.getTrue());
