@@ -181,17 +181,16 @@ public:
     if (DescriptorOffset == ~0u) {
       if (~StaticSamplerArgumentIndex == 0)
         return {};
+      // a static sampler covers its one register, and an unbounded array from there reads it at every index, as
+      // Windows' drivers do (vkd3d-proton's test_static_sampler_dynamic_index)
       auto Static = GetSamplerDescriptor(
-          Builder, Table(Builder, StaticSamplerArgumentIndex), Index,
+          Builder, Table(Builder, StaticSamplerArgumentIndex), Builder.getInt(Sampler.range.lower_bound),
           Sampler.range.lower_bound, Sampler.arg_index
       );
       // a static sampler's border color is one of Metal's own (D3D12_STATIC_BORDER_COLOR)
       Static.Border = nullptr;
-      if (auto Known = llvm::dyn_cast<llvm::ConstantInt>(Index)) {
-        auto At = Known->getZExtValue() - Sampler.range.lower_bound + Sampler.arg_index;
-        if (At < StaticSamplerStates.size())
-          std::tie(Static.Anisotropic, Static.Biased, Static.Reduces) = StaticSamplerStates[At];
-      }
+      if (Sampler.arg_index < StaticSamplerStates.size())
+        std::tie(Static.Anisotropic, Static.Biased, Static.Reduces) = StaticSamplerStates[Sampler.arg_index];
       return Static;
     }
     if (~RootSignatureArgumentIndex == 0)
