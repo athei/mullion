@@ -2346,6 +2346,14 @@ public:
     return Indices::View;
   }
 
+  // whether an index of all ones is a vertex of the bound strip, where Metal cuts every strip. a 32-bit one names no
+  // vertex a buffer has
+  bool
+  AllOnesIsVertex() {
+    return pso_graphics_ && index_type == WMTIndexTypeUInt16 && Strip(topology_) &&
+           pso_graphics_->strip_cut == D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED;
+  }
+
   bool
   Geometry(Indices indices) {
     return pso_graphics_->geometry_shader || PassesAdjacency() || indices == Indices::Cuts;
@@ -2632,7 +2640,9 @@ public:
     const UINT stride = index_type == WMTIndexTypeUInt32 ? sizeof(uint32_t) : sizeof(uint16_t);
     const UINT start = StartVertexLocation * stride; // byte addresses wrap (D3D11.3 8.19.1)
     const UINT size = index_view_.SizeInBytes;
-    auto mode = start < size && IndexCountPerInstance <= (size - start) / stride ? Indices::Native : IndexedMode();
+    auto mode = start < size && IndexCountPerInstance <= (size - start) / stride && !AllOnesIsVertex()
+                    ? Indices::Native
+                    : IndexedMode();
     if (!PreDraw(mode))
       return;
     if (!active_statistics_.empty())

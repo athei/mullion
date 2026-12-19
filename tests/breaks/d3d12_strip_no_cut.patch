@@ -1,0 +1,12 @@
+# a strip without cuts draws from its index buffer, which Metal cuts at 0xffff
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -2640,7 +2640,7 @@
+     const UINT stride = index_type == WMTIndexTypeUInt32 ? sizeof(uint32_t) : sizeof(uint16_t);
+     const UINT start = StartVertexLocation * stride; // byte addresses wrap (D3D11.3 8.19.1)
+     const UINT size = index_view_.SizeInBytes;
+-    auto mode = start < size && IndexCountPerInstance <= (size - start) / stride && !AllOnesIsVertex()
++    auto mode = start < size && IndexCountPerInstance <= (size - start) / stride
+                     ? Indices::Native
+                     : IndexedMode();
+     if (!PreDraw(mode))
