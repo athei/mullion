@@ -583,6 +583,15 @@ HRESULT STDMETHODCALLTYPE
 MTLD3D10Device::CreateTexture2D(
     const D3D10_TEXTURE2D_DESC *pDesc, const D3D10_SUBRESOURCE_DATA *pInitialData, ID3D10Texture2D **ppTexture2D
 ) {
+  // the feature level 10_0 device of D3D10CreateDevice refuses a keyed mutex texture that is no render target, which
+  // its D3D11 shares (Wine's d3d10core test_shared_resource), and creates a render target with the flag (Wine's
+  // win32u test_shared_resources, MAKETEST(1, 2, 1) in d3dkmt.c); Microsoft Learn documents the flag for 10.1 devices
+  // without a bind flag limit
+  if (pDesc && (pDesc->MiscFlags & D3D10_RESOURCE_MISC_SHARED_KEYEDMUTEX) &&
+      !(pDesc->BindFlags & D3D10_BIND_RENDER_TARGET) && GetFeatureLevel() == D3D10_FEATURE_LEVEL_10_0) {
+    InitReturnPtr(ppTexture2D);
+    return E_INVALIDARG;
+  }
   return CreateResource(d3d11_device_, &ID3D11Device::CreateTexture2D, pDesc, pInitialData, ppTexture2D);
 }
 
