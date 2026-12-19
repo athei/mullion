@@ -20,6 +20,16 @@ else
   llvm_include_path_darwin = include_directories(join_paths(native_llvm_path, 'include'))
 endif
 
+# airconv_salt.h, the hash of airconv's sources and LLVM that the caches' names carry (airconv_salt.py). it runs at
+# every build, since a file that one of the hashed directories gains is no input meson knows of, and rewrites the
+# header only when the hash changes
+airconv_salt_header = custom_target('airconv_salt',
+  output             : 'airconv_salt.h',
+  command            : [ import('python').find_installation(), files('../airconv_salt.py'), '@OUTPUT@',
+                         meson.project_source_root(), join_paths(native_llvm_path, 'include') ],
+  build_always_stale : true,
+)
+
 llvm_ld_flags_darwin = ['-L' + (native_llvm_path / 'lib')]
 components = ['bitwriter', 'passes', 'irreader', 'bitreader']
 llvm_deps_darwin = run_command(llvm_config, '--link-static', '--libs', components,
@@ -59,7 +69,8 @@ airconv_lib_darwin = static_library('airconv', airconv_src,
 airconv_dep_darwin = declare_dependency(
   link_with           : [ airconv_lib_darwin ],
   include_directories : [ mullion_include_path, include_directories('..') ],
-  link_args           : [ llvm_ld_flags_darwin, llvm_deps_darwin ]
+  link_args           : [ llvm_ld_flags_darwin, llvm_deps_darwin ],
+  sources             : [ airconv_salt_header ],
 )
 
 executable('airconv', airconv_cli_src,

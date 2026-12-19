@@ -49,10 +49,6 @@ if clangpp.has_argument('-Wno-unnecessary-virtual-specifier')
   airconv_args += ['-Wno-unnecessary-virtual-specifier']
 endif
 
-airconv_forward_dep = declare_dependency(
-  include_directories : [ mullion_include_path, include_directories('.') ],
-)
-
 airconv_shaders = [
   'shaders/air_denorm.metal',
   'shaders/air_msad.metal',
@@ -69,3 +65,8 @@ airconv_shaders_header = hexdump_generator.process(airconv_shaders_ir)
 airconv_src += airconv_shaders_header
 
 subdir('darwin')
+
+airconv_forward_dep = declare_dependency(
+  include_directories : [ mullion_include_path, include_directories('.') ],
+  sources             : [ airconv_salt_header ],
+)

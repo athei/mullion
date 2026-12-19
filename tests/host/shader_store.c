@@ -2,10 +2,12 @@
 // runs. a lookup returns the bytes last stored under its key, or nothing, from any number of threads at once; writes
 // are queued and take effect in the order they were asked for, a removal among them; and a process that ends in
 // order has stored everything it queued, so the next process finds it. what one version of the converter stored is
-// a file of its own, and a process that opens the store at one version removes the files of older versions, with those
-// of a store from before versions had their own, and keeps newer versions' and everything else. the pipeline archive's
-// files (d3d12_device.cpp, WMTRemoveOtherVersions) go the same way: those of older converter versions, and those named
-// before versions, go, and this version's, newer versions', another Metal version's and the store's stay.
+// a file of its own, named with the salt of the airconv built in (AIRCONV_SALT) beside the version, and a process that
+// opens the store at one version removes the files of older versions and of another salt at its version, with those of
+// a store from before versions had their own, and keeps newer versions' and everything else. the pipeline archive's
+// files (d3d12_device.cpp, WMTRemoveOtherVersions) go the same way: those of older converter versions, of another salt
+// at this version, and those named before versions, go, and this version's, newer versions', another Metal version's
+// and the store's stay.
 // the keys and sizes differ per entry and every byte of a value follows from its key, so a lookup that returns
 // another entry's bytes, or part of its own, is told from a right one.
 #import <Foundation/Foundation.h>
@@ -14,6 +16,7 @@
 #include <sqlite3.h>
 #include <stdatomic.h>
 #include <sys/wait.h>
+#include "airconv_salt.h"
 #define WINEMETAL_API
 #include "winemetal_thunks.h"
 
@@ -125,7 +128,7 @@ main(int argc, char **argv) {
   struct unixcall_cache_alloc_init params = {{(void *)path.UTF8String}, other ? 2 : 1, 0};
   if (argc == 1) {
     // The existing table lets a writer open in rollback mode if it ignores the failed switch to WAL.
-    NSString *database = [NSString stringWithFormat:@"%s/shaders_test.v1.db", directory];
+    NSString *database = [NSString stringWithFormat:@"%s/shaders_test.v1-%s.db", directory, AIRCONV_SALT];
     sqlite3 *locked = NULL;
     if (sqlite3_open(database.fileSystemRepresentation, &locked) != SQLITE_OK ||
         sqlite3_exec(locked, "PRAGMA journal_mode=DELETE; CREATE TABLE cache_1(key BLOB PRIMARY KEY, value BLOB NOT NULL);"
@@ -195,10 +198,13 @@ main(int argc, char **argv) {
     printf("wrong: %u of %d entries a process queued before it ended are not stored\n", missing, kQueued);
     wrong++;
   }
-  // files as an earlier store left them, and two that are not the store's
+  // files as an earlier store left them, an older version's of another salt among them, the store of another salt at
+  // the version opened next, which another build used, and two that are not the store's
   NSFileManager *files = [NSFileManager defaultManager];
   NSString *folder = [NSString stringWithUTF8String:directory];
-  NSArray<NSString *> *left = @[@"shaders_test.db", @"shaders_test.db-wal", @"shaders_test.v0.db"];
+  NSArray<NSString *> *left = @[@"shaders_test.db", @"shaders_test.db-wal", @"shaders_test.v0.db",
+                                @"shaders_test.v1.db", @"shaders_test.v1-0000000000000000.db",
+                                @"shaders_test.v2-0000000000000000.db", @"shaders_test.v2.db"];
   NSArray<NSString *> *unrelated = @[@"shaders_tests.db", @"pipelines_400_0.metallib"];
   for (NSString *name in [left arrayByAddingObjectsFromArray:unrelated])
     [files createFileAtPath:[folder stringByAppendingPathComponent:name] contents:[NSData data] attributes:nil];
@@ -206,12 +212,12 @@ main(int argc, char **argv) {
   if (posix_spawn(&child, argv[0], NULL, NULL, another, environ) || waitpid(child, &status, 0) != child || status)
     return printf("failed: the process of another version ended with %d\n", status), 1;
   NSArray<NSString *> *now = [files contentsOfDirectoryAtPath:folder error:nil];
-  if (![now containsObject:@"shaders_test.v2.db"]) {
-    printf("wrong: the other version's store is not a file of its own\n");
+  if (![now containsObject:@"shaders_test.v2-" AIRCONV_SALT ".db"]) {
+    printf("wrong: the other version's store is not a file of its own, named with the salt\n");
     wrong++;
   }
   for (NSString *name in now)
-    if ([name hasPrefix:@"shaders_test.v1."] || [left containsObject:name]) {
+    if ([name hasPrefix:@"shaders_test.v1-" AIRCONV_SALT] || [left containsObject:name]) {
       printf("wrong: %s is still there after another version opened the store\n", name.UTF8String);
       wrong++;
     }
@@ -222,18 +228,23 @@ main(int argc, char **argv) {
     }
   // the archive's files of Metal version 400 at converter version 2, a newer converter version whose number starts as
   // 2 does (kept so an older runtime sharing the cache does not delete a newer one's), and another Metal version's,
-  // beside those it removes: an older version's, a shard written halfway, and shards from before versions
-  NSArray<NSString *> *archived = @[@"pipelines_400_v2_0.metallib", @"pipelines_400_v2_1.metallib",
-                                    @"pipelines_400_v2_2.metallib.new", @"pipelines_400_v21_0.metallib",
-                                    @"pipelines_320_v1_0.metallib"],
-                      *stale = @[@"pipelines_400_v1_0.metallib", @"pipelines_400_v1_1.metallib.new",
-                                 @"pipelines_400_0.metallib", @"pipelines_400_7.metallib"];
+  // beside those it removes: those of another salt and of no salt at version 2, older versions' with a salt and
+  // without, a shard written halfway, and shards from before versions
+  NSArray<NSString *> *archived = @[@"pipelines_400_v2-" AIRCONV_SALT "_0.metallib",
+                                    @"pipelines_400_v2-" AIRCONV_SALT "_1.metallib",
+                                    @"pipelines_400_v2-" AIRCONV_SALT "_2.metallib.new",
+                                    @"pipelines_400_v21-" AIRCONV_SALT "_0.metallib",
+                                    @"pipelines_320_v1-" AIRCONV_SALT "_0.metallib"],
+                      *stale = @[@"pipelines_400_v2-0000000000000000_0.metallib", @"pipelines_400_v2_0.metallib",
+                                 @"pipelines_400_v1-" AIRCONV_SALT "_0.metallib", @"pipelines_400_v1_0.metallib",
+                                 @"pipelines_400_v1_1.metallib.new", @"pipelines_400_0.metallib",
+                                 @"pipelines_400_7.metallib"];
   for (NSString *name in [archived arrayByAddingObjectsFromArray:stale])
     [files createFileAtPath:[folder stringByAppendingPathComponent:name] contents:[NSData data] attributes:nil];
   NSArray<NSString *> *before = [files contentsOfDirectoryAtPath:folder error:nil];
   struct unixcall_remove_other_versions removal = {
       {[folder stringByAppendingPathComponent:@"pipelines_400_"].UTF8String},
-      {[folder stringByAppendingPathComponent:@"pipelines_400_v2_"].UTF8String}};
+      {[folder stringByAppendingPathComponent:@"pipelines_400_v2-" AIRCONV_SALT "_"].UTF8String}};
   _WMTRemoveOtherVersions(&removal);
   dispatch_release((dispatch_data_t)removal.ret_archives);
   now = [files contentsOfDirectoryAtPath:folder error:nil];

@@ -737,7 +737,7 @@ public:
       // after the converter's version is the files' own: 1 since the store records which file holds a pipeline, which it
       // did not of those before
       auto pipelines = str::format(ShaderCacheDirectory(), "pipelines_", uint32_t(metal_version_), "_");
-      archive_path_ = str::format(pipelines, "v", kMullionShaderCacheVersion, "1_");
+      archive_path_ = str::format(pipelines, ShaderCacheVersionTag("1"), "_");
       WMT::Reference<WMT::DispatchData> found(WMTRemoveOtherVersions(pipelines.c_str(), archive_path_.c_str()));
       std::vector<uint64_t> files(found.getBytes(nullptr, 0) / sizeof(uint64_t));
       found.getBytes(files.data(), files.size() * sizeof(uint64_t));

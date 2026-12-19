@@ -20,6 +20,10 @@ constexpr char PlatformDirSlash = '\\';
 constexpr char PlatformDirSlash = '/';
 #endif
 
+// the caches' folder in the user's cache directory, a subfolder of it for each executable: Mach9's own, apart from
+// those of other Mullion and DXMT builds, whose airconv differs from Mach9's at the same AIRCONV_VERSION
+constexpr const char *CacheDir = "app.mach9/mullion/";
+
 /**
  * \brief Gets environment variable
  *

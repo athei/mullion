@@ -105,7 +105,7 @@ static void InitializeMetalCachePath() {
   if (env::getEnvVar("MULLION_USE_DEFAULT_METAL_CACHE") == "1")
     return;
   // This is the framework cache (mainly for PSOs), not managed by Mullion
-  auto metal_cache_path = str::format("mullion/", env::getExeName(), "/com.apple.metal");
+  auto metal_cache_path = str::format(env::CacheDir, env::getExeName(), "/com.apple.metal");
   if (!WMTSetMetalShaderCachePath(metal_cache_path.c_str())) {
     Logger::info("Failed to set Metal cache path, fallback to system default");
   }
