@@ -1761,36 +1761,112 @@ llvm::Error convertDXBC(
 };
 } // namespace mullion::dxbc
 
-bool CheckGSBBIsPassThrough(mullion::dxbc::BasicBlock *bb) {
+// whether `mov` writes outputs of the vertex being emitted unchanged from the same register of input vertex `vertex`
+static bool
+IsGSPassThroughMov(const mullion::dxbc::InstMov &mov, uint32_t vertex) {
   using namespace mullion::dxbc;
-  if (bb->instructions.any(patterns{
-        [](InstNop &) { return false; }, [](InstMov &mov) { return false; },
-        [](InstEmit &) { return false; }, [](InstCut &) { return false; },
-        [](auto &) { return true; }
-      }))
+  auto dst = std::get_if<DstOperandOutput>(&mov.dst);
+  auto src = std::get_if<SrcOperandInputICP>(&mov.src);
+  if (mov._.saturate || !dst || !src || src->_.abs || src->_.neg)
     return false;
-
-  return std::visit(
-    patterns{
-      [](mullion::dxbc::BasicBlockReturn) { return true; },
-      [](mullion::dxbc::BasicBlockUnconditionalBranch uncond) {
-        return CheckGSBBIsPassThrough(uncond.target);
-      },
-      [](auto) { return false; }
-    },
-    bb->target
-  );
+  auto cpid = std::get_if<uint32_t>(&src->cpid);
+  auto regid = std::get_if<uint32_t>(&src->regid);
+  if (!cpid || !regid || *cpid != vertex || *regid != dst->regid)
+    return false;
+  std::array<int, 4> swizzle = src->_.swizzle;
+  for (int c = 0; c < 4; c++)
+    if ((dst->_.mask & (1 << c)) && swizzle[c] != c)
+      return false;
+  return true;
 }
 
-bool CheckGSSignatureIsPassThrough(
+// whether the geometry shader emits each input primitive as it is, so that the pipeline without a geometry stage draws
+// what it draws: once, each vertex in order, each writing the same output components as the first, each moved
+// unchanged from the same register of that input vertex, and a cut only after the last
+static bool
+CheckGSBBIsPassThrough(mullion::dxbc::SM50ShaderInternal *shader) {
+  using namespace mullion::dxbc;
+  using namespace microsoft;
+  uint32_t vertex_count;
+  D3D10_SB_PRIMITIVE_TOPOLOGY topology;
+  switch (shader->gs_input_primitive) {
+  case D3D10_SB_PRIMITIVE_POINT:
+    vertex_count = 1;
+    topology = D3D10_SB_PRIMITIVE_TOPOLOGY_POINTLIST;
+    break;
+  case D3D10_SB_PRIMITIVE_LINE:
+    vertex_count = 2;
+    topology = D3D10_SB_PRIMITIVE_TOPOLOGY_LINESTRIP;
+    break;
+  case D3D10_SB_PRIMITIVE_TRIANGLE:
+    vertex_count = 3;
+    topology = D3D10_SB_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
+    break;
+  default:
+    return false;
+  }
+  if (shader->gs_output_topology != topology || shader->gs_max_vertex_output < vertex_count ||
+      shader->gs_instance_count != 1 || shader->bbs.empty())
+    return false;
+
+  uint32_t emitted = 0;
+  // the components of each output register the vertex being emitted writes, and those the first vertex wrote: outputs
+  // are undefined after an emit
+  std::array<uint8_t, 32> written = {}, first_written = {};
+  BasicBlock *bb = shader->entry();
+  // blocks that branch back to each other do not end
+  for (size_t blocks = 0; blocks < shader->bbs.size(); blocks++) {
+    // true for an instruction that is not part of a pass-through. the list visits each as a const reference
+    if (bb->instructions.any(patterns{
+            [](const InstNop &) { return false; },
+            [&](const InstMov &mov) {
+              if (emitted == vertex_count || !IsGSPassThroughMov(mov, emitted))
+                return true;
+              auto &dst = std::get<DstOperandOutput>(mov.dst);
+              if (dst.regid >= written.size())
+                return true;
+              written[dst.regid] |= dst._.mask;
+              return false;
+            },
+            [&](const InstEmit &emit) {
+              if (emit.stream != 0 || emitted == vertex_count)
+                return true;
+              if (emitted == 0)
+                first_written = written;
+              else if (written != first_written)
+                return true;
+              written = {};
+              emitted++;
+              return false;
+            },
+            [&](const InstCut &cut) { return cut.stream != 0 || emitted != vertex_count; },
+            [](const auto &) { return true; }
+        }))
+      return false;
+    if (std::holds_alternative<BasicBlockReturn>(bb->target))
+      return emitted == vertex_count;
+    auto branch = std::get_if<BasicBlockUnconditionalBranch>(&bb->target);
+    if (!branch)
+      return false;
+    bb = branch->target;
+  }
+  return false;
+}
+
+// whether the output signature passes the input's on, which the vertex shader then writes for the pipeline without a
+// geometry stage, the render target array and viewport indices from the registers in `data`
+static bool
+CheckGSSignatureIsPassThrough(
   microsoft::CSignatureParser &input, microsoft::CSignatureParser5 &output,
   MTL_GEOMETRY_SHADER_PASS_THROUGH &data
 ) {
   using namespace microsoft;
 
-  data.RenderTargetArrayIndexComponent = 255;
+  // register 255 is an index the shader does not pass through. the components stay 0, so that a shader that passes
+  // neither does not give GSPassThrough the value ~0u, which is no pass-through
+  data.RenderTargetArrayIndexComponent = 0;
   data.RenderTargetArrayIndexReg = 255;
-  data.ViewportArrayIndexComponent = 255;
+  data.ViewportArrayIndexComponent = 0;
   data.ViewportArrayIndexReg = 255;
 
   if (output.NumStreams() > 1) {
@@ -1809,6 +1885,25 @@ bool CheckGSSignatureIsPassThrough(
   if (num_output > num_input) {
     // at least it is a non-trivial shader that generates new data
     return false;
+  }
+  // the stage before writes its position and clip distances for the pipeline without a geometry stage too, so a shader
+  // that drops one is not a pass-through. that pipeline has no cull distances, which the mesh stage culls by
+  // (PassesPrimitivesThrough in d3d11_context_impl.cpp), and its vertex shader defines the layer and viewport index it
+  // passes through, so it cannot write one of its own as well
+  for (unsigned j = 0; j < num_input; j++) {
+    const D3D11_SIGNATURE_PARAMETER &in = input_parameters[j];
+    if (in.SystemValue == D3D10_SB_NAME_CULL_DISTANCE || in.SystemValue == D3D10_SB_NAME_RENDER_TARGET_ARRAY_INDEX ||
+        in.SystemValue == D3D10_SB_NAME_VIEWPORT_ARRAY_INDEX)
+      return false;
+    if (in.SystemValue != D3D10_SB_NAME_POSITION && in.SystemValue != D3D10_SB_NAME_CLIP_DISTANCE)
+      continue;
+    bool kept = false;
+    for (unsigned i = 0; i < num_output && !kept; i++) {
+      const D3D11_SIGNATURE_PARAMETER &out = output_parameters[i];
+      kept = out.Register == in.Register && out.Mask == in.Mask && out.SystemValue == in.SystemValue;
+    }
+    if (!kept)
+      return false;
   }
   bool has_match_record;
   for (unsigned i = 0; i < num_output; i++) {
@@ -2256,15 +2351,11 @@ static int SM50InitializeUncached(
       };
     }
     if (sm50_shader->shader_type == microsoft::D3D10_SB_GEOMETRY_SHADER) {
-      if (binding_cbuffer_mask || binding_sampler_mask || binding_uav_mask ||
-          binding_srv_hi_mask || binding_srv_lo_mask ||
-          !CheckGSBBIsPassThrough(sm50_shader->entry())) {
+      if (binding_cbuffer_mask || binding_sampler_mask || binding_uav_mask || binding_srv_hi_mask ||
+          binding_srv_lo_mask || !sm50_shader->dxil.empty() ||
+          !(CheckGSBBIsPassThrough(sm50_shader) &&
+            CheckGSSignatureIsPassThrough(inputParser, outputParser, pRefl->GeometryShader.Data)))
         pRefl->GeometryShader.GSPassThrough = ~0u;
-      } else {
-        CheckGSSignatureIsPassThrough(
-          inputParser, outputParser, pRefl->GeometryShader.Data
-        );
-      }
       pRefl->GeometryShader.Primitive = sm50_shader->gs_input_primitive;
       pRefl->GeometryShader.InstanceCount = sm50_shader->gs_instance_count;
       // a grown triangle's vertex: the position, the varyings and the conservative rasterizer's, and clip distances;
