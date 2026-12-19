@@ -1665,16 +1665,36 @@ public:
       return E_INVALIDARG;
     // each surface is a 2D texture of its own, bound as the usage says (IDXGIDevice::CreateSurface: "the runtime
     // automatically creates an IDXGISurface interface when it creates a Direct3D resource object that represents a
-    // surface"), or the shared one opened
+    // surface"), or the shared one opened. the usage's CPU access is the texture's: DXGI_CPU_ACCESS_DYNAMIC is a
+    // dynamic texture the CPU writes, DXGI_CPU_ACCESS_READ_WRITE and DXGI_CPU_ACCESS_SCRATCH a staging one
+    D3D11_TEXTURE2D_DESC texture_desc{};
+    if (!shared_resource) {
+      texture_desc = {desc->Width, desc->Height, 1, 1, desc->Format, desc->SampleDesc};
+      texture_desc.BindFlags = (usage & DXGI_USAGE_RENDER_TARGET_OUTPUT ? D3D11_BIND_RENDER_TARGET : 0) |
+                               (usage & DXGI_USAGE_SHADER_INPUT ? D3D11_BIND_SHADER_RESOURCE : 0) |
+                               (usage & DXGI_USAGE_UNORDERED_ACCESS ? D3D11_BIND_UNORDERED_ACCESS : 0);
+      switch (usage & DXGI_CPU_ACCESS_FIELD) {
+      case DXGI_CPU_ACCESS_NONE:
+        texture_desc.Usage = D3D11_USAGE_DEFAULT;
+        break;
+      case DXGI_CPU_ACCESS_DYNAMIC:
+        texture_desc.Usage = D3D11_USAGE_DYNAMIC;
+        texture_desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        break;
+      case DXGI_CPU_ACCESS_READ_WRITE:
+      case DXGI_CPU_ACCESS_SCRATCH:
+        texture_desc.Usage = D3D11_USAGE_STAGING;
+        texture_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE;
+        break;
+      default:
+        return E_INVALIDARG;
+      }
+    }
     for (UINT i = 0; i < surface_count; i++) {
       HRESULT hr;
       if (shared_resource) {
         hr = d3d11_device_.OpenSharedResource(shared_resource->Handle, IID_PPV_ARGS(&surface[i]));
       } else {
-        D3D11_TEXTURE2D_DESC texture_desc{desc->Width, desc->Height, 1, 1, desc->Format, desc->SampleDesc};
-        texture_desc.BindFlags = (usage & DXGI_USAGE_RENDER_TARGET_OUTPUT ? D3D11_BIND_RENDER_TARGET : 0) |
-                                 (usage & DXGI_USAGE_SHADER_INPUT ? D3D11_BIND_SHADER_RESOURCE : 0) |
-                                 (usage & DXGI_USAGE_UNORDERED_ACCESS ? D3D11_BIND_UNORDERED_ACCESS : 0);
         Com<ID3D11Texture2D> texture;
         hr = d3d11_device_.CreateTexture2D(&texture_desc, nullptr, &texture);
         if (SUCCEEDED(hr))
