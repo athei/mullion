@@ -4467,6 +4467,8 @@ public:
   // the pipeline statistics of every draw so far, but the pixel shader's, which queries count on the GPU
   D3D11_QUERY_DATA_PIPELINE_STATISTICS pipeline_counts_{};
   D3D11_QUERY_DATA_PIPELINE_STATISTICS &PipelineCounts();
+  // whether a pipeline statistics query may count the draws recorded now
+  bool PipelineStatisticsCounting();
 
   // adds a draw's input assembler, vertex shader and clipper counts to pipeline_counts_. indirect draws and what
   // geometry shaders and tessellation make are left out: the clipper counts the input's primitives
@@ -4911,6 +4913,23 @@ public:
            QuadLines() || DiamondLines(rs) || BiasedTriangles(rs) || TargetIndependent();
   }
 
+  // whether the bound geometry shader, which emits its input primitives as they are
+  // (MTL_GEOMETRY_SHADER_REFLECTION's GSPassThrough), is left out of the draw, its vertex shader writing the layer and
+  // viewport: not where the geometry pipeline is needed for what the mesh stage does to the lines or triangles the
+  // shader emits, nor while a pipeline statistics query may count, which only the geometry pipeline counts its
+  // invocations for
+  template <bool IndexedDraw>
+  bool
+  GeometryShaderLeftOut() {
+    auto GS = GetManagedShader<PipelineStage::Geometry>();
+    if (!GS || GS->reflection().GeometryShader.GSPassThrough == ~0u || StreamOutputLayout() ||
+        state_.ShaderStages[PipelineStage::Hull].Shader || (IndexedDraw && !state_.InputAssembler.IndexBuffer) ||
+        is_adjacency_topology(state_.InputAssembler.Topology) || PipelineStatisticsCounting())
+      return false;
+    auto rs = RasterizerState();
+    return !DiamondLines(rs) && !BiasedTriangles(rs);
+  }
+
   // the samples a pass without targets rasterizes: the forced count; where this GPU does not rasterize that, one for a
   // target-independent rasterizer's draws (TargetIndependent), and for the others the GPU's pairs of D3D's
   // (RasterSampleCount), or one past them (16)
@@ -5122,7 +5141,7 @@ public:
         kept |= (Desc.SampleMask >> 2 * i & 3 ? 1u : 0u) << i;
       Desc.SampleMask = kept;
     }
-    Desc.GSPassthrough = GS && !Desc.SOLayout ? GS->reflection().GeometryShader.GSPassThrough : ~0u;
+    Desc.GSPassthrough = GeometryShaderLeftOut<IndexedDraw>() ? GS->reflection().GeometryShader.GSPassThrough : ~0u;
     Desc.ForcedSamples = so_raster_pass_ || Desc.SOLayout || !Desc.PixelShader ? 0 : TargetIndependent();
     // a pixel shader whose runs are seen tests the last pre-raster stage's clip distances itself (D3D11.3 15.4.1),
     // where Metal would cut the primitive and run a pixel on the cut once for each piece. a geometry shader after
@@ -5347,7 +5366,7 @@ public:
     if (cmdbuf_state == CommandBufferState::RenderPipelineReady)
       return DrawCallStatus::Ordinary;
     auto GS = GetManagedShader<PipelineStage::Geometry>();
-    if ((StreamOutputLayout() && !so_raster_pass_) || (GS && GS->reflection().GeometryShader.GSPassThrough == ~0u) ||
+    if ((StreamOutputLayout() && !so_raster_pass_) || (GS && !GeometryShaderLeftOut<IndexedDraw>()) ||
         PassesPrimitivesThrough()) {
       return FinalizeGeometryRenderPipeline<IndexedDraw>();
     }

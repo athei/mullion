@@ -31,6 +31,12 @@ ImmediateContextBase::PipelineCounts() {
 }
 
 template <>
+bool
+ImmediateContextBase::PipelineStatisticsCounting() {
+  return active_visibility_queries_ != active_occlusion_queries_;
+}
+
+template <>
 template <CommandWithContext<ArgumentEncodingContext> cmd>
 void
 ImmediateContextBase::EmitST(cmd &&fn) {

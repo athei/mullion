@@ -40,6 +40,13 @@ DeferredContextBase::PipelineCounts() {
   return ctx_state.current_cmdlist->regions.back().pipeline_counts;
 }
 
+// the command list may run while a query of the immediate context counts
+template <>
+bool
+DeferredContextBase::PipelineStatisticsCounting() {
+  return true;
+}
+
 template <>
 template <CommandWithContext<ArgumentEncodingContext> cmd>
 void
