@@ -25,6 +25,7 @@ mullion_src = [
   'mullion_heartbeat.cpp',
   'mullion_fence.cpp',
   'mullion_keyed_mutex.cpp',
+  'mullion_kmt.cpp',
   'mullion_workarounds.cpp',
   'mullion_tessellation_templates.cpp',
 ]
