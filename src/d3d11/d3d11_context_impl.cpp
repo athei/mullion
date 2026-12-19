@@ -5147,10 +5147,13 @@ public:
     // where Metal would cut the primitive and run a pixel on the cut once for each piece. a geometry shader after
     // tessellation still clips in Metal. a target-independent rasterizer's shader clips the forced samples
     auto last = GS && Desc.GSPassthrough == ~0u ? GS : Desc.DomainShader ? Desc.DomainShader : Desc.VertexShader;
+    // a geometry shader's are those of the stream it rasterizes, stream 0's without stream output
+    uint32_t stream = Desc.SOLayout && Desc.SOLayout->RasterizedStream() < 4 ? Desc.SOLayout->RasterizedStream() : 0;
     Desc.ClipDistances = Desc.PixelShader && !(Desc.DomainShader && GS) &&
                                  (Desc.ForcedSamples || Desc.PixelShader->reflection().UAVSlotMask ||
                                   Desc.PixelShader->reflection().PixelShader.HasCoverageInput)
-                             ? last->reflection().ClipDistances
+                             ? last == GS ? GS->reflection().GeometryShader.StreamClipDistances[stream]
+                                          : last->reflection().ClipDistances
                              : 0;
     Desc.PassThrough =
         !so_raster_pass_ && (PassesPrimitivesThrough() || (IndexedDraw && !state_.InputAssembler.IndexBuffer));

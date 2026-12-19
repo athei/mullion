@@ -2360,11 +2360,16 @@ static int SM50InitializeUncached(
       pRefl->GeometryShader.InstanceCount = sm50_shader->gs_instance_count;
       // a grown triangle's vertex: the position, the varyings and the conservative rasterizer's, and clip distances;
       // the triangle carries what Metal's primitives may, counted as four words. Metal has 256 vertices and 512
-      // primitives
+      // primitives. the stream with the largest vertices counts, as any may be rasterized
       uint32_t triangles = sm50_shader->gs_max_vertex_output >= 3 ? sm50_shader->gs_max_vertex_output - 2 : 0;
-      uint32_t vertex_size = sizeof(float[4]) +
-                             (sm50_shader->num_mesh_vertex_data + mullion::dxbc::conservative_floats) * 4 +
-                             sm50_shader->clip_distance_scalars.size() * sizeof(float);
+      uint32_t vertex_floats = 0;
+      for (uint32_t stream = 0; stream < sm50_shader->gs_streams.size(); stream++) {
+        auto &outputs = sm50_shader->gs_stream_outputs(stream);
+        pRefl->GeometryShader.StreamClipDistances[stream] = outputs.clip_distance_scalars.size();
+        vertex_floats =
+            std::max<uint32_t>(vertex_floats, outputs.num_mesh_vertex_data + outputs.clip_distance_scalars.size());
+      }
+      uint32_t vertex_size = sizeof(float[4]) + (vertex_floats + mullion::dxbc::conservative_floats) * 4;
       pRefl->GeometryShader.ConservativeFits =
           sm50_shader->gs_output_topology == microsoft::D3D10_SB_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP && triangles &&
           3 * triangles <= 256 && triangles <= 512 &&

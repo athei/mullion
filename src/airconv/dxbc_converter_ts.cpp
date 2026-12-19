@@ -1520,7 +1520,8 @@ convert_dxbc_tesselator_domain_shader(
       auto vertex_base = builder.CreateMul(p, builder.getInt32(3));
       for (uint32_t u = 0; u < 3; u++) {
         conservative_point(
-            builder, types, triangle, u, *pShaderInternal, position_reg, pso_tess->flat_inputs, pso_tess->noperspective_inputs,
+            builder, types, triangle, u, *pShaderInternal, pShaderInternal->max_output_register, position_reg,
+            pso_tess->flat_inputs, pso_tess->noperspective_inputs,
             [&](uint32_t k, uint32_t reg) { return corner_at(p, k, reg); }, resource_map.output.ptr_int4
         );
         auto vertex = builder.CreateAdd(vertex_base, builder.getInt32(u));

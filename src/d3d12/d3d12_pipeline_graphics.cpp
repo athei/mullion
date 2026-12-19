@@ -1737,11 +1737,13 @@ public:
     // where Metal would cut the primitive and run a pixel on the cut once for each piece. a geometry shader after
     // tessellation still clips in Metal, and so does a conservative rasterizer's grown triangle, whose varyings are
     // linear in the window, and a diamond line clipped in the mesh stage. a forced rasterizer's shader clips the forced
-    // samples
+    // samples. a geometry shader's are those of the stream it rasterizes, stream 0's without stream output
+    uint32_t raster_stream = stream_output && so_data.rasterized_stream < 4 ? so_data.rasterized_stream : 0;
     uint32_t clips = pDesc->PS.pShaderBytecode && !mesh_shader && !(tessellation && pDesc->GS.pShaderBytecode) &&
                              (forced || (!conservative && !diamond_lines &&
                                          (ref_ps.UAVSlotMask || ref_ps.PixelShader.HasCoverageInput)))
-                         ? (pDesc->GS.pShaderBytecode ? ref_gs : tessellation ? ref_ds : ref_vs).ClipDistances
+                         ? pDesc->GS.pShaderBytecode ? ref_gs.GeometryShader.StreamClipDistances[raster_stream]
+                                                     : (tessellation ? ref_ds : ref_vs).ClipDistances
                          : 0;
     // what the stage before the rasterizer takes of it
     SM50_SHADER_GS_PASS_THROUGH_DATA clip_data{};
