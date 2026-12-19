@@ -1,0 +1,12 @@
+# a mapping that names a tile again where it is refreshes its twins from the texture, dropping writes no barrier synced
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -1529,7 +1529,7 @@
+           std::pair<uint64_t, uint32_t> at{0, 0};
+           if (mapped[tile] && heap)
+             at = {static_cast<MTLD3D12Heap *>(heap)->serial, op.heap_tile};
+-          if (std::exchange(memory[tile], at) != at)
++          if (std::exchange(memory[tile], at) != at || true)
+             changed.push_back(tile);
+         }
+         auto *last = operations.empty() ? nullptr : &operations.back();

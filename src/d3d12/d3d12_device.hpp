@@ -264,6 +264,10 @@ public:
   Rc<Buffer> buffer;
   // which of a reserved texture's tiles are mapped, as D3D12 numbers them (MTLD3D12CommandQueue::Settle)
   std::vector<bool> mapped_tiles;
+  // the heap (MTLD3D12Heap::serial, 0 unmapped) and heap tile each tile is at, by the same numbers: a mapping that
+  // names a tile again where it is changes nothing of its contents, and its twins keep theirs
+  // (MTLD3D12Texture::MirrorTiles)
+  std::vector<std::pair<uint64_t, uint32_t>> tile_memory;
   // a reserved texture whose Metal texture is not sparse, as Metal would lose some mips of the sparse one
   // (MTLD3D12Device::SparseTailHolds): it holds all of its memory, and mapping its tiles changes nothing in Metal
   bool dense_tiles = false;
@@ -272,6 +276,29 @@ public:
   std::optional<D3D12_RESOURCE_DESC1> feedback;
   const D3D12BlockViews *BlockViews() const {
     return block_views_.get();
+  }
+
+  // a region of a reserved texture copied by bytes into a twin of it, through a buffer: a block is a texel of the
+  // blocks and `bytes_per_row` and `rows` count blocks, of 4 rows of the texture's texels and `to_block_height` of
+  // the twin's
+  struct TileRefresh {
+    WMT::Texture from, to;
+    uint32_t from_level, to_level, slice;
+    WMTOrigin from_origin, to_origin;
+    WMTSize from_size, to_size;
+    uint32_t bytes_per_row, rows, to_block_height;
+  };
+  // what the mapping queue runs after the texture's own mappings (`map`, or nothing), and what the queue then copies
+  // into the twins before the work after (`refresh`)
+  struct TileMirror {
+    std::function<void(WMT::MTL4CommandQueue)> map;
+    std::vector<TileRefresh> refresh;
+  };
+  // after the tiles `changed` of `mapped_tiles` changed: a reserved texture's sparse twins' tiles mapped to match
+  // (MTLD3D12Texture::MirrorTiles)
+  virtual TileMirror
+  MirrorTiles(std::span<const uint32_t> changed) {
+    return {};
   }
 
   HRESULT STDMETHODCALLTYPE
@@ -404,6 +431,12 @@ public:
   // a heap of textures alone that the CPU never reaches is private, as its textures then are (Metal places only
   // resources of the heap's storage mode)
   bool private_storage = false;
+  // which heap this is for as long as the process runs: a released heap's address may be a new one's
+  // (MTLD3D12Resource::tile_memory)
+  const uint64_t serial = next_serial.fetch_add(1, std::memory_order_relaxed);
+
+private:
+  static inline std::atomic<uint64_t> next_serial{1};
 };
 
 struct Reached {

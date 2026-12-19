@@ -943,12 +943,14 @@ private:
     return WMTSparseTextureMappingCopy{at.origin, at.size, at.level, at.slice, at.origin, at.level, at.slice};
   }
 
+  // `mirror` maps the twins' tiles after the texture's own, and its refresh is copied once the mappings are made
   template <typename Source, typename Operation>
   void
-  Map(const Tiling &tiling, MTLD3D12Resource *dst, Source *src, std::vector<Operation> operations, Settlement settle) {
+  Map(const Tiling &tiling, MTLD3D12Resource *dst, Source *src, std::vector<Operation> operations, Settlement settle,
+      MTLD3D12Resource::TileMirror mirror) {
     constexpr bool copy = std::is_same_v<Source, MTLD3D12Resource>;
     auto work = [this, texture = tiling.texture, dst = Com(dst), src = Com(src), pending = std::move(operations),
-                 settle]() mutable {
+                 settle, mirror = std::move(mirror)]() mutable {
       if (FAILED(device_->RemovedReason()))
         return;
       // prepare the spare before the gate commits residency. nothing in a mapping submitted to Metal
@@ -973,7 +975,7 @@ private:
         }
       }
       auto update = [this, texture, dst = std::move(dst), src = std::move(src), spare, settle, ops = std::move(pending),
-                     tiles = std::move(ranges)](WMT::MTL4CommandQueue queue) mutable {
+                     tiles = std::move(ranges), twins = std::move(mirror.map)](WMT::MTL4CommandQueue queue) mutable {
         // the slot holds both owners until retirement. Metal consumes the ranges during the call.
         auto operations = std::move(ops);
         auto ranges = std::move(tiles);
@@ -991,6 +993,8 @@ private:
               queue.updateMappings(target, true, spare, std::array{*tile});
             }
           }
+          if (twins)
+            twins(queue);
           return;
         }
         auto target = dst->buffer->current();
@@ -1017,6 +1021,9 @@ private:
       }
       TRACE_IN(Resource, "queue ", this, ": tile mapping queued; queues: ", QueuesInFlight());
       if constexpr (Metal4) {
+        // the marker's own work follows the mappings it is committed with
+        if (!mirror.refresh.empty() && scope.inflight->cmdbuf)
+          RefreshTwins(*scope.inflight, mirror.refresh);
         scope.inflight->mapping = [this, update = std::move(update)](MetalCommandBuffer marker) mutable {
           // order the resource-state stage against both neighbours. each wait follows its signal on this queue.
           submit_.queue.signalEvent(mapped_, ++mapping_value_);
@@ -1046,6 +1053,8 @@ private:
         static const bool capturable = env::getEnvVar("MTL_CAPTURE_ENABLED") == "1";
         if (!capturable)
           scope.inflight->cmdbuf.encodeWaitForEvent(mapped_, mapping_value_);
+        if (!mirror.refresh.empty())
+          RefreshTwins(*scope.inflight, mirror.refresh);
       }
       Trace("tile mappings: done");
     };
@@ -1102,6 +1111,66 @@ private:
     diag::DebugGroups groups{};
     std::array<uint32_t, WMTMetal4AccelerationStructure + 1> physical{};
   };
+
+  // what RefreshTwins copies through, in bands of rows, made at its first use and kept. it is bounded so that mapping
+  // every tile of a large texture with casts takes no buffer as large as its twins (256 MiB for a 16384x16384 BC1
+  // with R32G32_UINT and BC4 casts) and cannot remove the device under memory pressure. each blit command waits for
+  // the one before (Metal 4's barriers between them, Metal 3's hazard tracking), so a band reuses the buffer. a region
+  // is a tile or a packed tail's level today, under the bound, so a region of one band is the case that runs
+  static constexpr uint64_t kRefreshStaging = 4 << 20;
+  WMT::Reference<WMT::Buffer> refresh_staging_;
+
+  // a reserved texture's twins' tiles mapped just now take its contents there, by bytes through a buffer, before the
+  // work after reads or writes them (MTLD3D12Texture::MirrorTiles)
+  void
+  RefreshTwins(InflightCommandBuffer &inflight, const std::vector<MTLD3D12Resource::TileRefresh> &refresh) {
+    if (!refresh_staging_) {
+      WMTBufferInfo info{kRefreshStaging, WMTResourceStorageModePrivate};
+      refresh_staging_ = device_->GetMTLDevice().newBuffer(info);
+      if (!refresh_staging_) {
+        ERR("D3D12CommandQueue: no memory to copy a reserved texture's contents into its twins");
+        device_->LoseDevice();
+        return;
+      }
+    }
+    if (diag::trace_encoders)
+      inflight.physical[WMTMetal4Blit]++;
+    auto blit = inflight.cmdbuf.blitCommandEncoder();
+    WaitAll([&](WMT::Fence fence) { blit.waitForFence(fence); });
+    for (auto &copy : refresh) {
+      const uint32_t band = std::max<uint32_t>(uint32_t(kRefreshStaging / copy.bytes_per_row), 1);
+      for (uint32_t row = 0; row < copy.rows; row += band) {
+        const uint32_t rows = std::min(band, copy.rows - row), image = copy.bytes_per_row * rows, from_y = row * 4,
+                       to_y = row * copy.to_block_height;
+        wmtcmd_blit_copy_from_texture_to_buffer out{.type = WMTBlitCommandCopyFromTextureToBuffer};
+        out.src = copy.from.handle;
+        out.level = copy.from_level;
+        out.slice = copy.slice;
+        out.origin = {copy.from_origin.x, copy.from_origin.y + from_y, copy.from_origin.z};
+        out.size = {copy.from_size.width, std::min<uint64_t>(rows * 4, copy.from_size.height - from_y), 1};
+        out.dst = refresh_staging_.handle;
+        out.bytes_per_row = copy.bytes_per_row;
+        out.bytes_per_image = image;
+        blit.encodeCommands((const wmtcmd_blit_nop *)&out);
+        wmtcmd_blit_copy_from_buffer_to_texture in{.type = WMTBlitCommandCopyFromBufferToTexture};
+        in.src = refresh_staging_.handle;
+        in.bytes_per_row = copy.bytes_per_row;
+        in.bytes_per_image = image;
+        in.size = {copy.to_size.width, std::min<uint64_t>(rows * copy.to_block_height, copy.to_size.height - to_y), 1};
+        in.dst = copy.to.handle;
+        in.level = copy.to_level;
+        in.slice = copy.slice;
+        in.origin = {copy.to_origin.x, copy.to_origin.y + to_y, copy.to_origin.z};
+        blit.encodeCommands((const wmtcmd_blit_nop *)&in);
+      }
+    }
+    if constexpr (Metal4) {
+      blit.endSegment();
+    } else {
+      blit.updateFence(fence_);
+      blit.endEncoding();
+    }
+  }
 
   struct ProfileBuffer {
     uint32_t samples = 0;
@@ -1745,8 +1814,11 @@ public:
     D3D12_TILE_RANGE_FLAGS range_flag = D3D12_TILE_RANGE_FLAG_NONE;
     UINT range_size = ~0u, range_offset = 0;
     std::vector<WMTSparseTextureMapping> operations;
+    std::vector<uint32_t> changed;
     auto &mapped = static_cast<MTLD3D12Resource *>(resource)->mapped_tiles;
+    auto &memory = static_cast<MTLD3D12Resource *>(resource)->tile_memory;
     mapped.resize(tiling.texture ? tiling.total : 0);
+    memory.resize(mapped.size());
     for (UINT region = 0, region_tile = 0, range = 0, range_tile = 0; region < region_count && range < range_count;) {
       if (!range_tile) {
         range_flag = range_flags ? range_flags[range] : D3D12_TILE_RANGE_FLAG_NONE;
@@ -1762,9 +1834,16 @@ public:
         auto tile = tiling.index(coordinate, size, region_tile);
         auto op = tiling.place(tile);
         op.mode = range_flag == D3D12_TILE_RANGE_FLAG_NULL ? WMTSparseMappingModeUnmap : WMTSparseMappingModeMap;
-        if (tiling.texture)
-          mapped[tile] = op.mode == WMTSparseMappingModeMap;
         op.heap_tile = range_flag == D3D12_TILE_RANGE_FLAG_REUSE_SINGLE_TILE ? range_offset : range_offset + range_tile;
+        if (tiling.texture) {
+          mapped[tile] = op.mode == WMTSparseMappingModeMap;
+          // engines name every resident tile again each frame: one at the memory it was at keeps its contents
+          std::pair<uint64_t, uint32_t> at{0, 0};
+          if (mapped[tile] && heap)
+            at = {static_cast<MTLD3D12Heap *>(heap)->serial, op.heap_tile};
+          if (std::exchange(memory[tile], at) != at)
+            changed.push_back(tile);
+        }
         auto *last = operations.empty() ? nullptr : &operations.back();
         if (last && last->mode == op.mode && last->level == op.level && last->slice == op.slice &&
             last->origin.y == op.origin.y && last->origin.z == op.origin.z &&
@@ -1786,7 +1865,7 @@ public:
       static_cast<MTLD3D12Heap *>(heap)->PrepareTiles();
     auto dst = static_cast<MTLD3D12Resource *>(resource);
     auto settle = operations.back().mode == WMTSparseMappingModeUnmap ? Settle(tiling, dst) : Settlement{};
-    Map(tiling, dst, static_cast<MTLD3D12Heap *>(heap), std::move(operations), settle);
+    Map(tiling, dst, static_cast<MTLD3D12Heap *>(heap), std::move(operations), settle, dst->MirrorTiles(changed));
   };
 
   void STDMETHODCALLTYPE CopyTileMappings(
@@ -1805,15 +1884,22 @@ public:
     auto src = static_cast<MTLD3D12Resource *>(src_resource), dst = static_cast<MTLD3D12Resource *>(dst_resource);
     src->mapped_tiles.resize(source.texture ? source.total : 0);
     dst->mapped_tiles.resize(source.texture ? destination.total : 0);
+    src->tile_memory.resize(src->mapped_tiles.size());
+    dst->tile_memory.resize(dst->mapped_tiles.size());
     const auto mapped = src->mapped_tiles;
+    const auto memory = src->tile_memory;
     bool unmaps = false;
+    std::vector<uint32_t> changed;
     for (UINT n = 0; n < region_size->NumTiles; n++) {
       auto from_tile = source.index(*src_region_start_coordinate, *region_size, n);
       auto to_tile = destination.index(*dst_region_start_coordinate, *region_size, n);
       auto from = source.place(from_tile), to = destination.place(to_tile);
       operations.push_back({from.origin, from.size, from.level, from.slice, to.origin, to.level, to.slice});
-      if (source.texture)
+      if (source.texture) {
         unmaps |= !(dst->mapped_tiles[to_tile] = mapped[from_tile]);
+        if (std::exchange(dst->tile_memory[to_tile], memory[from_tile]) != memory[from_tile])
+          changed.push_back(to_tile);
+      }
     }
     // regions of one resource may overlap, with the result of a copy through a temporary one. Metal copies the tiles
     // in order, so a copy to later tiles goes from its last tile back, as memmove does
@@ -1826,7 +1912,7 @@ public:
       return;
     // a copy of a tile that is not mapped unmaps; which of a buffer's are is not kept here
     auto settle = unmaps || !source.texture ? Settle(destination, dst) : Settlement{};
-    Map(destination, dst, src, std::move(operations), settle);
+    Map(destination, dst, src, std::move(operations), settle, dst->MirrorTiles(changed));
   };
 
   // overlays (Streamline, capture layers, the Social Club overlay of GTA V Enhanced) detour ExecuteCommandLists

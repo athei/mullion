@@ -1,0 +1,12 @@
+# CreateReservedResource2 takes a writable compressed texture in a layout that lets writes skip barriers
+--- a/src/d3d12/d3d12_device.cpp
++++ b/src/d3d12/d3d12_device.cpp
+@@ -2736,7 +2736,7 @@
+     if (pDesc)
+       written.Flags = pDesc->Flags, written.Format = pDesc->Format;
+     if (pSession || (NumCastableFormats && !pCastableFormats) ||
+-        WritesWithoutBarriers(pDesc ? &written : nullptr, InitialLayout) ||
++        false ||
+         (pDesc && BufferMisused(pDesc->Dimension, InitialLayout, {pCastableFormats, NumCastableFormats})))
+       return FAIL(E_INVALIDARG);
+     return CreateReserved(
