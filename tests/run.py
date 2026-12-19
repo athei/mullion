@@ -66,7 +66,6 @@ COMPLETE = ";".join(
         "d3d12.emulateDepthBounds",
         "d3d12.timestampQueries",
         "d3d11.timestampQueries",
-        "d3d12.immediateMarkers",
         "d3d12.reportEmulatedFeatures",
     )
 )

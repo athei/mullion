@@ -1,0 +1,16 @@
+# a barrier matches markers by the allocation their address looked up, which for a placed buffer inside a larger one
+# is the larger one's, so a transition of the smaller one leaves its marker waiting past the dispatch after it
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -5654,7 +5654,8 @@
+     D3D12_GPU_VIRTUAL_ADDRESS start = resource->GetGPUVirtualAddress();
+     if (!start)
+       return false;
+-    D3D12_GPU_VIRTUAL_ADDRESS end = start + resource->GetDesc().Width;
+-    return start <= markers_high_ && markers_low_ < end &&
+-           std::ranges::any_of(markers_, [&](auto &marker) { return marker.address >= start && marker.address < end; });
++    auto res = static_cast<MTLD3D12Resource *>(resource);
++    return res->buffer && std::ranges::any_of(markers_, [&](auto &marker) {
++             return marker.buffer == res->buffer->current()->buffer().handle;
++           });
+   }

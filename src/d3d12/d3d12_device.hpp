@@ -1275,9 +1275,9 @@ public:
   bool emulate_depth_bounds = true;
   // timestamp queries (d3d12.timestampQueries): without them a query samples nothing and a resolve writes nothing
   bool timestamp_queries = true;
-  // off by default, as an application reads nothing from them but timing:
   // WriteBufferImmediate's markers (d3d12.immediateMarkers): without them only DEFAULT values are written
-  bool immediate_markers = false;
+  bool immediate_markers = true;
+  // off by default:
   // the tiers of what shaders emulate (d3d12.reportEmulatedFeatures): conservative rasterization, variable rate
   // shading, sampler feedback and programmed sample positions, reported as absent without it
   bool report_emulated_features = false;
