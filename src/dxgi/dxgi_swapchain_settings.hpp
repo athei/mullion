@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dxgi1_3.h"
+#include "log/log.hpp"
 #include "mullion_presenter.hpp"
 #include <vector>
 
@@ -38,6 +39,14 @@ PresentCopies(const DXGI_PRESENT_PARAMETERS *parameters, UINT width, UINT height
     DeleteObject(region);
   }
   return copies;
+}
+
+// a swap chain enters fullscreen mode only with a scanline order and scaling DXGI knows; the factory makes one created
+// fullscreen without them windowed (Wine's dxgi_validate_swapchain_fullscreen_desc)
+inline bool
+ValidFullscreenDesc(const DXGI_SWAP_CHAIN_FULLSCREEN_DESC &desc) {
+  return desc.Windowed || (UINT(desc.ScanlineOrdering) <= DXGI_MODE_SCANLINE_ORDER_LOWER_FIELD_FIRST &&
+                           UINT(desc.Scaling) <= DXGI_MODE_SCALING_STRETCHED);
 }
 
 // what a swap chain keeps for the settings of IDXGISwapChain1 and IDXGISwapChain2 that leave its buffers as they are
