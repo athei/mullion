@@ -1,10 +1,11 @@
-// contract: a program's pipeline archive holds the pipelines of the converter version that runs and of no other. no
-// version finds a pipeline another one archived: so its files name the version that wrote them (AIRCONV_VERSION, then
-// a digit for the files' own layout), and a device removes the files of older ones, those named before versions had
-// their own among them, and leaves those of a newer one, which another runtime may share the folder with. Metal reads
-// a file whole into the process's memory when it opens it, so a device opens none until a pipeline is made that the
-// store records a file of, and then that file alone, where it finds the pipeline. the files of the other versions here
-// are copies of this version's own, which Metal would read as well as the originals.
+// contract: a program's pipeline archive holds the pipelines of the converter that runs and of no other. no converter
+// finds a pipeline another one archived: so its files name the version that wrote them (AIRCONV_VERSION, then a digit
+// for the files' own layout) and the converter's salt, a hash of its sources, and a device removes the files of older
+// versions and of another salt at its version, those named before versions had their own among them, and leaves those
+// of a newer one, which another runtime may share the folder with. Metal reads a file whole into the process's memory
+// when it opens it, so a device opens none until a pipeline is made that the store records a file of, and then that
+// file alone, where it finds the pipeline. the files of the other versions here are copies of this version's own, which
+// Metal would read as well as the originals.
 #include "d3d12_test.hpp"
 #include "../../src/airconv/airconv_public.h"
 #include "../../src/winemetal/winemetal.h"
@@ -97,16 +98,17 @@ main(int argc, char **argv) {
   // what the files of other versions are called, after those of this one
   std::vector<std::string> others, newer;
   auto named = [](unsigned metal, const char *version, unsigned long long file) {
-    char name[64];
+    char name[96];
     snprintf(name, sizeof(name), "pipelines_%u_%s%llu.metallib", metal, version, file);
     return std::string(name);
   };
   for (auto &name : own) {
     unsigned metal, version;
     unsigned long long file;
-    char end;
-    if (!expect(sscanf(name.c_str(), "pipelines_%u_v%u_%llu.metalli%c", &metal, &version, &file, &end) == 4 && end == 'b',
-                "%s names no converter version", name.c_str()) ||
+    char salt[32], end;
+    if (!expect(sscanf(name.c_str(), "pipelines_%u_v%u-%31[0-9a-f]_%llu.metalli%c", &metal, &version, salt, &file,
+                       &end) == 5 && end == 'b',
+                "%s names no converter version and salt", name.c_str()) ||
         !expect(version == AIRCONV_VERSION * 10 + 1, "%s is of version %u, want %u", name.c_str(), version,
                 AIRCONV_VERSION * 10 + 1))
       continue;
@@ -116,9 +118,13 @@ main(int argc, char **argv) {
     };
     copy(named(metal, "", file), others);
     // the last layout's, which had no digit of its own, and the version before
-    copy(named(metal, ("v" + std::to_string(AIRCONV_VERSION) + "_").c_str(), 0), others);
+    copy(named(metal, ("v" + std::to_string(AIRCONV_VERSION) + "-" + salt + "_").c_str(), 0), others);
     copy(named(metal, ("v" + std::to_string(version - 10) + "_").c_str(), file), others);
-    copy(named(metal, ("v" + std::to_string(version + 10) + "_").c_str(), file), newer);
+    copy(named(metal, ("v" + std::to_string(version - 10) + "-" + salt + "_").c_str(), file), others);
+    // those of another airconv at this version (another salt, or none): only another Mach9 build reads them
+    copy(named(metal, ("v" + std::to_string(version) + "-0000000000000000_").c_str(), file), others);
+    copy(named(metal, ("v" + std::to_string(version) + "_").c_str(), file), others);
+    copy(named(metal, ("v" + std::to_string(version + 10) + "-" + salt + "_").c_str(), file), newer);
   }
   if (!expect(!others.empty() && !newer.empty(), "no file of another version made"))
     return verdict();
