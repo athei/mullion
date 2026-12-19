@@ -1568,7 +1568,7 @@ Converter::operator()(const InstLoad &load) {
   auto Coord = LoadOperand(load.src_address, kMaskAll);
   auto SampleIndex = load.src_sample_index ? LoadOperand(load.src_sample_index.value(), kMaskComponentX) : nullptr;
   auto LOD = ir.CreateExtractElement(Coord, 3);
-  auto [Address, ArrayIndex] = TexelAddress(*Tex, Coord, load.offsets, SampleIndex ? nullptr : LOD);
+  auto [Address, ArrayIndex] = TexelAddress(*Tex, Coord, load.offsets, SampleIndex ? nullptr : LOD, nullptr, true);
 
   mask_t Used = 0;
   for (uint8_t i = 0; i < 4; i++)
@@ -2002,10 +2002,18 @@ Converter::WriteTexel(
   if (Tex.Logical == llvm::air::Texture::texture_buffer && Tex.Range) {
     auto From = ir.GetInsertBlock();
     auto Done = SplitAtInsertPoint(ir, From);
+    auto RawBB = llvm::BasicBlock::Create(ctx.llvm, "", From->getParent(), Done);
+    auto TypedBB = llvm::BasicBlock::Create(ctx.llvm, "", From->getParent(), Done);
     auto SparseBB = llvm::BasicBlock::Create(ctx.llvm, "", From->getParent(), Done);
     auto HWBB = llvm::BasicBlock::Create(ctx.llvm, "", From->getParent(), Done);
     ir.SetInsertPoint(From);
+    ir.CreateCondBr(DecodeTextureBufferRaw(Tex), RawBB, TypedBB);
+    ir.SetInsertPoint(TypedBB);
     ir.CreateCondBr(DecodeTextureBufferSparse(Tex.Metadata), SparseBB, HWBB);
+
+    ir.SetInsertPoint(RawBB);
+    WriteRawTexel(Tex, Address, Value);
+    ir.CreateBr(Done);
 
     ir.SetInsertPoint(SparseBB);
     WriteSparseTexelBuffer(Tex, Address, Value);
@@ -2029,10 +2037,19 @@ Converter::ReadTexel(
   if (Tex.Logical == llvm::air::Texture::texture_buffer && Tex.Range) {
     auto From = ir.GetInsertBlock();
     auto Done = SplitAtInsertPoint(ir, From);
+    auto RawBB = llvm::BasicBlock::Create(ctx.llvm, "", From->getParent(), Done);
+    auto TypedBB = llvm::BasicBlock::Create(ctx.llvm, "", From->getParent(), Done);
     auto SparseBB = llvm::BasicBlock::Create(ctx.llvm, "", From->getParent(), Done);
     auto HWBB = llvm::BasicBlock::Create(ctx.llvm, "", From->getParent(), Done);
     ir.SetInsertPoint(From);
+    ir.CreateCondBr(DecodeTextureBufferRaw(Tex), RawBB, TypedBB);
+    ir.SetInsertPoint(TypedBB);
     ir.CreateCondBr(DecodeTextureBufferSparse(Tex.Metadata), SparseBB, HWBB);
+
+    ir.SetInsertPoint(RawBB);
+    auto [RawVal, RawRes] = ReadRawTexel(Tex, Address, Feedback);
+    auto RawEnd = ir.GetInsertBlock();
+    ir.CreateBr(Done);
 
     ir.SetInsertPoint(SparseBB);
     auto [SparseVal, SparseRes] = ReadSparseTexelBuffer(Tex, Address, Feedback);
@@ -2071,10 +2088,12 @@ Converter::ReadTexel(
     ir.CreateBr(Done);
 
     ir.SetInsertPoint(Done, Done->begin());
-    auto Merged = ir.CreatePHI(SparseVal->getType(), 2);
+    auto Merged = ir.CreatePHI(SparseVal->getType(), 3);
+    Merged->addIncoming(RawVal, RawEnd);
     Merged->addIncoming(SparseVal, SparseEnd);
     Merged->addIncoming(HWOut, HWEnd);
-    auto MergedRes = ir.CreatePHI(SparseRes->getType(), 2);
+    auto MergedRes = ir.CreatePHI(SparseRes->getType(), 3);
+    MergedRes->addIncoming(RawRes, RawEnd);
     MergedRes->addIncoming(SparseRes, SparseEnd);
     MergedRes->addIncoming(HWResWide, HWEnd);
     return {Merged, MergedRes};
@@ -2119,7 +2138,8 @@ Converter::operator()(const InstLoadUAVTyped &load) {
   if (!Tex)
     return;
   const int32_t NoOffset[3] = {};
-  auto [Address, ArrayIndex] = TexelAddress(*Tex, LoadOperand(load.src_address, kMaskAll), NoOffset, nullptr);
+  auto [Address, ArrayIndex] =
+      TexelAddress(*Tex, LoadOperand(load.src_address, kMaskAll), NoOffset, nullptr, nullptr, true);
 
   auto [Value, Residency] =
       ReadTexel(*Tex, Address, ArrayIndex, nullptr, air.getInt(0), kMaskAll, load.feedback.has_value());
@@ -2136,7 +2156,8 @@ Converter::operator()(const InstStoreUAVTyped &store) {
   if (!Tex.has_value())
     return;
   const int32_t NoOffset[3] = {};
-  auto [Address, ArrayIndex] = TexelAddress(*Tex, LoadOperand(store.src_address, kMaskAll), NoOffset, nullptr);
+  auto [Address, ArrayIndex] =
+      TexelAddress(*Tex, LoadOperand(store.src_address, kMaskAll), NoOffset, nullptr, nullptr, true);
 
   auto Value = LoadOperand(store.src, kMaskAll);
 
@@ -2146,7 +2167,7 @@ Converter::operator()(const InstStoreUAVTyped &store) {
 std::pair<llvm::Value *, llvm::Value *>
 Converter::TexelAddress(
     const TextureResourceHandle &Tex, llvm::Value *Coord, const int32_t Offset[3], llvm::Value *Level,
-    llvm::Value *Sample
+    llvm::Value *Sample, bool RawView
 ) {
   auto &Info = llvm::air::AIRBuilder::getTextureInfo(Tex.Logical);
   unsigned Dimension = Info.coord_dimension;
@@ -2168,8 +2189,19 @@ Converter::TexelAddress(
                                       : (llvm::Constant *)air.getInt(Offsets[0]);
   llvm::Value *OOB = nullptr;
   if (Tex.Logical == llvm::air::Texture::texture_buffer) {
-    OOB = ir.CreateICmpUGE(ir.CreateAdd(Address, OffsetValue), DecodeTextureBufferElement(Tex.Metadata));
+    auto Element = ir.CreateAdd(Address, OffsetValue);
+    OOB = ir.CreateICmpUGE(Element, DecodeTextureBufferElement(Tex.Metadata));
     auto Sparse = DecodeTextureBufferSparse(Tex.Metadata);
+    if (Tex.Range && RawView) {
+      // a raw or structured view's descriptor holds its byte length, of texels read from its address
+      // (SM50_TEXEL_BUFFER_RAW_COMPONENTS): the texel is past it when its end is, in 64 bits as the end can pass 2^32
+      auto Raw = DecodeTextureBufferRaw(Tex);
+      auto TexelBytes = ir.CreateZExt(ir.CreateShl(DecodeTextureBufferRawComponents(Tex), 2), ir.getInt64Ty());
+      auto End = ir.CreateMul(ir.CreateAdd(ir.CreateZExt(Element, ir.getInt64Ty()), ir.getInt64(1)), TexelBytes);
+      auto Bytes = ir.CreateZExt(DecodeRawBufferByteLength(Tex.Metadata), ir.getInt64Ty());
+      OOB = ir.CreateSelect(Raw, ir.CreateICmpUGT(End, Bytes), OOB);
+      Sparse = ir.CreateOr(Sparse, Raw);
+    }
     auto Texels = ir.CreateSelect(DecodeTextureBufferRGB32(Tex.Metadata), air.getInt(3), air.getInt(1));
     auto HWAddr = ir.CreateAdd(ir.CreateMul(Address, Texels), DecodeTextureBufferOffset(Tex.Metadata));
     Address = ir.CreateSelect(Sparse, Address, HWAddr);
@@ -2211,6 +2243,111 @@ Converter::TexelAddress(
   if (OOB)
     Address = ir.CreateSelect(OOB, llvm::ConstantInt::getAllOnesValue(Address->getType()), Address);
   return {Address, ArrayIndex};
+}
+
+std::pair<llvm::Value *, llvm::Value *>
+Converter::ReadRawTexel(const TextureResourceHandle &Tex, llvm::Value *Address, bool Feedback) {
+  auto I32 = ir.getInt32Ty(), I64 = ir.getInt64Ty();
+  auto Texel = llvm::FixedVectorType::get(I32, 4);
+  // the texel, and the address of the element it was read from: 0 where nothing was read
+  auto ResultTy = llvm::StructType::get(ctx.llvm, {Texel, I64});
+  auto Module = air.getModule();
+  auto Function = Module->getFunction("mullion.raw_texel_read");
+  if (!Function) {
+    // the view's address, the texel, its components
+    Function = llvm::Function::Create(
+        llvm::FunctionType::get(ResultTy, {I64, I32, I32}, false), llvm::GlobalValue::InternalLinkage,
+        "mullion.raw_texel_read", Module
+    );
+    auto Entry = llvm::BasicBlock::Create(ctx.llvm, "entry", Function);
+    auto Dispatch = llvm::BasicBlock::Create(ctx.llvm, "dispatch", Function);
+    auto Past = llvm::BasicBlock::Create(ctx.llvm, "past", Function);
+    llvm::IRBuilder<> B(Entry);
+    auto Base = Function->getArg(0), Index = Function->getArg(1), Components = Function->getArg(2);
+    B.CreateCondBr(
+        B.CreateOr(B.CreateICmpEQ(Index, B.getInt32(~0u)), B.CreateICmpEQ(Base, B.getInt64(0))), Past, Dispatch
+    );
+    // components past the format's read as 0, and alpha as 1, as does a texel past the view, as a Vulkan texel
+    // buffer's robust access gives it (VKD3D-Proton's test_undefined_structured_raw_read_typed)
+    auto Default = llvm::ConstantDataVector::get(ctx.llvm, llvm::ArrayRef<uint32_t>({0, 0, 0, 1}));
+    B.SetInsertPoint(Past);
+    B.CreateRet(llvm::ConstantStruct::get(ResultTy, {Default, B.getInt64(0)}));
+    B.SetInsertPoint(Dispatch);
+    auto Element = B.CreateAdd(
+        Base, B.CreateMul(B.CreateZExt(Index, I64), B.CreateShl(B.CreateZExt(Components, I64), uint64_t(2)))
+    );
+    auto Read = [&](unsigned Count) {
+      auto BB = llvm::BasicBlock::Create(ctx.llvm, "", Function);
+      llvm::IRBuilder<> C(BB);
+      llvm::Value *Value = Default;
+      for (unsigned i = 0; i < Count; i++) {
+        auto Pointer = C.CreateIntToPtr(C.CreateAdd(Element, C.getInt64(i * 4)), llvm::PointerType::get(I32, 1));
+        Value = C.CreateInsertElement(Value, C.CreateAlignedLoad(I32, Pointer, llvm::Align(4)), uint64_t(i));
+      }
+      llvm::Value *Result = C.CreateInsertValue(llvm::UndefValue::get(ResultTy), Value, {0u});
+      C.CreateRet(C.CreateInsertValue(Result, Element, {1u}));
+      return BB;
+    };
+    auto Switch = B.CreateSwitch(Components, Read(1), 3);
+    for (unsigned Count = 2; Count <= 4; Count++)
+      Switch->addCase(B.getInt32(Count), Read(Count));
+  }
+  auto View = ir.CreateLoad(I64, ir.CreateConstGEP1_32(I64, Tex.Range, -2));
+  auto Result = ir.CreateCall(Function, {View, Address, DecodeTextureBufferRawComponents(Tex)});
+  // a float slot reads the texel's bits, as an R32_UINT view of the memory gives them (VKD3D-Proton's
+  // test_undefined_structured_raw_read_typed)
+  auto Value = ir.CreateBitCast(ir.CreateExtractValue(Result, {0u}), air.getTexelType(Tex.Texture));
+  if (!Feedback)
+    return {Value, ir.getInt32(0)};
+  auto Element = ir.CreateIntToPtr(ir.CreateExtractValue(Result, {1u}), llvm::PointerType::get(ir.getInt8Ty(), 1));
+  return {Value, BufferResidency(Element)};
+}
+
+void
+Converter::WriteRawTexel(const TextureResourceHandle &Tex, llvm::Value *Address, llvm::Value *Value) {
+  if (air.DiscardWrites)
+    return;
+  auto I32 = ir.getInt32Ty(), I64 = ir.getInt64Ty();
+  auto Texel = llvm::FixedVectorType::get(I32, 4);
+  auto Module = air.getModule();
+  auto Function = Module->getFunction("mullion.raw_texel_write");
+  if (!Function) {
+    // the view's address, the texel, its components, its value
+    Function = llvm::Function::Create(
+        llvm::FunctionType::get(ir.getVoidTy(), {I64, I32, I32, Texel}, false), llvm::GlobalValue::InternalLinkage,
+        "mullion.raw_texel_write", Module
+    );
+    auto Entry = llvm::BasicBlock::Create(ctx.llvm, "entry", Function);
+    auto Dispatch = llvm::BasicBlock::Create(ctx.llvm, "dispatch", Function);
+    auto Past = llvm::BasicBlock::Create(ctx.llvm, "past", Function);
+    llvm::IRBuilder<> B(Entry);
+    auto Base = Function->getArg(0), Index = Function->getArg(1), Components = Function->getArg(2);
+    auto Value = Function->getArg(3);
+    B.CreateCondBr(
+        B.CreateOr(B.CreateICmpEQ(Index, B.getInt32(~0u)), B.CreateICmpEQ(Base, B.getInt64(0))), Past, Dispatch
+    );
+    B.SetInsertPoint(Past);
+    B.CreateRetVoid();
+    B.SetInsertPoint(Dispatch);
+    auto Element = B.CreateAdd(
+        Base, B.CreateMul(B.CreateZExt(Index, I64), B.CreateShl(B.CreateZExt(Components, I64), uint64_t(2)))
+    );
+    auto Write = [&](unsigned Count) {
+      auto BB = llvm::BasicBlock::Create(ctx.llvm, "", Function);
+      llvm::IRBuilder<> C(BB);
+      for (unsigned i = 0; i < Count; i++) {
+        auto Pointer = C.CreateIntToPtr(C.CreateAdd(Element, C.getInt64(i * 4)), llvm::PointerType::get(I32, 1));
+        C.CreateAlignedStore(C.CreateExtractElement(Value, uint64_t(i)), Pointer, llvm::Align(4));
+      }
+      C.CreateRetVoid();
+      return BB;
+    };
+    auto Switch = B.CreateSwitch(Components, Write(1), 3);
+    for (unsigned Count = 2; Count <= 4; Count++)
+      Switch->addCase(B.getInt32(Count), Write(Count));
+  }
+  auto View = ir.CreateLoad(I64, ir.CreateConstGEP1_32(I64, Tex.Range, -2));
+  ir.CreateCall(Function, {View, Address, DecodeTextureBufferRawComponents(Tex), ir.CreateBitCast(Value, Texel)});
 }
 
 llvm::Value *

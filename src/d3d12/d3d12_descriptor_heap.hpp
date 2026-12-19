@@ -158,13 +158,15 @@ public:
 
   virtual HRESULT AddUnorderedAccessView(UINT Index, Buffer *Buffer, BufferViewKey View, BufferSlice Slice) = 0;
 
+  // Stride: a structured view's, 0 for a raw view
   virtual HRESULT AddUnorderedAccessView(
-      UINT Index, Buffer *UAVBuffer, BufferSlice Slice, Buffer *Counter, UINT CounterOffsetInBytes
+      UINT Index, Buffer *UAVBuffer, BufferSlice Slice, UINT Stride, Buffer *Counter, UINT CounterOffsetInBytes
   ) = 0;
 
   virtual HRESULT AddShaderResourceView(UINT Index, Buffer *Buffer, BufferViewKey View, BufferSlice Slice) = 0;
 
-  virtual HRESULT AddShaderResourceView(UINT Index, Buffer *Buffer, BufferSlice Slice) = 0;
+  // Stride: a structured view's, 0 for a raw view
+  virtual HRESULT AddShaderResourceView(UINT Index, Buffer *Buffer, BufferSlice Slice, UINT Stride) = 0;
 
   virtual HRESULT AddShaderResourceView(UINT Index, D3D12_SHADER_RESOURCE_VIEW_DESC const *pDesc) = 0;
 

@@ -11,9 +11,11 @@
 #include <vector>
 
 // the module's bitcode, out of the library its bitcode wrapper (0x0B17C0DE: magic, version, offset, size, cputype)
-// places it in; empty when the kernel does not convert
+// places it in; empty when the kernel does not convert. `next`: further compilation arguments, such as a root signature
 inline std::string
-convert(const std::vector<uint8_t> &bytecode, SM50_SHADER_METAL_VERSION version, std::string &message) {
+convert(
+    const std::vector<uint8_t> &bytecode, SM50_SHADER_METAL_VERSION version, std::string &message, void *next = nullptr
+) {
   sm50_shader_t shader = nullptr;
   sm50_error_t error = nullptr;
   char text[512] = "";
@@ -27,6 +29,7 @@ convert(const std::vector<uint8_t> &bytecode, SM50_SHADER_METAL_VERSION version,
   SM50_SHADER_COMMON_DATA data{};
   data.type = SM50_SHADER_COMMON;
   data.metal_version = version;
+  data.next = next;
   sm50_bitcode_t bitcode = nullptr;
   if (!SM50Compile(shader, (SM50_SHADER_COMPILATION_ARGUMENT_DATA *)&data, "kernel", &bitcode, &error)) {
     SM50_COMPILED_BITCODE compiled;
@@ -50,18 +53,9 @@ convert(const std::vector<uint8_t> &bytecode, SM50_SHADER_METAL_VERSION version,
   return library.substr(wrapper + header[2], header[3]);
 }
 
-// what Apple's verifier says of the module: empty when it takes it
-inline std::string
-verify(const std::string &module) {
-  char path[] = "/tmp/converted.XXXXXX";
-  int fd = mkstemp(path);
-  if (fd < 0)
-    return "the module could not be written for the verifier";
-  const auto written = write(fd, module.data(), module.size());
-  if (close(fd) != 0 || written != ssize_t(module.size())) {
-    unlink(path);
-    return "the module could not be written for the verifier";
-  }
+// the command that runs Apple's verifier, to which a caller adds its arguments
+inline const std::string &
+verifier() {
   // xcrun finds the verifier once: asked for each of the kernels, it took most of the test's time on CI's runners
   // (with the SDK xcrun would have given it)
   static const std::string tool = [] {
@@ -83,7 +77,22 @@ verify(const std::string &module) {
       return std::string("xcrun -sdk macosx metal-opt");
     return "SDKROOT='" + sdk + "' '" + found + "'";
   }();
-  std::string said, command = tool + " -S '" + path + "' -o /dev/null 2>&1";
+  return tool;
+}
+
+// what Apple's verifier says of the module: empty when it takes it
+inline std::string
+verify(const std::string &module) {
+  char path[] = "/tmp/converted.XXXXXX";
+  int fd = mkstemp(path);
+  if (fd < 0)
+    return "the module could not be written for the verifier";
+  const auto written = write(fd, module.data(), module.size());
+  if (close(fd) != 0 || written != ssize_t(module.size())) {
+    unlink(path);
+    return "the module could not be written for the verifier";
+  }
+  std::string said, command = verifier() + " -S '" + path + "' -o /dev/null 2>&1";
   FILE *out = popen(command.c_str(), "r");
   char line[512];
   while (out && fgets(line, sizeof(line), out))
