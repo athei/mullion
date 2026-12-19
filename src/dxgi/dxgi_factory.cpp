@@ -2,6 +2,7 @@
 #include "config/config.hpp"
 #include "dxgi_interfaces.h"
 #include "dxgi_object.hpp"
+#include "dxgi_swapchain_settings.hpp"
 #include "com/com_guid.hpp"
 #include "log/log.hpp"
 #include "util_hotpatch.h"
@@ -335,6 +336,8 @@ public:
       fsDesc.Scaling = DXGI_MODE_SCALING_UNSPECIFIED;
       fsDesc.Windowed = TRUE;
     }
+    if (!ValidFullscreenDesc(fsDesc))
+      fsDesc.Windowed = TRUE;
 
     try {
       Com<FlipWindow> window;
