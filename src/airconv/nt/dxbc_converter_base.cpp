@@ -1578,6 +1578,31 @@ SplitAtInsertPoint(llvm::IRBuilderBase &ir, llvm::BasicBlock *Head) {
   return Tail;
 }
 
+bool
+Converter::OnlyOnUAVOwner(llvm::function_ref<void()> Convert) {
+  auto *Owner = res.uav_owner;
+  if (!Owner || air.DiscardWrites)
+    return false;
+  auto *Head = ir.GetInsertBlock();
+  auto *Done = SplitAtInsertPoint(ir, Head);
+  auto *Owned = llvm::BasicBlock::Create(ctx.llvm, "uav_owned", ctx.function, Done);
+  auto *Shared = llvm::BasicBlock::Create(ctx.llvm, "uav_shared", ctx.function, Done);
+  ir.SetInsertPoint(Head);
+  ir.CreateCondBr(Owner, Owned, Shared);
+  res.uav_owner = nullptr;
+  ir.SetInsertPoint(Owned);
+  Convert();
+  ir.CreateBr(Done);
+  ir.SetInsertPoint(Shared);
+  air.DiscardWrites = true;
+  Convert();
+  air.DiscardWrites = false;
+  ir.CreateBr(Done);
+  res.uav_owner = Owner;
+  Done->empty() ? ir.SetInsertPoint(Done) : ir.SetInsertPoint(&*Done->getFirstInsertionPt());
+  return true;
+}
+
 // Metal takes a writable sparse texture's residency coordinates in tiles of a 16 KB page
 llvm::Value *
 Converter::WritableResidency(
@@ -2084,6 +2109,8 @@ Converter::operator()(const InstLoadUAVTyped &load) {
 
 void
 Converter::operator()(const InstStoreUAVTyped &store) {
+  if (OnlyOnUAVOwner([&] { (*this)(store); }))
+    return;
   auto Tex = LoadTexture(store.dst);
   if (!Tex.has_value())
     return;
@@ -3789,6 +3816,8 @@ void
 Converter::operator()(const InstStoreRaw &store) {
   using namespace llvm::air;
 
+  if (OnlyOnUAVOwner([&] { (*this)(store); }))
+    return;
   auto Buf = LoadBuffer(store.dst);
   if (!Buf)
     return;
@@ -3860,6 +3889,8 @@ void
 Converter::operator()(const InstStoreStructured &store) {
   using namespace llvm::air;
 
+  if (OnlyOnUAVOwner([&] { (*this)(store); }))
+    return;
   auto Buf = LoadBuffer(store.dst);
   if (!Buf)
     return;
@@ -3950,6 +3981,8 @@ Converter::operator()(const InstAtomicBinOp &atomic) {
   using namespace llvm;
   using namespace llvm::air;
 
+  if (OnlyOnUAVOwner([&] { (*this)(atomic); }))
+    return;
   auto Op = to_air_binop(atomic.op);
 
   auto Buf = LoadBuffer(atomic.dst);
@@ -3979,6 +4012,8 @@ Converter::operator()(const InstAtomicImmCmpExchange &atomic) {
   using namespace llvm;
   using namespace llvm::air;
 
+  if (OnlyOnUAVOwner([&] { (*this)(atomic); }))
+    return;
   auto Buf = LoadBuffer(atomic.dst_resource);
 
   if (Buf) {
@@ -4015,6 +4050,8 @@ Converter::operator()(const InstAtomicImmIncrement &atomic) {
   using namespace llvm;
   using namespace llvm::air;
 
+  if (OnlyOnUAVOwner([&] { (*this)(atomic); }))
+    return;
   auto Ctr = LoadCounter(atomic.uav);
   if (!Ctr)
     return;
@@ -4039,6 +4076,8 @@ Converter::operator()(const InstAtomicImmDecrement &atomic) {
   using namespace llvm;
   using namespace llvm::air;
 
+  if (OnlyOnUAVOwner([&] { (*this)(atomic); }))
+    return;
   auto Ctr = LoadCounter(atomic.uav);
   if (!Ctr)
     return;

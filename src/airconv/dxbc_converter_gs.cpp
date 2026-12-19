@@ -3826,6 +3826,11 @@ convert_dxbc_vertex_for_geometry_shader(
     single_before = builder.CreateMul(builder.CreateZExt(instance_id, types._long), single_whole);
   }
 
+  // the threads of a strip run some of its vertices more than once, where Direct3D runs the vertex shader once a
+  // vertex (D3D11.3 9.2): only the one that owns a vertex runs its UAV stores and atomics (io_binding_map::uav_owner).
+  // the counting pass of a stream output draw runs none
+  bool owned_vertices = strip && !shader_info->uavMap.empty() && !(so && so->counting);
+
   // explicit initialization
   if (!direct)
     air.CreateAtomicRMW(llvm::AtomicRMWInst::BinOp::And, valid_vertex_mask, builder.getInt32(0));
@@ -3879,8 +3884,19 @@ convert_dxbc_vertex_for_geometry_shader(
       relative = builder.CreateSelect(builder.CreateICmpEQ(corner, builder.getInt32(k)), ahead[k], relative);
     auto position = builder.CreateAdd(builder.CreateAdd(group_start, lead), relative);
     resource_map.vertex_id = index_at(builder.CreateSelect(valid, position, zero)).first;
+    // each triangle runs all six of its vertices, which other triangles have too. the strip's first triangle that has
+    // a vertex owns it: the strip's first triangle owns its six, and every other triangle the vertices three, five
+    // and six ahead, which the one before it does not have
+    if (owned_vertices) {
+      auto ahead_of = [&](int32_t at) { return builder.CreateICmpEQ(relative, builder.getInt32(at)); };
+      resource_map.uav_owner =
+          builder.CreateOr(builder.CreateOr(first, ahead_of(3)), builder.CreateOr(ahead_of(5), ahead_of(6)));
+    }
     builder.CreateCondBr(valid, active, will_dispatch);
   } else {
+    // the vertices past the group's first `warp_vertex_count` are the next group's first
+    if (owned_vertices)
+      resource_map.uav_owner = builder.CreateICmpULT(warp_vertex_id, builder.getInt32(warp_vertex_count));
     auto global_index_id = builder.CreateAdd(group_start, warp_vertex_id);
     auto index_check = llvm::BasicBlock::Create(context, "index_check", function);
     builder.CreateCondBr(
