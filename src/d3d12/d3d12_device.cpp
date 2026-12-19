@@ -715,7 +715,7 @@ public:
         return;
       // runtimes can share the folder. keep newer versions' shards but open only our own.
       auto pipelines = str::format(ShaderCacheDirectory(), "pipelines_", uint32_t(metal_version_), "_");
-      archive_path_ = str::format(pipelines, "v", kMullionShaderCacheVersion, "_");
+      archive_path_ = str::format(pipelines, ShaderCacheVersionTag(), "_");
       WMTRemoveOtherVersions(pipelines.c_str(), archive_path_.c_str());
       // shards are read in order up to the first one Metal cannot read (none yet, or a damaged one), where this
       // launch's shards start

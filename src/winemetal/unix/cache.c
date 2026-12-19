@@ -4,6 +4,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include "sqlite3.h"
+#include "airconv_salt.h"
 #define WINEMETAL_API
 #include "../winemetal_thunks.h"
 
@@ -85,15 +86,16 @@ resolve_cache_dir(NSString *path, bool path_is_file) {
 }
 
 // what one converter version stored is a file of its own beside the name asked for: "shaders.db" at version 7 is
-// "shaders.v7.db"
+// "shaders.v7-<AIRCONV_SALT>.db". the salt, a hash of the sources of the airconv linked in here and of LLVM
+// (airconv_salt.py), keeps apart what builds whose airconv differs at the same version stored
 static NSString *
 versioned(NSString *path, uint64_t version) {
-  return [[[path stringByDeletingPathExtension] stringByAppendingFormat:@".v%llu", version]
+  return [[[path stringByDeletingPathExtension] stringByAppendingFormat:@".v%llu-%s", version, AIRCONV_SALT]
       stringByAppendingPathExtension:path.pathExtension];
 }
 
-// the version a cache file's name gives right after its stem ("v130" of "shaders_400.v130.db" after "shaders_400."),
-// 0 for one from before versions (the stem's name itself)
+// the version a cache file's name gives right after its stem ("v130" of "shaders_400.v130-<salt>.db" after
+// "shaders_400."), 0 for one from before versions (the stem's name itself). the salt after it is no part of it
 static uint64_t
 name_version(NSString *name, NSString *stem) {
   const char *rest = [name UTF8String] + [stem lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
@@ -101,17 +103,18 @@ name_version(NSString *name, NSString *stem) {
 }
 
 // no version reads what another stored, so a store that kept each grew by a whole version's conversions at every new
-// one: the files beside `stem` whose names start as its does and not as `kept`'s go, those of older versions. a newer
-// version's stay: two runtimes of different Mullions can share a game's cache (MetalSharp's FEX and x86_64 builds),
-// and the older one would otherwise remove the newer one's at every switch between them. a process that still has
-// one open keeps it until it ends
+// one: the files beside `stem` whose names start as its does and not as `kept`'s go, those of older versions and of
+// another salt (or none) at this version, which only another Mach9 build reads in Mach9's own cache folder (CacheDir)
+// and which nothing else would ever remove. a newer version's stay: two runtimes of different Mullions can share a
+// game's cache (MetalSharp's FEX and x86_64 builds), and the older one would otherwise remove the newer one's at every
+// switch between them. a process that still has one open keeps it until it ends
 static void
 remove_other_versions(NSString *stem, NSString *kept) {
   NSString *directory = [stem stringByDeletingLastPathComponent];
   NSString *stem_name = [stem lastPathComponent], *kept_name = [kept lastPathComponent];
   uint64_t version = name_version(kept_name, stem_name);
   for (NSString *name in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:directory error:nil])
-    if ([name hasPrefix:stem_name] && ![name hasPrefix:kept_name] && name_version(name, stem_name) < version)
+    if ([name hasPrefix:stem_name] && ![name hasPrefix:kept_name] && name_version(name, stem_name) <= version)
       unlink([[directory stringByAppendingPathComponent:name] fileSystemRepresentation]);
 }
 
@@ -475,8 +478,8 @@ folder_bytes(NSString *folder) {
   return total;
 }
 
-// each program keeps its Metal cache in a folder of its own ("mullion/<exe>/com.apple.metal"), which grows by every
-// pipeline it compiles, and nothing removed a program's once it was no longer played (2.9 GB for one game here). the
+// each program keeps its Metal cache in a folder of its own ("app.mach9/mullion/<exe>/com.apple.metal"), which grows
+// by every pipeline it compiles, and nothing removed a program's once it was no longer played (2.9 GB for one game here). the
 // folders of all programs are held to MULLION_METAL_CACHE_LIMIT MB (default 8192; 0: no limit), checked at most once a
 // day: past it, the folders of the programs launched longest ago are emptied, off this thread, but never one a running process holds
 // (its lock), nor this process's own. a launch is recorded as its lock file's time

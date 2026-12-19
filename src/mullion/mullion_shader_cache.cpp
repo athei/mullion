@@ -1,4 +1,5 @@
 #include "mullion_shader_cache.hpp"
+#include "airconv_salt.h"
 #include "util_env.hpp"
 #include "util_string.hpp"
 
@@ -24,8 +25,12 @@ ShaderCacheDirectory() {
     return {};
   if (auto path = env::getEnvVar("MULLION_SHADER_CACHE_PATH"); !path.empty() && path.starts_with("/"))
     return path.ends_with('/') ? path : path + "/";
-  // Mullion's shaders differ from stock DXMT's at the same AIRCONV_VERSION, so the caches never share a directory
-  return str::format("mullion/", env::getExeName(), "/");
+  return str::format(env::CacheDir, env::getExeName(), "/");
+}
+
+std::string
+ShaderCacheVersionTag() {
+  return str::format("v", kMullionShaderCacheVersion, "-", AIRCONV_SALT);
 }
 
 ShaderReflection

@@ -64,8 +64,23 @@ llvm_ld_flags = [
  '-L'+join_paths(meson.project_source_root(), 'toolchains/llvm/lib')
 ]
 
+# airconv_salt.h, the hash of airconv's sources and LLVM that the caches' names carry (airconv_salt.py). it runs at
+# every build, since a file that one of the hashed directories gains is no input meson knows of, and rewrites the
+# header only when the hash changes
+airconv_salt_llvm_path = get_option('native_llvm_path')
+if not airconv_salt_llvm_path.startswith('/')
+  airconv_salt_llvm_path = join_paths(meson.project_source_root(), airconv_salt_llvm_path)
+endif
+airconv_salt_header = custom_target('airconv_salt',
+  output             : 'airconv_salt.h',
+  command            : [ import('python').find_installation(), files('airconv_salt.py'), '@OUTPUT@',
+                         meson.project_source_root(), join_paths(airconv_salt_llvm_path, 'include') ],
+  build_always_stale : true,
+)
+
 airconv_forward_dep = declare_dependency(
   include_directories : [ mullion_include_path, include_directories('.') ],
+  sources             : [ airconv_salt_header ],
 )
 
 airconv_shaders = [

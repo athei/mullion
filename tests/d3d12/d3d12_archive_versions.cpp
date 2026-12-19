@@ -1,5 +1,6 @@
-// a device reads only its own converter version's pipeline archive. it removes older and unversioned shards,
-// but another runtime using the same folder can need the newer ones. the copies below are all readable by Metal.
+// a device reads only the pipeline archive of its own converter version and salt. it removes older and unversioned
+// shards and those of another salt at its version, but another runtime using the same folder can need the newer ones.
+// the copies below are all readable by Metal.
 #include "d3d12_test.hpp"
 #include "../../src/airconv/airconv_public.h"
 #include "../../src/winemetal/winemetal.h"
@@ -94,9 +95,10 @@ main(int argc, char **argv) {
   const auto folder = std::string(directory) + "\\";
   for (auto &name : own) {
     unsigned metal, version, shard;
-    char end;
-    if (!expect(sscanf(name.c_str(), "pipelines_%u_v%u_%u.metalli%c", &metal, &version, &shard, &end) == 4 && end == 'b',
-                "%s names no converter version", name.c_str()) ||
+    char salt[32], end;
+    if (!expect(sscanf(name.c_str(), "pipelines_%u_v%u-%31[0-9a-f]_%u.metalli%c", &metal, &version, salt, &shard,
+                       &end) == 5 && end == 'b',
+                "%s names no converter version and salt", name.c_str()) ||
         !expect(version == AIRCONV_VERSION, "%s is of version %u, want %u", name.c_str(), version, AIRCONV_VERSION))
       continue;
     auto copy = [&](const std::string &tag, std::vector<std::string> &files) {
@@ -106,8 +108,12 @@ main(int argc, char **argv) {
       files.push_back(other);
       return true;
     };
+    // the shards of another airconv at this version (another salt, or none) go: only another Mach9 build reads them
     if (!copy("", obsolete) || !copy("v" + std::to_string(version - 1) + "_", obsolete) ||
-        !copy("v" + std::to_string(version + 1) + "_", keep))
+        !copy("v" + std::to_string(version - 1) + "-" + salt + "_", obsolete) ||
+        !copy("v" + std::to_string(version) + "-0000000000000000_", obsolete) ||
+        !copy("v" + std::to_string(version) + "_", obsolete) ||
+        !copy("v" + std::to_string(version + 1) + "-" + salt + "_", keep))
       return verdict();
   }
 

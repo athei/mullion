@@ -47,6 +47,12 @@ PixelShaderOutputFormats(
 // with MULLION_SHADER_CACHE=0
 std::string ShaderCacheDirectory();
 
+// the cache version the names of a program's cache files carry, "v<AIRCONV_VERSION>-<AIRCONV_SALT>": the salt, a hash
+// of airconv's sources and LLVM (airconv_salt.py), keeps builds whose airconv differs at the same version apart. the
+// bridge names its store the same way (cache.c), and removes older versions by the number after the "v", and another
+// salt's files at this version
+std::string ShaderCacheVersionTag();
+
 // what SM50Initialize reports of a shader, which a pipeline reads before any of its functions is converted
 struct ShaderReflection {
   MTL_SHADER_REFLECTION reflection{};

@@ -33,7 +33,8 @@ airconv_lib_darwin = static_library('airconv', airconv_src,
 airconv_dep_darwin = declare_dependency(
   link_with           : [ airconv_lib_darwin ],
   include_directories : [ mullion_include_path, include_directories('..') ],
-  link_args           : [ llvm_ld_flags_darwin, llvm_deps ] # meh
+  link_args           : [ llvm_ld_flags_darwin, llvm_deps ], # meh
+  sources             : [ airconv_salt_header ],
 )
 
 executable('airconv', airconv_src + airconv_cli_src,
