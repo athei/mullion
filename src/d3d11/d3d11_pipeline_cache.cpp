@@ -254,19 +254,45 @@ class PipelineCache : public MTLD3D11PipelineCacheBase {
     }
   }
 
+  // reads a container into `parser`, if it is what its hash says: Direct3D refuses one that is not before it reads
+  // anything else of it
+  static bool
+  ReadHashed(microsoft::CDXBCParser &parser, const void *pBytecode, uint32_t BytecodeLength) {
+    using namespace microsoft;
+    return SUCCEEDED(parser.ReadDXBC(pBytecode, BytecodeLength)) &&
+           !memcmp(parser.GetHash(), md5::hashDxbcBinary(pBytecode, BytecodeLength).data.data(), sizeof(DXBCHash));
+  }
+
+  // the code chunk of the container `parser` read, or DXBC_BLOB_NOT_FOUND
+  static uint32_t
+  FindCode(microsoft::CDXBCParser &parser) {
+    auto code = parser.FindNextMatchingBlob(microsoft::DXBC_GenericShaderEx);
+    return code != DXBC_BLOB_NOT_FOUND ? code : parser.FindNextMatchingBlob(microsoft::DXBC_GenericShader);
+  }
+
+  // whether a container is what its hash says, has no code and has an output signature: the output signature of a
+  // stage alone, as D3DGetOutputSignatureBlob returns it
+  static bool
+  IsSignatureBlob(const void *pBytecode, uint32_t BytecodeLength) {
+    using namespace microsoft;
+    CDXBCParser parser;
+    if (!ReadHashed(parser, pBytecode, BytecodeLength) || FindCode(parser) != DXBC_BLOB_NOT_FOUND)
+      return false;
+    for (auto chunk : {DXBC_OutputSignature, DXBC_OutputSignature5, DXBC_OutputSignature11_1})
+      if (parser.FindNextMatchingBlob(chunk) != DXBC_BLOB_NOT_FOUND)
+        return true;
+    return false;
+  }
+
   // the stage a container's code is of, which each Create call takes its own of (Wine's test_stream_output has a
   // geometry shader made of vertex bytecode refused on Windows)
   std::optional<microsoft::D3D10_SB_TOKENIZED_PROGRAM_TYPE>
   Stage(const void *pBytecode, uint32_t BytecodeLength) {
     using namespace microsoft;
     CDXBCParser parser;
-    // Direct3D refuses a container that is not what its hash says before it reads anything else of it
-    if (FAILED(parser.ReadDXBC(pBytecode, BytecodeLength)) ||
-        memcmp(parser.GetHash(), md5::hashDxbcBinary(pBytecode, BytecodeLength).data.data(), sizeof(DXBCHash)))
+    if (!ReadHashed(parser, pBytecode, BytecodeLength))
       return {};
-    auto code = parser.FindNextMatchingBlob(DXBC_GenericShaderEx);
-    if (code == DXBC_BLOB_NOT_FOUND)
-      code = parser.FindNextMatchingBlob(DXBC_GenericShader);
+    auto code = FindCode(parser);
     if (code == DXBC_BLOB_NOT_FOUND)
       return {};
     auto token = *(const uint32_t *)parser.GetBlob(code);
@@ -395,11 +421,14 @@ class PipelineCache : public MTLD3D11PipelineCacheBase {
                         IMTLD3D11StreamOutputLayout **ppSOLayout) override {
     using namespace microsoft;
     MTL_STREAM_OUTPUT_DESC desc{};
-    // the bytecode is the geometry shader, or the stage whose output goes out without one
+    // the bytecode is the geometry shader, or the stage whose output goes out without one, or that stage's output
+    // signature alone (ID3D11Device::CreateGeometryShaderWithStreamOutput: "pass a pointer to the output signature for
+    // the prior stage")
     auto stage = Stage(pShaderBytecode, BytecodeLength);
-    if (!stage || device->GetFeatureLevel() < D3D_FEATURE_LEVEL_10_0)
+    if ((!stage && !IsSignatureBlob(pShaderBytecode, BytecodeLength)) ||
+        device->GetFeatureLevel() < D3D_FEATURE_LEVEL_10_0)
       return E_INVALIDARG;
-    if (*stage == D3D10_SB_GEOMETRY_SHADER && !(desc.GeometryShader = CreateShader(pShaderBytecode, BytecodeLength)))
+    if (stage == D3D10_SB_GEOMETRY_SHADER && !(desc.GeometryShader = CreateShader(pShaderBytecode, BytecodeLength)))
       return E_INVALIDARG;
     if (HRESULT hr = ExtractStreamOutputElements(
             pShaderBytecode, BytecodeLength, std::span(pEntries, NumEntries), std::span(pStrides, NumStrides),
