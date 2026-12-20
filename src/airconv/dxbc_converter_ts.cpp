@@ -1246,9 +1246,10 @@ convert_dxbc_tesselator_domain_shader(
     );
   }
 
-  // the viewports, the window coordinates the pixel shader tests against, and the corners' registers and whether
-  // each is the piece's
-  uint32_t viewports_idx = 0, conservative_at = pShaderInternal->num_mesh_vertex_data;
+  // the viewports, the window coordinates the pixel shader tests against, after the clip distances, and the corners'
+  // registers and whether each is the piece's
+  uint32_t viewports_idx = 0,
+           conservative_at = clip_data + (clip_varyings ? pShaderInternal->clip_distance_scalars.size() : 0);
   llvm::GlobalVariable *stash = nullptr, *made = nullptr;
   auto registers_type = llvm::ArrayType::get(types._int4, std::max(max_output_register, 1u));
   if (conservative) {

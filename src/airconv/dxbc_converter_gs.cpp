@@ -1193,8 +1193,9 @@ convert_dxbc_geometry_shader(
   // and the primitives a packed invocation leaves are culled
   if (culls || packed)
     func_signature.DefineMeshPrimitiveOutput(air::OutputPrimitiveCulled{});
-  // and the viewports, and the window coordinates the pixel shader tests against
-  uint32_t viewports_idx = 0, conservative_at = stream_outputs.num_mesh_vertex_data;
+  // and the viewports, and the window coordinates the pixel shader tests against, after the clip distances
+  uint32_t viewports_idx = 0,
+           conservative_at = clip_data + (clip_varyings ? stream_outputs.clip_distance_scalars.size() : 0);
   if (own_primitives)
     viewports_idx = func_signature.DefineInput(air::ArgumentBindingBuffer{
         .buffer_size = {},
@@ -2604,8 +2605,9 @@ convert_pass_through_geometry_shader(
   // Metal's points have a size to be given, Direct3D's are a pixel wide (D3D11.3 3.4.6)
   if (own.count == 1 && !hull)
     func_signature.DefineMeshVertexOutput(air::OutputPointSize{});
-  // and the viewports, and the window coordinates the pixel shader tests against
-  uint32_t viewports_idx = 0, conservative_at = varyings.size();
+  // and the viewports, and the window coordinates the pixel shader tests against, after the clip distances and the
+  // rows (culls_at)
+  uint32_t viewports_idx = 0, conservative_at = rows_at + (rows ? SM50_BARYCENTRIC_ROWS : 0);
   if (conservative || diamonds || biased)
     viewports_idx = func_signature.DefineInput(air::ArgumentBindingBuffer{
         .buffer_size = {},
