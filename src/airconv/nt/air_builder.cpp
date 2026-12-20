@@ -1303,8 +1303,13 @@ AIRBuilder::CreateCentroidOffset(Value *Coverage) {
 
 Value *
 AIRBuilder::CreateInterpolateAtSample(Value *Interpoant, Value *SampleIndex, bool Perspective) {
+  // Metal's offset is from the pixel's top-left corner, as eval_snapped's (Converter::InterpolateAtOffset), and the
+  // pattern's from its center
   if (ForcedSamples)
-    return CreateInterpolateAtOffset(Interpoant, CreateSamplePos(getInt(ForcedSamples), SampleIndex), Perspective);
+    return CreateInterpolateAtOffset(
+        Interpoant, builder.CreateFAdd(CreateSamplePos(getInt(ForcedSamples), SampleIndex), getFloat2(0.5f, 0.5f)),
+        Perspective
+    );
   auto Attrs = AirAttributes({{1, Attribute::NoCapture}, {1, Attribute::ReadOnly}, {~0U, Attribute::ArgMemOnly}});
 
   return AirCall(

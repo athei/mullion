@@ -1,0 +1,12 @@
+# a target-independent rasterizer reads its samples' clip distances half a pixel up and left of them.
+--- a/src/airconv/nt/air_builder.cpp
++++ b/src/airconv/nt/air_builder.cpp
+@@ -1307,7 +1307,7 @@ AIRBuilder::CreateInterpolateAtSample(Value *Interpoant, Value *SampleIndex, bool Perspective) {
+   // pattern's from its center
+   if (ForcedSamples)
+     return CreateInterpolateAtOffset(
+-        Interpoant, builder.CreateFAdd(CreateSamplePos(getInt(ForcedSamples), SampleIndex), getFloat2(0.5f, 0.5f)),
++        Interpoant, CreateSamplePos(getInt(ForcedSamples), SampleIndex),
+         Perspective
+     );
+   auto Attrs = AirAttributes({{1, Attribute::NoCapture}, {1, Attribute::ReadOnly}, {~0U, Attribute::ArgMemOnly}});
