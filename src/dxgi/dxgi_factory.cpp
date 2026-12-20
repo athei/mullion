@@ -295,6 +295,10 @@ public:
     if (!ppSwapChain || !pDesc || !pDevice)
       return FAIL_AS(caller, DXGI_ERROR_INVALID_CALL);
 
+    // a destroyed window is refused as a NULL one is, not given the windowed swap chain of an unavailable fullscreen
+    if (hWnd && !wsi::isWindow(hWnd))
+      return FAIL_AS(caller, DXGI_ERROR_INVALID_CALL);
+
     if ((pDesc->Flags & (DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING | DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT)) &&
         pDesc->SwapEffect != DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL && pDesc->SwapEffect != DXGI_SWAP_EFFECT_FLIP_DISCARD)
       return DXGI_ERROR_INVALID_CALL;

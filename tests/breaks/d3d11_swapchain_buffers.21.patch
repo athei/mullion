@@ -1,0 +1,7 @@
+--- a/src/dxgi/dxgi_factory.cpp
++++ b/src/dxgi/dxgi_factory.cpp
+@@ -298,4 +298,2 @@
+     // a destroyed window is refused as a NULL one is, not given the windowed swap chain of an unavailable fullscreen
+-    if (hWnd && !wsi::isWindow(hWnd))
+-      return FAIL_AS(caller, DXGI_ERROR_INVALID_CALL);
+
