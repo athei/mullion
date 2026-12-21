@@ -2,10 +2,10 @@
 # validate-api
 --- a/src/d3d12/d3d12_texture.cpp
 +++ b/src/d3d12/d3d12_texture.cpp
-@@ -341,7 +341,7 @@
-                            Device->GetMTLDevice().supportsFamily(WMTGPUFamilyApple10);
+@@ -337,7 +337,7 @@
+   const bool typed_casts = ValidatesFormatViews() && Device->GetMTLDevice().supportsFamily(WMTGPUFamilyApple10);
    if ((Format.Flag & MTL_DXGI_FORMAT_EMULATED_RGB32) ||
-       (!DeferredFormatView && cast_pfv) ||
+       cast_pfv ||
 -      (video && ValidatesFormatViews()) ||
 +      ((Format.Flag & MTL_DXGI_FORMAT_VIDEO_PLANAR) && ValidatesFormatViews()) ||
        (family_pfv && (typeless || typed_casts) &&

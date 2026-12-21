@@ -3,12 +3,12 @@
 # validate-api
 --- a/src/d3d12/d3d12_texture.cpp
 +++ b/src/d3d12/d3d12_texture.cpp
-@@ -335,7 +335,7 @@
+@@ -334,7 +334,7 @@
+   const bool family_pfv = FamilyCastsNeedFormatView(Device->GetMTLDevice());
    const bool cast_pfv = (CastableLayouts && family_pfv) || CastableFamilies;
    const bool typeless = Format.Flag & MTL_DXGI_FORMAT_TYPELESS;
-   // a texture whose casts are a twin's (ResolveCastTwin) needs no usage for them, validated or not
--  const bool typed_casts = ValidatesFormatViews() && !(DeferredFormatView && cast_pfv) &&
-+  const bool typed_casts = false && ValidatesFormatViews() && !(DeferredFormatView && cast_pfv) &&
-                            Device->GetMTLDevice().supportsFamily(WMTGPUFamilyApple10);
+-  const bool typed_casts = ValidatesFormatViews() && Device->GetMTLDevice().supportsFamily(WMTGPUFamilyApple10);
++  const bool typed_casts = false;
    if ((Format.Flag & MTL_DXGI_FORMAT_EMULATED_RGB32) ||
-       (!DeferredFormatView && cast_pfv) ||
+       cast_pfv ||
+       (video && ValidatesFormatViews()) ||

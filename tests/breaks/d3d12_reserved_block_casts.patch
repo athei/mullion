@@ -1,8 +1,8 @@
 # a reserved compressed texture's twins hold all their memory: an unmapped tile keeps what an uncompressed view wrote
 --- a/src/d3d12/d3d12_texture.cpp
 +++ b/src/d3d12/d3d12_texture.cpp
-@@ -857,7 +857,7 @@
-     const auto writes = desc_.Flags & (D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+@@ -814,7 +814,7 @@
+     twin_bytes_per_texel_ = own.BytesPerTexel;
      // a sparse texture's twins are sparse as well, each tile of theirs mapped while the tiles of the texture it holds
      // the contents of are (MirrorTiles), where Metal tiles them so; elsewhere a twin holds all its memory
 -    const bool sparse = reserved_ && !dense_tiles;
