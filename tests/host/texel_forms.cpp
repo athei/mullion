@@ -4,12 +4,20 @@
 // an offset after the position and array index; Metal 3.2's (2.7) has neither (Apple's compiler's output for each
 // kind and version). each case is a cs_5_0 kernel of its own, written here from the tokenized program format: a load
 // of each kind of resource (ld, ldms, ld_uav_typed, ld_uav_typed of a globally coherent UAV, and ld of a texture a
-// comparison sample makes a depth texture), an atomic add on each kind of typed UAV, and a compare-exchange; each is
-// converted for Metal 3.2 and for Metal 4, must hold the access it is for, and must pass the verifier
+// comparison sample makes a depth texture), an atomic add on each kind of typed UAV, and a compare-exchange. a 64-bit
+// minimum and maximum (InterlockedMin and InterlockedMax on a RWTexture<uint64_t>, shader model 6.6) are DXIL's alone:
+// a cs_6_6 kernel for each on each kind of typed UAV, whose module is made here. each kernel is converted for Metal
+// 3.2 and for Metal 4, must hold the access it is for, and must pass the verifier
 #include "DXBCParser/BlobContainer.h"
 #include "airconv_public.h"
 #include "DXBCParser/d3d12tokenizedprogramformat.hpp"
 #include "converted.hpp"
+#include "llvm/Bitcode/BitcodeWriter.h"
+#include "llvm/IR/IRBuilder.h"
+#include "llvm/IR/LLVMContext.h"
+#include "llvm/IR/Module.h"
+#include "llvm/Support/raw_ostream.h"
+#include "llvm/TargetParser/Triple.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -128,9 +136,62 @@ keep(unsigned i) {
 }
 static const auto origin = immediate(0, 0, 0, 0);
 
-// a container of an empty input signature, an empty output signature and the program
+// DxilConstants.h ResourceKind of a typed UAV, and its AtomicBinOpCode of an unsigned minimum and maximum
+enum : uint32_t { kTexture1D = 1, kTexture2D = 2, kTexture3D = 4, kTexture1DArray = 6, kTexture2DArray = 7, kTypedBuffer = 10 };
+enum : uint32_t { kUMin = 6, kUMax = 7 };
+
+// a DXIL part's program: a cs_6_6 kernel of one thread that does `op` at the origin of u0, a UAV of `kind` of uint64_t
+static std::vector<uint32_t>
+atomic64_kernel(uint32_t kind, uint32_t op) {
+  llvm::LLVMContext context;
+  llvm::Module module("dxil", context);
+  module.setTargetTriple(llvm::Triple("dxil-ms-dx"));
+  llvm::IRBuilder<> ir(context);
+  auto i32 = ir.getInt32Ty(), i64 = ir.getInt64Ty();
+  auto handle = llvm::StructType::create(context, {ir.getPtrTy()}, "dx.types.Handle");
+  auto main = llvm::Function::Create(
+      llvm::FunctionType::get(ir.getVoidTy(), false), llvm::Function::ExternalLinkage, "main", module
+  );
+  ir.SetInsertPoint(llvm::BasicBlock::Create(context, "", main));
+  // dx.op.createHandle: opcode, resource class (1, a UAV), range, index, non-uniform
+  auto create = module.getOrInsertFunction("dx.op.createHandle", handle, i32, ir.getInt8Ty(), i32, i32, ir.getInt1Ty());
+  auto u0 = ir.CreateCall(create, {ir.getInt32(57), ir.getInt8(1), ir.getInt32(0), ir.getInt32(0), ir.getFalse()});
+  // dx.op.atomicBinOp: opcode, handle, operation, three coordinates, value
+  auto atomic = module.getOrInsertFunction("dx.op.atomicBinOp.i64", i64, i32, handle, i32, i32, i32, i32, i64);
+  auto zero = ir.getInt32(0);
+  ir.CreateCall(atomic, {ir.getInt32(78), u0, ir.getInt32(op), zero, zero, zero, ir.getInt64(0x100000002)});
+  ir.CreateRetVoid();
+
+  auto number = [&](uint32_t n) { return llvm::ConstantAsMetadata::get(ir.getInt32(n)); };
+  auto flag = [&](bool b) { return llvm::ConstantAsMetadata::get(ir.getInt1(b)); };
+  auto node = [&](llvm::ArrayRef<llvm::Metadata *> of) { return llvm::MDNode::get(context, of); };
+  // DxilMDHelper's record of a UAV: ID, variable, name, space, lower bound, count, kind, globally coherent, counter,
+  // rasterizer ordered, and its tags, of which 0 is the element's type (7, a U64)
+  auto variable = llvm::ConstantAsMetadata::get(llvm::UndefValue::get(ir.getPtrTy()));
+  auto uav = node({number(0), variable, llvm::MDString::get(context, "u0"), number(0), number(0), number(1), number(kind),
+                   flag(false), flag(false), flag(false), node({number(0), number(7)})});
+  auto resources = node({nullptr, node({uav}), nullptr, nullptr});
+  module.getOrInsertNamedMetadata("dx.resources")->addOperand(resources);
+  // tag 4: [numthreads(1, 1, 1)]
+  module.getOrInsertNamedMetadata("dx.entryPoints")
+      ->addOperand(node({llvm::ConstantAsMetadata::get(main), llvm::MDString::get(context, "main"), nullptr, resources,
+                         node({number(4), node({number(1), number(1), number(1)})})}));
+
+  llvm::SmallVector<char, 0> bitcode;
+  llvm::raw_svector_ostream stream(bitcode);
+  llvm::WriteBitcodeToFile(module, stream);
+  bitcode.resize((bitcode.size() + 3) / 4 * 4);
+  // DxilProgramHeader (cs_6_6, the program's words) and DxilBitcodeHeader ('DXIL', 1.6, the bitcode's place and size)
+  const uint32_t words = bitcode.size() / 4;
+  std::vector<uint32_t> program{5u << 16 | 0x66, 6 + words, 0x4c495844, 0x106, 16, uint32_t(bitcode.size())};
+  program.resize(6 + words);
+  memcpy(program.data() + 6, bitcode.data(), bitcode.size());
+  return program;
+}
+
+// a container of an empty input signature, an empty output signature and the program, in the part of its kind
 static std::vector<uint8_t>
-container(const std::vector<uint32_t> &program) {
+container(const std::vector<uint32_t> &program, DXBCFourCC part) {
   const uint32_t empty[2] = {0, 8};
   struct Blob {
     DXBCFourCC fourcc;
@@ -139,7 +200,7 @@ container(const std::vector<uint32_t> &program) {
   } blobs[] = {
       {DXBC_InputSignature, empty, sizeof(empty)},
       {DXBC_OutputSignature, empty, sizeof(empty)},
-      {DXBC_GenericShaderEx, program.data(), uint32_t(program.size() * sizeof(uint32_t))},
+      {part, program.data(), uint32_t(program.size() * sizeof(uint32_t))},
   };
   constexpr uint32_t count = sizeof(blobs) / sizeof(blobs[0]);
   std::vector<uint8_t> out(sizeof(DXBCHeader) + count * sizeof(uint32_t));
@@ -166,6 +227,7 @@ main() {
     std::string name;
     std::vector<uint32_t> program;
     const char *access; // the AIR function the case must call
+    DXBCFourCC part = DXBC_GenericShaderEx;
   };
   std::vector<Case> cases;
   const struct {
@@ -268,11 +330,21 @@ main() {
        ),
        "air.atomic_compare_exchange_weak_explicit_"}
   );
+  const struct {
+    const char *name;
+    uint32_t kind;
+  } uavs[] = {{"buffer", kTypedBuffer}, {"1D", kTexture1D},          {"1D array", kTexture1DArray},
+              {"2D", kTexture2D},       {"2D array", kTexture2DArray}, {"3D", kTexture3D}};
+  for (auto &u : uavs) {
+    auto on = std::string(" on a ") + u.name + " UAV of uint64_t";
+    cases.push_back({"InterlockedMin" + on, atomic64_kernel(u.kind, kUMin), "air.atomic_min_explicit_", DXBC_DXIL});
+    cases.push_back({"InterlockedMax" + on, atomic64_kernel(u.kind, kUMax), "air.atomic_max_explicit_", DXBC_DXIL});
+  }
 
   unsigned wrong = 0;
   for (auto &c : cases)
     for (auto [version, named] : {std::pair{SM50_SHADER_METAL_320, "Metal 3.2"}, std::pair{SM50_SHADER_METAL_400, "Metal 4"}}) {
-      std::string message, module = convert(container(c.program), version, message);
+      std::string message, module = convert(container(c.program, c.part), version, message);
       if (module.empty()) {
         printf("wrong: %s for %s %s\n", c.name.c_str(), named, message.c_str());
         wrong++;
