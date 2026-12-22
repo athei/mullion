@@ -2747,8 +2747,11 @@ public:
      (VulkanOn12, "Format List Casting"; CheckCastableFormats) */
   static D3D12_RESOURCE_STATES
   LayoutState(D3D12_BARRIER_LAYOUT Layout) {
-    return Layout == D3D12_BARRIER_LAYOUT_RENDER_TARGET ? D3D12_RESOURCE_STATE_RENDER_TARGET
-                                                        : D3D12_RESOURCE_STATE_COMMON;
+    return Layout == D3D12_BARRIER_LAYOUT_RENDER_TARGET         ? D3D12_RESOURCE_STATE_RENDER_TARGET
+           : Layout == D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE ? D3D12_RESOURCE_STATE_DEPTH_WRITE
+           : Layout == D3D12_BARRIER_LAYOUT_COPY_DEST           ? D3D12_RESOURCE_STATE_COPY_DEST
+           : Layout == D3D12_BARRIER_LAYOUT_RESOLVE_DEST        ? D3D12_RESOURCE_STATE_RESOLVE_DEST
+                                                                : D3D12_RESOURCE_STATE_COMMON;
   }
 
   // a compressed texture the GPU writes takes the writes at barriers (MTLD3D12Texture::MakeTwins), so it may not
@@ -2782,9 +2785,12 @@ public:
         (pDesc && BufferMisused(pDesc->Dimension, InitialLayout, {pCastableFormats, NumCastableFormats})))
       return FAIL(E_INVALIDARG);
     return CreateResource(pDesc, riid, ppResource, [&](auto desc, REFIID riid, void **ppResource) {
+      // a texture in no layout yet is used after a barrier alone, as one in COPY_DEST is but for copies to it
+      const bool undefined =
+          InitialLayout == D3D12_BARRIER_LAYOUT_UNDEFINED && desc->Dimension != D3D12_RESOURCE_DIMENSION_BUFFER;
       return CreateCommitted(
-          pHeapProps, HeapFlags, desc, LayoutState(InitialLayout), OptimizedClearValue, riid, ppResource,
-          {pCastableFormats, NumCastableFormats}
+          pHeapProps, HeapFlags, desc, undefined ? D3D12_RESOURCE_STATE_COPY_DEST : LayoutState(InitialLayout),
+          OptimizedClearValue, riid, ppResource, {pCastableFormats, NumCastableFormats}
       );
     });
   }

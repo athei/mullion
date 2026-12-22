@@ -340,7 +340,9 @@ public:
   bool centered = false;
   // each of its samples is two of the resource's (RasterSampleCount)
   bool paired = false;
-  // pooled committed RT/DSV without CREATE_NOT_ZEROED: cleared for free on full Clear/Discard, or lazily zeroed on GPU
+  // pooled committed RT/DSV without CREATE_NOT_ZEROED: its memory may hold what a released texture left there. the
+  // first list to run that uses it takes the mark, and is preceded by passes that zero it unless it replaces all of it
+  // (FirstUse in d3d12_command_allocator.hpp)
   mutable std::atomic<bool> needs_zero{false};
   // a private color target has one subresource and no way to share or alias its storage
   enum class Storage : uint8_t { Ordinary, Aliasable, PrivateColor } storage = Storage::Ordinary;

@@ -1,0 +1,13 @@
+# a texture made in COMMON or a state shaders use takes a released one's memory
+--- a/src/d3d12/d3d12_texture.cpp
++++ b/src/d3d12/d3d12_texture.cpp
+@@ -738,8 +738,7 @@ public:
+       // that for a list to note it at (NoteUse): only new memory is sure to be zero then
+       constexpr auto noted = D3D12_RESOURCE_STATE_RENDER_TARGET | D3D12_RESOURCE_STATE_DEPTH_WRITE |
+                              D3D12_RESOURCE_STATE_COPY_DEST | D3D12_RESOURCE_STATE_RESOLVE_DEST;
+-      const bool reusable =
+-          pooled && ((HeapFlags & D3D12_HEAP_FLAG_CREATE_NOT_ZEROED) || (InitialState && !(InitialState & ~noted)));
++      const bool reusable = pooled;
+       uint64_t reused_size = 0;
+       Rc<TextureAllocation> reused = reusable ? device_->TakePooledTexture(texture_info, reused_size) : nullptr;
+       // a pooled allocation is in the residency set still

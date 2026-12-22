@@ -1659,6 +1659,15 @@ constexpr UINT D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_PRESERVE_LOCAL_UAV = 6;
 
 bool IsCpuVisibleHeap(const D3D12_HEAP_PROPERTIES *pHeapProps);
 
+// whether a command list knows of each use of a texture in the layout, as it does of clears, draws, copies and resolves
+// but not of what shaders do: another needs a barrier first (MTLD3D12GraphicsCommandList's NoteUse)
+constexpr bool
+UsesAreNoted(D3D12_BARRIER_LAYOUT Layout) {
+  return Layout == D3D12_BARRIER_LAYOUT_UNDEFINED || Layout == D3D12_BARRIER_LAYOUT_RENDER_TARGET ||
+         Layout == D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE || Layout == D3D12_BARRIER_LAYOUT_COPY_DEST ||
+         Layout == D3D12_BARRIER_LAYOUT_RESOLVE_DEST;
+}
+
 // whether these bytes are a container (of a shader, a library or a root signature) that is what its hash says, or
 // has none while experimental shader models are on (D3D12EnableExperimentalFeatures). Direct3D checks that before
 // it reads anything else of one, and refuses what is not with E_INVALIDARG

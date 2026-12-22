@@ -379,7 +379,7 @@ class MTLD3D12GraphicsCommandListImpl : public MTLD3D12DeviceChild<MTLD3D12Graph
   // the textures the render pass targets_pass_ draws to: a transition of another resource orders nothing its draws
   // wrote, unless they wrote through UAVs or stream output (PassWrote)
   const EncoderData *targets_pass_ = nullptr;
-  std::array<const Texture *, D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT + 1> targets_{};
+  std::array<Texture *, D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT + 1> targets_{};
   // a blit or compute pass can write a discarded texture without changing either encoder
   struct DiscardPoint {
     const EncoderData *last, *current;
@@ -1612,36 +1612,10 @@ public:
       FoldClears(render);
       TrackStore(render);
       targets_pass_ = render;
-      // pooled committed RT/DSV without CREATE_NOT_ZEROED: if a single-subresource target still needs zeroing and is
-      // being loaded, turn Load into Clear(0) in-pass for zero extra passes
-      for (unsigned i = 0; i < 8; i++) {
-        auto *tex = targets_[i];
-        if (!tex || !tex->needs_zero.load(std::memory_order_acquire))
-          continue;
-        if (render->colors[i].load_action == WMTLoadActionLoad &&
-            tex->miplevelCount() == 1 && tex->arrayLength() == 1 && tex->depth() == 1 &&
-            tex->needs_zero.exchange(false, std::memory_order_acq_rel)) {
-          render->colors[i].load_action = WMTLoadActionClear;
-          render->colors[i].clear_color = {0.0, 0.0, 0.0, 0.0};
-        }
-      }
-      if (auto *tex = targets_[8]; tex && tex->needs_zero.load(std::memory_order_acquire)) {
-        const auto planar = DepthStencilPlanarFlags(tex->pixelFormat());
-        const bool loads_all =
-            (!(planar & D3D12_CLEAR_FLAG_DEPTH) || render->depth.load_action == WMTLoadActionLoad) &&
-            (!(planar & D3D12_CLEAR_FLAG_STENCIL) || render->stencil.load_action == WMTLoadActionLoad);
-        if (loads_all && tex->miplevelCount() == 1 && tex->arrayLength() == 1 &&
-            tex->needs_zero.exchange(false, std::memory_order_acq_rel)) {
-          if (planar & D3D12_CLEAR_FLAG_DEPTH) {
-            render->depth.load_action = WMTLoadActionClear;
-            render->depth.clear_depth = 0.0;
-          }
-          if (planar & D3D12_CLEAR_FLAG_STENCIL) {
-            render->stencil.load_action = WMTLoadActionClear;
-            render->stencil.clear_stencil = 0;
-          }
-        }
-      }
+      // before a load, and before what draws leave of the texture's other subresources and planes. a target cleared or
+      // discarded before has its note
+      for (auto *tex : targets_)
+        NoteUse(tex, false);
       Overlap(render);
 
       dirty_state_.set(DirtyState::VertexBuffer, DirtyState::GraphicsRootArguments, DirtyState::GraphicsRootSignature);
@@ -3099,10 +3073,9 @@ public:
     PredicatedPasses predicated(this);
     if (!pDst || !pSrc)
       return;
-    if (auto *s = static_cast<MTLD3D12Resource *>(pSrc->pResource); s && s->texture)
-      ZeroIfNeeded(s->texture.ptr());
-    if (auto *d = static_cast<MTLD3D12Resource *>(pDst->pResource); d && d->texture)
-      ZeroIfNeeded(d->texture.ptr());
+    for (auto *location : {pSrc, pDst})
+      if (auto *resource = static_cast<MTLD3D12Resource *>(location->pResource); resource && resource->texture)
+        NoteUse(resource->texture.ptr(), false);
     auto src_desc = pSrc->pResource->GetDesc();
     auto dst_desc = pDst->pResource->GetDesc();
     // MULLION_TRACE_RESOURCE=heavy: every texture copy, where from and where to
@@ -3402,10 +3375,8 @@ public:
     auto *pSrc = static_cast<MTLD3D12Resource *>(pSrcResource);
     if (!pDst || !pSrc || (pDst == pSrc))
       return;
-    if (pSrc->texture)
-      ZeroIfNeeded(pSrc->texture.ptr());
-    if (pDst->texture && !predication_region_)
-      pDst->texture->needs_zero.store(false, std::memory_order_release);
+    NoteUse(pSrc->texture.ptr(), false);
+    NoteUse(pDst->texture.ptr(), !predication_region_);
 
     auto DstDesc = pDst->GetDesc();
     auto SrcDesc = pSrc->GetDesc();
@@ -3794,22 +3765,35 @@ public:
     return true;
   }
 
-  // lazily zero a pooled committed RT/DSV (created without CREATE_NOT_ZEROED) before its contents are read or
-  // partially written; skipped for free when a full Clear or Discard runs first
+  static bool
+  SingleSubresource(const Texture *tex) {
+    return tex->miplevelCount() == 1 && tex->arrayLength() == 1 && tex->depth() == 1;
+  }
+
+  // notes the list's first use of a texture that may have reused memory (FirstUse). `replaces`: it leaves nothing of
+  // what the texture held, whatever a predicate says
   void
-  ZeroIfNeeded(Texture *tex) {
-    if (!tex || !tex->needs_zero.load(std::memory_order_acquire))
+  NoteUse(Texture *tex, bool replaces) {
+    if (!tex || likely(!tex->needs_zero.load(std::memory_order_acquire)) || !entry)
       return;
-    if (!tex->needs_zero.exchange(false, std::memory_order_acq_rel))
+    auto &uses = static_cast<ListRoot *>(entry)->first_uses;
+    if (std::ranges::any_of(uses, [&](auto &use) { return use.texture.ptr() == tex; }))
       return;
+    auto &use = uses.emplace_back(FirstUse{tex});
+    if (!replaces)
+      use.zeros.next = ZeroPasses(tex);
+  }
+
+  // passes that clear all of a texture to zero, linked to each other and not to the list's
+  EncoderData *
+  ZeroPasses(Texture *tex) {
+    EncoderData *first = nullptr, **link = &first;
     const auto planar = DepthStencilPlanarFlags(tex->pixelFormat());
     const uint32_t mips = tex->miplevelCount();
     const uint32_t slices = tex->arrayLength();
     const bool is_3d = tex->textureType() == WMTTextureType3D;
     const WMTTextureType view_type = tex->sampleCount() > 1 ? WMTTextureType2DMultisample : WMTTextureType2D;
     for (uint32_t mip = 0; mip < mips; mip++) {
-      const uint32_t w = std::max(tex->width() >> mip, 1u);
-      const uint32_t h = std::max(tex->height() >> mip, 1u);
       const uint32_t depth_slices = is_3d ? std::max(tex->depth() >> mip, 1u) : slices;
       for (uint32_t slice = 0; slice < depth_slices; slice++) {
         TextureViewKey view = tex->fullView;
@@ -3824,41 +3808,32 @@ public:
           desc.arraySize = 1;
           view = tex->createView(desc);
         }
-        MTL_RENDER_TARGET_DESC rtd{};
-        rtd.Texture = tex;
-        rtd.View = view;
-        rtd.Width = w;
-        rtd.Height = h;
-        rtd.RenderTargetArrayLength = 0;
-        rtd.DepthPlane = is_3d ? slice : 0;
-        auto *clear = ClearPass(nullptr, rtd);
-        if (planar) {
-          if (planar & D3D12_CLEAR_FLAG_DEPTH) {
-            clear->depth.attachment = tex->view(view);
-            clear->depth.load_action = WMTLoadActionClear;
-            clear->depth.store_action = WMTStoreActionStore;
-            clear->depth.clear_depth = 0.0;
-          }
-          if (planar & D3D12_CLEAR_FLAG_STENCIL) {
-            clear->stencil.attachment = tex->view(view);
-            clear->stencil.load_action = WMTLoadActionClear;
-            clear->stencil.store_action = WMTStoreActionStore;
-            clear->stencil.clear_stencil = 0;
-          }
-          clears_.back().textures.back() = tex;
-        } else {
-          auto &rt = clear->colors[0];
-          rt.attachment = tex->view(view);
-          rt.depth_plane = rtd.DepthPlane;
-          rt.load_action = WMTLoadActionClear;
-          rt.store_action = WMTStoreActionStore;
-          rt.clear_color = {0.0, 0.0, 0.0, 0.0};
-          clears_.back().textures[0] = tex;
+        auto open = allocator_->encoder_current;
+        auto clear = allocator_->AllocatePass<RenderEncoderData>();
+        allocator_->encoder_current = open;
+        clear->type = EncoderType::Clear;
+        clear->overlap = PassOverlap::Independent;
+        clear->render_target_width = std::max(tex->width() >> mip, 1u);
+        clear->render_target_height = std::max(tex->height() >> mip, 1u);
+        clear->clear_sample_count = tex->sampleCount();
+        auto zero = [&](auto &attachment) {
+          attachment.attachment = tex->view(view);
+          attachment.load_action = WMTLoadActionClear;
+          attachment.store_action = WMTStoreActionStore;
+        };
+        if (planar & D3D12_CLEAR_FLAG_DEPTH)
+          zero(clear->depth);
+        if (planar & D3D12_CLEAR_FLAG_STENCIL)
+          zero(clear->stencil);
+        if (!planar) {
+          zero(clear->colors[0]);
+          clear->colors[0].depth_plane = is_3d ? slice : 0;
         }
-        UsedTexture(tex);
+        *link = clear;
+        link = &clear->next;
       }
     }
-    OrderingPoint(false);
+    return first;
   }
 
   void STDMETHODCALLTYPE ResourceBarrier(UINT Count, const D3D12_RESOURCE_BARRIER *barriers) {
@@ -3907,15 +3882,12 @@ public:
       if (begins(barrier))
         continue;
       auto before = barrier.Transition.StateBefore, after = barrier.Transition.StateAfter;
+      // what comes after may read any of it, in any list. a use in one of these states makes the note itself
+      constexpr auto noted = D3D12_RESOURCE_STATE_RENDER_TARGET | D3D12_RESOURCE_STATE_DEPTH_WRITE |
+                             D3D12_RESOURCE_STATE_COPY_DEST | D3D12_RESOURCE_STATE_RESOLVE_DEST;
       if (auto *res = static_cast<MTLD3D12Resource *>(barrier.Transition.pResource);
-          res && res->texture && res->texture->needs_zero.load(std::memory_order_acquire)) {
-        constexpr auto read_or_uav = D3D12_RESOURCE_STATE_COPY_SOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
-                                     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE |
-                                     D3D12_RESOURCE_STATE_UNORDERED_ACCESS | D3D12_RESOURCE_STATE_RESOLVE_SOURCE |
-                                     D3D12_RESOURCE_STATE_DEPTH_READ;
-        if (!after || (after & read_or_uav))
-          ZeroIfNeeded(res->texture.ptr());
-      }
+          res && res->texture && (!after || (after & ~noted)))
+        NoteUse(res->texture.ptr(), false);
       if (scope >= Scope::All)
         continue;
       bool pixel_only = after && !(after & ~pixels);
@@ -4280,14 +4252,11 @@ public:
     auto CheckedFlags = Flags & DepthStencilPlanarFlags(AttachmentDesc.Texture->pixelFormat(AttachmentDesc.View));
     if (!CheckedFlags)
       return;
-    // a pooled DSV's zeroing covers every plane and subresource, so it comes before a clear of less, outside the
-    // predication, which may skip the clear: an unpredicated clear of the whole of a one-subresource view does it
-    if (!predication_region_ && !(Rects && RectCount) &&
-        CheckedFlags == DepthStencilPlanarFlags(AttachmentDesc.Texture->pixelFormat(AttachmentDesc.View)) &&
-        AttachmentDesc.Texture->miplevelCount() == 1 && AttachmentDesc.Texture->arrayLength() == 1)
-      AttachmentDesc.Texture->needs_zero.store(false, std::memory_order_release);
-    else
-      ZeroIfNeeded(AttachmentDesc.Texture);
+    NoteUse(
+        AttachmentDesc.Texture, !predication_region_ && !(Rects && RectCount) &&
+                                    SingleSubresource(AttachmentDesc.Texture) &&
+                                    CheckedFlags == DepthStencilPlanarFlags(AttachmentDesc.Texture->pixelFormat())
+    );
     PredicatedPasses predicated(this);
     if (CheckedFlags & D3D12_CLEAR_FLAG_DEPTH)
       Depth = ClearDepthValue(AttachmentDesc.DepthFormat, Depth);
@@ -4427,13 +4396,10 @@ public:
     auto AttachmentDesc = Heap->GetRenderTarget(Index);
     if (!AttachmentDesc.Texture)
       return;
-    // a pooled RT's zeroing covers every subresource, so it comes before a clear of less, outside the predication,
-    // which may skip the clear: an unpredicated clear of the whole of a one-subresource view does it
-    if (!predication_region_ && !(Rects && RectCount) && AttachmentDesc.Texture->miplevelCount() == 1 &&
-        AttachmentDesc.Texture->arrayLength() == 1 && AttachmentDesc.Texture->depth() == 1)
-      AttachmentDesc.Texture->needs_zero.store(false, std::memory_order_release);
-    else
-      ZeroIfNeeded(AttachmentDesc.Texture);
+    NoteUse(
+        AttachmentDesc.Texture,
+        !predication_region_ && !(Rects && RectCount) && SingleSubresource(AttachmentDesc.Texture)
+    );
     PredicatedPasses predicated(this);
     auto stored = RenderTargetColor(AttachmentDesc.Format, Color);
     Color = stored.data();
@@ -4788,12 +4754,12 @@ public:
       if (pRegion->NumRects || pRegion->FirstSubresource || pRegion->NumSubresources < all)
         return;
     }
-    resource->texture->needs_zero.store(false, std::memory_order_release);
     DiscardTexture(resource->texture.ptr());
   };
 
   void
   DiscardTexture(Texture *texture) {
+    NoteUse(texture, true);
     const TextureAllocation *allocation = texture->current();
     auto uses = [&](const EncoderData *encoder) {
       if (!encoder || encoder->type != EncoderType::Render)
@@ -5667,6 +5633,25 @@ public:
     Resolve(pDstResource, DstSubresource, DstX, DstY, pSrcResource, SrcSubresource, pSrcRect, Format, ResolveMode, true);
   }
 
+  // whether a resolve writes every texel of `written`
+  bool
+  ReplacesAll(
+      const Texture *written, UINT DstX, UINT DstY, ID3D12Resource *pSrcResource, UINT SrcSubresource,
+      const D3D12_RECT *pSrcRect, D3D12_RESOLVE_MODE ResolveMode
+  ) {
+    auto *read = static_cast<MTLD3D12Resource *>(pSrcResource)->texture.ptr();
+    // a feedback map's texels are not the resource's
+    if (!read || predication_region_ || DstX || DstY || !SingleSubresource(written) ||
+        ResolveMode == D3D12_RESOLVE_MODE_ENCODE_SAMPLER_FEEDBACK ||
+        ResolveMode == D3D12_RESOLVE_MODE_DECODE_SAMPLER_FEEDBACK ||
+        DepthStencilPlanarFlags(written->pixelFormat()) == 3)
+      return false;
+    const UINT mip = SrcSubresource % read->miplevelCount();
+    const LONG width = pSrcRect ? pSrcRect->right - pSrcRect->left : std::max(read->width() >> mip, 1u);
+    const LONG height = pSrcRect ? pSrcRect->bottom - pSrcRect->top : std::max(read->height() >> mip, 1u);
+    return width >= LONG(written->width()) && height >= LONG(written->height());
+  }
+
   // `from_planes`: a writable multisample source's planes may be newer than its samples, as they are outside a render
   // pass; a render pass's resolve reads the samples it drew, which only the barrier out of RENDER_TARGET puts in them
   void
@@ -5690,6 +5675,10 @@ public:
         return;
       }
     }
+    // the source first: a decompression in place, of one texture as both, writes nothing
+    NoteUse(static_cast<MTLD3D12Resource *>(pSrcResource)->texture.ptr(), false);
+    if (auto *written = static_cast<MTLD3D12Resource *>(pDstResource)->texture.ptr())
+      NoteUse(written, ReplacesAll(written, DstX, DstY, pSrcResource, SrcSubresource, pSrcRect, ResolveMode));
     PredicatedPasses predicated(this);
     if (ResolveMode == D3D12_RESOLVE_MODE_ENCODE_SAMPLER_FEEDBACK ||
         ResolveMode == D3D12_RESOLVE_MODE_DECODE_SAMPLER_FEEDBACK) {
@@ -6854,6 +6843,12 @@ public:
 
   void STDMETHODCALLTYPE
   Barrier(UINT32 NumBarrierGroups, const D3D12_BARRIER_GROUP *pBarrierGroups) {
+    for (auto &group : std::span(pBarrierGroups, NumBarrierGroups))
+      if (group.Type == D3D12_BARRIER_TYPE_TEXTURE)
+        for (auto &barrier : std::span(group.pTextureBarriers, group.NumBarriers))
+          if (auto *resource = static_cast<MTLD3D12Resource *>(barrier.pResource);
+              resource && resource->texture && !UsesAreNoted(barrier.LayoutAfter))
+            NoteUse(resource->texture.ptr(), false);
     OrderEnhancedBarriers(NumBarrierGroups, pBarrierGroups);
     // as ResourceBarrier moves a writable multisample texture's contents; one that becomes a render target from
     // UNDEFINED, or discarded, has none (Enhanced Barriers, D3D12_TEXTURE_BARRIER_FLAG_DISCARD)

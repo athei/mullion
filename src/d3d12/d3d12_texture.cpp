@@ -754,16 +754,24 @@ public:
       adopted.handle = pTexture ? pTexture->texture : NULL_OBJECT_HANDLE;
       // a small texture's memory is the kernel's to wire quickly, and Metal suballocates it where the device's count
       // shows nothing: only textures of 256 KiB and more are pooled. committed RTs and DSVs without CREATE_NOT_ZEROED
-      // are also pooled and lazily zeroed if read before a full clear or discard
+      // are also pooled and lazily zeroed if read before a full clear or discard, by passes they are attached to: not a
+      // compressed one, whose blocks alone are a render target (MakeTwins)
       const bool target =
-          desc_.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
+          (desc_.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)) &&
+          (texture_info.usage & WMTTextureUsageRenderTarget);
       bool pooled = poolable_ && !pHeap && !Reserved && !pTexture && planes == 1 &&
                           flags.test(TextureAllocationFlag::CpuInvisible) && !(HeapFlags & D3D12_HEAP_FLAG_SHARED) &&
                           ((HeapFlags & D3D12_HEAP_FLAG_CREATE_NOT_ZEROED) || target) &&
                           !(desc_.Flags & D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS);
       pooled = pooled && device_->GetMTLDevice().heapTextureSizeAndAlign(texture_info).size >= memory::kPoolMinBytes;
+      // a texture shaders may use as it is made, in COMMON too ("Implicit State Transitions"), has no barrier before
+      // that for a list to note it at (NoteUse): only new memory is sure to be zero then
+      constexpr auto noted = D3D12_RESOURCE_STATE_RENDER_TARGET | D3D12_RESOURCE_STATE_DEPTH_WRITE |
+                             D3D12_RESOURCE_STATE_COPY_DEST | D3D12_RESOURCE_STATE_RESOLVE_DEST;
+      const bool reusable =
+          pooled && ((HeapFlags & D3D12_HEAP_FLAG_CREATE_NOT_ZEROED) || (InitialState && !(InitialState & ~noted)));
       uint64_t reused_size = 0;
-      Rc<TextureAllocation> reused = pooled ? device_->TakePooledTexture(texture_info, reused_size) : nullptr;
+      Rc<TextureAllocation> reused = reusable ? device_->TakePooledTexture(texture_info, reused_size) : nullptr;
       // a pooled allocation is in the residency set still
       const bool resident = bool(reused);
       if (reused) {

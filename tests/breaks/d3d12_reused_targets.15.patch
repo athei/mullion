@@ -1,0 +1,13 @@
+# a compressed texture that allows render targets is zeroed by passes it is attached to
+--- a/src/d3d12/d3d12_texture.cpp
++++ b/src/d3d12/d3d12_texture.cpp
+@@ -729,8 +729,7 @@ public:
+       // are also pooled and lazily zeroed if read before a full clear or discard, by passes they are attached to: not a
+       // compressed one, whose blocks alone are a render target (MakeTwins)
+       const bool target =
+-          (desc_.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)) &&
+-          (texture_info.usage & WMTTextureUsageRenderTarget);
++          desc_.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
+       bool pooled = poolable_ && !pHeap && !Reserved && !pTexture && planes == 1 &&
+                           flags.test(TextureAllocationFlag::CpuInvisible) && !(HeapFlags & D3D12_HEAP_FLAG_SHARED) &&
+                           ((HeapFlags & D3D12_HEAP_FLAG_CREATE_NOT_ZEROED) || target) &&

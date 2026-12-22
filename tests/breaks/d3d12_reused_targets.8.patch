@@ -1,0 +1,12 @@
+# a pass leaves its targets to be zeroed after it
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -1507,8 +1507,6 @@ public:
+       targets_pass_ = render;
+       // before a load, and before what draws leave of the texture's other subresources and planes. a target cleared or
+       // discarded before has its note
+-      for (auto *tex : targets_)
+-        NoteUse(tex, false);
+       Overlap(render);
+ 
+       dirty_state_.set(DirtyState::VertexBuffer, DirtyState::GraphicsRootArguments, DirtyState::GraphicsRootSignature);

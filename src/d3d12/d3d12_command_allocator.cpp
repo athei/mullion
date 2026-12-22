@@ -225,14 +225,22 @@ DiscardPasses(MTLD3D12Device *device, EncoderData *Root) {
   }
 }
 
+static void
+DiscardList(MTLD3D12Device *device, ListRoot &list) {
+  DiscardPasses(device, &list);
+  for (auto &use : list.first_uses)
+    DiscardPasses(device, &use.zeros);
+  list.first_uses.clear();
+}
+
 void
 MTLD3D12CommandAllocatorImpl::Discard(EncoderData *Root) {
-  DiscardPasses(device_, Root);
+  DiscardList(device_, static_cast<ListRoot &>(*Root));
 }
 
 struct MTLD3D12CommandAllocatorImpl::Retired {
   MTLD3D12Device *device;
-  std::deque<EncoderData> lists;
+  std::deque<ListRoot> lists;
   std::vector<RecordingArena::Run> commands, arguments;
   std::deque<std::vector<char>> spill;
   std::unique_ptr<GPURecording> records;
@@ -247,7 +255,7 @@ struct MTLD3D12CommandAllocatorImpl::Retired {
 
   ~Retired() {
     for (auto &list : lists)
-      DiscardPasses(device, &list);
+      DiscardList(device, list);
     for (auto &run : commands)
       device->recording.commands.Release(run);
     for (auto &run : arguments)

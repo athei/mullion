@@ -1,0 +1,12 @@
+# the mark stays after the lists that took it
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -1698,7 +1698,7 @@ public:
+           if (gate_->Cancelled())
+             return zeros;
+         }
+-        if (use.texture->needs_zero.exchange(false, std::memory_order_acq_rel) && use.zeros.next)
++        if (use.texture->needs_zero.load(std::memory_order_acquire) && use.zeros.next)
+           zeros.emplace_back(&use.zeros, i);
+       }
+     }

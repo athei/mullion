@@ -1,0 +1,32 @@
+# the list recorded first zeroes the texture, whenever it runs
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -3704,6 +3704,7 @@ public:
+     auto &use = uses.emplace_back(FirstUse{tex});
+     if (!replaces)
+       use.zeros.next = ZeroPasses(tex);
++    tex->needs_zero.store(false, std::memory_order_release);
+   }
+ 
+   // passes that clear all of a texture to zero, linked to each other and not to the list's
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -1723,7 +1723,7 @@ public:
+       if (!recorded[i].entry)
+         continue;
+       for (auto &use : static_cast<ListRoot *>(recorded[i].entry)->first_uses) {
+-        if (!use.texture->needs_zero.load(std::memory_order_acquire))
++        if (!use.zeros.next)
+           continue;
+         // another queue's lists may come first, by a Wait: they are committed once its gate opens. this holds no lock,
+         // and only this thread changes the queue's gate
+@@ -1733,8 +1733,7 @@ public:
+           if (gate_->Cancelled())
+             return zeros;
+         }
+-        if (use.texture->needs_zero.exchange(false, std::memory_order_acq_rel) && use.zeros.next)
+-          zeros.emplace_back(&use.zeros, i);
++        zeros.emplace_back(&use.zeros, i);
+       }
+     }
+     return zeros;

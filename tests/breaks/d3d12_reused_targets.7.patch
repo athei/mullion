@@ -1,0 +1,12 @@
+# a write of one subresource counts as one of all
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -3689,7 +3689,7 @@ public:
+ 
+   static bool
+   SingleSubresource(const Texture *tex) {
+-    return tex->miplevelCount() == 1 && tex->arrayLength() == 1 && tex->depth() == 1;
++    return tex->miplevelCount();
+   }
+ 
+   // notes the list's first use of a texture that may have reused memory (FirstUse). `replaces`: it leaves nothing of

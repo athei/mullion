@@ -1,0 +1,12 @@
+# a barrier to a state shaders read notes nothing
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -3809,7 +3809,7 @@ public:
+                              D3D12_RESOURCE_STATE_COPY_DEST | D3D12_RESOURCE_STATE_RESOLVE_DEST;
+       if (auto *res = static_cast<MTLD3D12Resource *>(barrier.Transition.pResource);
+           res && res->texture && (!after || (after & ~noted)))
+-        NoteUse(res->texture.ptr(), false);
++        (void)res;
+       if (scope >= Scope::All)
+         continue;
+       bool pixel_only = after && !(after & ~pixels);

@@ -1,0 +1,12 @@
+# a resolve leaves its target to be zeroed after it
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -5600,8 +5600,6 @@ public:
+     }
+     // the source first: a decompression in place, of one texture as both, writes nothing
+     NoteUse(static_cast<MTLD3D12Resource *>(pSrcResource)->texture.ptr(), false);
+-    if (auto *written = static_cast<MTLD3D12Resource *>(pDstResource)->texture.ptr())
+-      NoteUse(written, ReplacesAll(written, DstX, DstY, pSrcResource, SrcSubresource, pSrcRect, ResolveMode));
+     PredicatedPasses predicated(this);
+     if (ResolveMode == D3D12_RESOLVE_MODE_ENCODE_SAMPLER_FEEDBACK ||
+         ResolveMode == D3D12_RESOLVE_MODE_DECODE_SAMPLER_FEEDBACK) {

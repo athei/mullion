@@ -350,6 +350,12 @@ class MTLD3D12CommandQueueImpl : public MTLD3D12Pageable<MTLD3D12CommandQueue, I
       return closed || event;
     }
 
+    bool
+    Cancelled() {
+      std::lock_guard<mullion::mutex> lock(mutex);
+      return cancelled;
+    }
+
     template <typename Wait>
     void
     Install(Wait &&wait) {
@@ -1739,11 +1745,39 @@ public:
     Trace("ExecuteCommandLists returns");
   }
 
+  // takes the marks of the reused textures the lists use (FirstUse), in the order the lists run in. returns the passes
+  // that zero what the first list to use it does not replace, each with that list's index
+  std::vector<std::pair<EncoderData *, size_t>>
+  TakeZeros(const Execute &recorded) {
+    std::vector<std::pair<EncoderData *, size_t>> zeros;
+    bool waited = false;
+    for (size_t i = 0; i < recorded.size(); i++) {
+      if (!recorded[i].entry)
+        continue;
+      for (auto &use : static_cast<ListRoot *>(recorded[i].entry)->first_uses) {
+        if (!use.texture->needs_zero.load(std::memory_order_acquire))
+          continue;
+        // another queue's lists may come first, by a Wait: they are committed once its gate opens. this holds no lock,
+        // and only this thread changes the queue's gate
+        if (!std::exchange(waited, true)) {
+          wait_while(gate_->closed, true);
+          // the lists never run, so others may be the first
+          if (gate_->Cancelled())
+            return zeros;
+        }
+        if (use.texture->needs_zero.exchange(false, std::memory_order_acq_rel) && use.zeros.next)
+          zeros.emplace_back(&use.zeros, i);
+      }
+    }
+    return zeros;
+  }
+
   void
   Commit(Execute &recorded) {
     // "calling ExecuteCommandLists twice in succession ... guarantees that the first workload (A) finishes before the
     // second workload (B)": the call's first pass waits for all before it
     order_next_ = true;
+    auto zeros = TakeZeros(recorded);
     auto scope = StartCommitting();
     // the lists' allocators stay, and count the lists as pending, until the last command buffer of theirs completes
     struct Keeps {
@@ -2167,6 +2201,14 @@ public:
         }
       }
     };
+    for (auto [passes, list] : zeros)
+      encode(encode, passes, recorded[list].allocator.ptr());
+    // a safeguard: the texture's first use waits for these passes without it. a pass it is a target of shares it with
+    // them (NextSync's group_targets_ and `shared`). any other use is Ordered: it follows a barrier, or is a copy or a
+    // resolve, as only draws, dispatches and clears without a barrier before them are Independent. a texture made in
+    // COMMON, a read state or for unordered access needs no barrier, and is not marked
+    if (!zeros.empty())
+      order_next_ = true;
     // lists whose every pass encodes on any thread, as many as follow each other: their passes, and what they cost.
     // not with what keeps state of a slot's own (profiles, GPU records, encoder counts)
     std::vector<std::pair<EncoderData *, uint64_t>> passes;

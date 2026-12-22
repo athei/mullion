@@ -1,0 +1,11 @@
+# a queue takes the mark ahead of the queue it waits for
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -1693,7 +1693,6 @@ public:
+         // another queue's lists may come first, by a Wait: they are committed once its gate opens. this holds no lock,
+         // and only this thread changes the queue's gate
+         if (!std::exchange(waited, true)) {
+-          wait_while(gate_->closed, true);
+           // the lists never run, so others may be the first
+           if (gate_->Cancelled())
+             return zeros;

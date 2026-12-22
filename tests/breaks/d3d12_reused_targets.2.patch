@@ -1,0 +1,12 @@
+# the last list of a call that uses a target takes the mark
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -1719,7 +1719,7 @@ public:
+   TakeZeros(const Execute &recorded) {
+     std::vector<std::pair<EncoderData *, size_t>> zeros;
+     bool waited = false;
+-    for (size_t i = 0; i < recorded.size(); i++) {
++    for (size_t i = recorded.size(); i--;) {
+       if (!recorded[i].entry)
+         continue;
+       for (auto &use : static_cast<ListRoot *>(recorded[i].entry)->first_uses) {

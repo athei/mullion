@@ -152,6 +152,20 @@ constexpr unsigned kIndirectDrawsInPlace = 24;
 // the words of IndirectRenderCommandData::most: five numbers of the commands and how many commands there were
 constexpr unsigned kMostWords = 6;
 
+// the first use a list makes of a texture marked Texture::needs_zero. lists run in the order they are submitted in, not
+// the one they are recorded in, so recording leaves the mark: the queue takes it for the first list to run that has a
+// note of the texture, and runs `zeros` before that list (MTLD3D12CommandQueue's Commit). there are none where the
+// use replaces all of the texture. the note keeps the texture until the allocator's Reset
+struct FirstUse {
+  Rc<Texture> texture;
+  EncoderData zeros{EncoderType::Null};
+};
+
+// what a list's passes follow
+struct ListRoot : EncoderData {
+  std::vector<FirstUse> first_uses;
+};
+
 struct GPURecording;
 struct GPUListRecords;
 struct GPURecordChecks;
@@ -237,7 +251,7 @@ public:
 private:
 
   // a list keeps its root's address until the queue has committed it, while later lists add roots
-  std::deque<EncoderData> encoder_lists_;
+  std::deque<ListRoot> encoder_lists_;
 
   // ExecuteIndirect's indirect command buffers: those the lists use, then, once the allocator is reset, a pool to take
   // them from again. a game can run thousands each frame, and Metal makes each slowly (AcquireICB). what the pool
@@ -400,7 +414,7 @@ public:
   StartRecord(EncoderData **pStartEncoder) {
     if (encoder_last)
       return FAIL(E_INVALIDARG);
-    *pStartEncoder = encoder_last = &encoder_lists_.emplace_back(EncoderType::Null, nullptr);
+    *pStartEncoder = encoder_last = &encoder_lists_.emplace_back(EncoderData{EncoderType::Null});
     // a list's start orders nothing: the lists of one ExecuteCommandLists may overlap, each call's work follows all of
     // the call before (MTLD3D12CommandQueue's Commit), and a list ends with what orders the next where it must (Close)
     encoder_last->overlap = PassOverlap::Independent;

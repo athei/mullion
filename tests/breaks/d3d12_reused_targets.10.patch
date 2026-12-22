@@ -1,0 +1,12 @@
+# an enhanced barrier notes nothing
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -6766,7 +6766,7 @@ public:
+         for (auto &barrier : std::span(group.pTextureBarriers, group.NumBarriers))
+           if (auto *resource = static_cast<MTLD3D12Resource *>(barrier.pResource);
+               resource && resource->texture && !UsesAreNoted(barrier.LayoutAfter))
+-            NoteUse(resource->texture.ptr(), false);
++            (void)resource;
+     OrderEnhancedBarriers(NumBarrierGroups, pBarrierGroups);
+     // as ResourceBarrier moves a writable multisample texture's contents; one that becomes a render target from
+     // UNDEFINED, or discarded, has none (Enhanced Barriers, D3D12_TEXTURE_BARRIER_FLAG_DISCARD)

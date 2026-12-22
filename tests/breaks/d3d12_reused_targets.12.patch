@@ -1,0 +1,12 @@
+# a resolve of a rectangle counts as one of all
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -5572,7 +5572,7 @@ public:
+     const UINT mip = SrcSubresource % read->miplevelCount();
+     const LONG width = pSrcRect ? pSrcRect->right - pSrcRect->left : std::max(read->width() >> mip, 1u);
+     const LONG height = pSrcRect ? pSrcRect->bottom - pSrcRect->top : std::max(read->height() >> mip, 1u);
+-    return width >= LONG(written->width()) && height >= LONG(written->height());
++    return width && height;
+   }
+ 
+   // `from_planes`: a writable multisample source's planes may be newer than its samples, as they are outside a render

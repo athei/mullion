@@ -1,0 +1,12 @@
+# a copy a predicate may skip counts as made
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -3306,7 +3306,7 @@ public:
+     if (!pDst || !pSrc || (pDst == pSrc))
+       return;
+     NoteUse(pSrc->texture.ptr(), false);
+-    NoteUse(pDst->texture.ptr(), !predication_region_);
++    NoteUse(pDst->texture.ptr(), true);
+ 
+     auto DstDesc = pDst->GetDesc();
+     auto SrcDesc = pSrc->GetDesc();
