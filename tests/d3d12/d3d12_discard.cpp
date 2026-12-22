@@ -5,9 +5,10 @@
 // (D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_DISCARD, D3D12_RENDER_PASS_ENDING_ACCESS_TYPE_DISCARD, and a resolve whose
 // source need not be preserved, PreserveResolveSource). the cases: two 4x targets drawn in one pass, one resolved and
 // discarded, the other resolved after and again in a later list; a target discarded, cleared and half drawn; one
-// discarded with a rectangle and half drawn; one discarded and drawn whole; one discarded while its pass draws, then
-// drawn again; a render pass resolving its 4x target without preserving it; one beginning with a discard and drawing
-// the whole target. every texel read is the one the case wrote; a discarded texel nothing wrote after is not read.
+// discarded after a copy, copied to and half drawn; one discarded with a rectangle and half drawn; one discarded and
+// drawn whole; one discarded while its pass draws, then drawn again; a render pass resolving its 4x target without
+// preserving it; one beginning with a discard and drawing the whole target. every texel read is the one the case wrote;
+// a discarded texel nothing wrote after is not read.
 // https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12graphicscommandlist-discardresource
 #include "d3d12_test.hpp"
 #include <d3d12.h>
@@ -212,6 +213,26 @@ main(int argc, char **argv) {
     list->DiscardResource(t.Get(), nullptr);
     list->ClearRenderTargetView(h, blue, 0, nullptr);
     list->OMSetRenderTargets(1, &h, FALSE, nullptr);
+    draw(one.Get(), green, 0, size / 2);
+    CHECK(result(t.Get()));
+    check(texels, packed(green), 0, size / 2);
+    check(texels, packed(blue), size / 2, size);
+  }
+  {
+    step("discarded between two copies, the second of the whole texture, then half drawn");
+    D3D12_CPU_DESCRIPTOR_HANDLE h, from;
+    auto t = filled(h), source = filled(from), other = texture(1, nullptr, D3D12_RESOURCE_STATE_COPY_DEST);
+    CHECK(begin());
+    // set before the copies: the first pipeline, or other targets, after them would end their pass
+    list->SetPipelineState(one.Get());
+    list->OMSetRenderTargets(1, &h, FALSE, nullptr);
+    list->ClearRenderTargetView(from, blue, 0, nullptr);
+    transition(list.Get(), source.Get(), rt, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    list->CopyResource(other.Get(), source.Get());
+    list->DiscardResource(t.Get(), nullptr);
+    transition(list.Get(), t.Get(), rt, D3D12_RESOURCE_STATE_COPY_DEST);
+    list->CopyResource(t.Get(), source.Get());
+    transition(list.Get(), t.Get(), D3D12_RESOURCE_STATE_COPY_DEST, rt);
     draw(one.Get(), green, 0, size / 2);
     CHECK(result(t.Get()));
     check(texels, packed(green), 0, size / 2);
