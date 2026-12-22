@@ -6,6 +6,7 @@
 #include "nvngx_parameter.hpp"
 #include "../d3d11/d3d11_interfaces.hpp"
 #include "../dxgi/dxgi_interfaces.h"
+#include "../winemetal/Metal.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -306,11 +307,23 @@ NVNGX_DLSS_GetOptimalSettingsCallback(NVNGXParameter *params) {
   return NVNGX_RESULT_OK;
 }
 
+// what MetalFX's temporal scaler takes for each output pixel, whatever its formats and options: 60 bytes on an M5 Max
+// and 30 on an M6 (macOS 27.3). both GPUs are of the family Apple10, so their names tell them apart. an M5 and an M5 Pro
+// were not measured and are taken to be as an M5 Max, every other GPU as an M6
+static unsigned int
+ScalerOutputBytes() {
+  static const unsigned int bytes = [] {
+    auto devices = WMT::CopyAllDevices();
+    return devices.count() && devices.object(0).name().getUTF8String().starts_with("Apple M5") ? 60u : 30u;
+  }();
+  return bytes;
+}
+
 // the memory DLSS takes for a feature of the parameters' sizes, MetalFX's temporal scaler's: 23 bytes for each render
-// pixel and 30 for each output pixel, within 1% of what the device's allocated size grows by when one is made, at 540p
-// to 2160p (an M6, macOS 27.3; d3d12_ngx_stats). CreateFeature takes the render size as Width and Height and the
-// output's as OutWidth and OutHeight, which the optimal settings callback writes the other way round: the smaller is
-// the render size. without the sizes there is no feature to count
+// pixel and ScalerOutputBytes for each output pixel, within 2% of what the device's allocated size grows by when one is
+// made, at 540p to 2160p (d3d12_ngx_stats). CreateFeature takes the render size as Width and Height and the output's as
+// OutWidth and OutHeight, which the optimal settings callback writes the other way round: the smaller is the render
+// size. without the sizes there is no feature to count
 inline static NVNGX_RESULT
 NVNGX_DLSS_GetStatsCallback(NVNGXParameter *params) {
   unsigned int width = 0, height = 0, out_width = 0, out_height = 0;
@@ -320,7 +333,7 @@ NVNGX_DLSS_GetStatsCallback(NVNGXParameter *params) {
       params->Get(NVNGX_Parameter_OutWidth, &out_width) == NVNGX_RESULT_OK &&
       params->Get(NVNGX_Parameter_OutHeight, &out_height) == NVNGX_RESULT_OK) {
     unsigned long long a = 1ull * width * height, b = 1ull * out_width * out_height;
-    bytes = a < b ? 23 * a + 30 * b : 30 * a + 23 * b;
+    bytes = 23 * std::min(a, b) + ScalerOutputBytes() * std::max(a, b);
   }
   params->Set("SizeInBytes", bytes);
   return NVNGX_RESULT_OK;
