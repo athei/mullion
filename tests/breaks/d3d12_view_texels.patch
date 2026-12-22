@@ -1,0 +1,15 @@
+# a vertex or pixel shader has no table of the reserved buffers' tiles, which Metal's API validation refuses
+# validate
+# family native
+# family native-metal3
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -2642,7 +2642,7 @@
+       wmtcmd_render_setbuffer bindings[std::size(stages)];
+       KeepSparseMappings(inflight, sparse_mappings);
+       // Metal 4 binds the vertex and fragment stages' buffers together
+-      for (unsigned i = Metal4; i < std::size(stages); i++) {
++      for (unsigned i = 2; i < std::size(stages); i++) {
+         auto &op = bindings[i];
+         op = {.type = stages[i], .buffer = sparse_mappings, .index = kSparseBufferArgumentIndex};
+         tail->set(&op);

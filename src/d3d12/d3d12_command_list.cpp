@@ -6813,7 +6813,6 @@ public:
   BeginRays(const RayPipeline &Rays) {
     if (!allocator_->encoder_current || allocator_->encoder_current->type != EncoderType::Compute)
       StartComputePass();
-    static_cast<ComputeEncoderData *>(allocator_->encoder_current)->rays = true;
     if (device_->NamesPasses())
       device_->NamePass(allocator_->encoder_current, state_object_->name, Rays.pipeline);
     auto &pso = allocator_->EncodeComputeCommand<wmtcmd_compute_setpso>();
