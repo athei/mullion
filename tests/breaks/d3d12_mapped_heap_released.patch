@@ -1,0 +1,22 @@
+# a mapped tile that is mapped again stays at the memory it had, also where that heap was released
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -1523,6 +1523,7 @@ public:
+         auto op = tiling.place(tile);
+         op.mode = range_flag == D3D12_TILE_RANGE_FLAG_NULL ? WMTSparseMappingModeUnmap : WMTSparseMappingModeMap;
+         op.heap_tile = range_flag == D3D12_TILE_RANGE_FLAG_REUSE_SINGLE_TILE ? range_offset : range_offset + range_tile;
++        const bool stays = tiling.texture && mapped[tile] && op.mode == WMTSparseMappingModeMap;
+         if (tiling.texture) {
+           mapped[tile] = op.mode == WMTSparseMappingModeMap;
+           // engines name every resident tile again each frame: one at the memory it was at keeps its contents
+@@ -1533,7 +1534,9 @@ public:
+             changed.push_back(tile);
+         }
+         auto *last = operations.empty() ? nullptr : &operations.back();
+-        if (last && last->mode == op.mode && last->level == op.level && last->slice == op.slice &&
++        if (stays)
++          ;
++        else if (last && last->mode == op.mode && last->level == op.level && last->slice == op.slice &&
+             last->origin.y == op.origin.y && last->origin.z == op.origin.z &&
+             last->origin.x + last->size.width == op.origin.x &&
+             (op.mode == WMTSparseMappingModeUnmap || last->heap_tile + last->size.width == op.heap_tile))
