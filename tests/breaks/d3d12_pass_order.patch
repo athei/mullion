@@ -1,0 +1,13 @@
+# a pass does not wait for one of an earlier list that drew to its target
+# family native
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -264,7 +264,7 @@
+         sync.pixels[sync.pixel_count++] = group_fences_[group_half_ * kGroupPasses + i];
+     else
+       for (unsigned i = 0; i < inherited_count_; i++)
+-        if (SharesTarget(group_passes_[i], pass))
++        if (false && SharesTarget(group_passes_[i], pass))
+           sync.pixels[sync.pixel_count++] = group_fences_[group_half_ * kGroupPasses + i];
+     group_passes_[group_count_] = pass;
+     sync.update = group_fences_[group_half_ * kGroupPasses + group_count_++];
