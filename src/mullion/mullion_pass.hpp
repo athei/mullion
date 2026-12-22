@@ -212,6 +212,7 @@ struct RenderEncoderData : EncoderData {
   // a pixel in size: one that is 16384 by 16384 costs the GPU most of a millisecond. a draw that rasterizes begins
   // another
   bool rasterless = false;
+  bool color_attachment_mapping = false; // as WMTRenderPassInfo's
   std::vector<DrawAutoArgumentsMarshal> draw_auto_marshal_tasks;
   std::vector<GSDispatchArgumentsMarshal> gs_arg_marshal_tasks;
   std::vector<TSDispatchArgumentsMarshal> ts_arg_marshal_tasks;

@@ -1671,6 +1671,8 @@ InitializeRenderPipelineInfo(WMTRenderPipelineInfo &info) {
 
   info.vertex_function = NULL_OBJECT_HANDLE;
   info.fragment_function = NULL_OBJECT_HANDLE;
+  info.vertex_library = NULL_OBJECT_HANDLE;
+  info.fragment_library = NULL_OBJECT_HANDLE;
   info.immutable_vertex_buffers = 0;
   info.immutable_fragment_buffers = 0;
   info.keep_for_binary_archive = false;
@@ -1678,6 +1680,7 @@ InitializeRenderPipelineInfo(WMTRenderPipelineInfo &info) {
   info.num_binary_archives_for_lookup = 0;
   info.fail_on_binary_archive_miss = false;
   info.support_indirect_command_buffers = false;
+  info.inherit_color_attachment_mapping = false;
 }
 
 inline void
@@ -1717,6 +1720,9 @@ InitializeMeshRenderPipelineInfo(WMTMeshRenderPipelineInfo &info) {
   info.object_function = NULL_OBJECT_HANDLE;
   info.mesh_function = NULL_OBJECT_HANDLE;
   info.fragment_function = NULL_OBJECT_HANDLE;
+  info.object_library = NULL_OBJECT_HANDLE;
+  info.mesh_library = NULL_OBJECT_HANDLE;
+  info.fragment_library = NULL_OBJECT_HANDLE;
   info.immutable_object_buffers = 0;
   info.immutable_mesh_buffers = 0;
   info.immutable_fragment_buffers = 0;
@@ -1728,6 +1734,7 @@ InitializeMeshRenderPipelineInfo(WMTMeshRenderPipelineInfo &info) {
   info.num_binary_archives_for_lookup = 0;
   info.fail_on_binary_archive_miss = false;
   info.support_indirect_command_buffers = false;
+  info.inherit_color_attachment_mapping = false;
 }
 
 inline void
