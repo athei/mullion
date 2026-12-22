@@ -1,0 +1,15 @@
+# all ones in a sum are taken for the address of no texel
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -236,6 +236,9 @@
+     }
+     Value *A, *B;
+     ConstantInt *At;
++    if (match(V, m_Select(m_Value(), m_AllOnes(), m_Value(A))) ||
++        match(V, m_Select(m_Value(), m_Value(A), m_AllOnes())))
++      return Component(A, I);
+     if (match(V, m_InsertElt(m_Value(A), m_Value(B), m_ConstantInt(At))))
+       return At->equalsInt(I) ? Scalar(B) : Component(A, I);
+     if (auto *Shuffle = dyn_cast<ShuffleVectorInst>(V)) {

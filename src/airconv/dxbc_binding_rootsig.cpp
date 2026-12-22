@@ -308,16 +308,16 @@ public:
         },
         air::to_air_scaler_type(UAV.scaler_type)
     );
-    // a store without a sample overwrites plane zero. even write-only shaders need the texture fence between
-    // these stores or the earlier value can survive (d3d12_sm67).
+    // a store without a sample overwrites plane zero of a multisample UAV, so stores to it are followed as any other
+    // texture's (d3d12_sm67)
     auto MemoryAccess = Texture::access_read;
     if (UAV.written)
-      MemoryAccess = UAV.read || Planes ? Texture::acesss_readwrite : Texture::access_write;
+      MemoryAccess = UAV.fenced() ? Texture::acesss_readwrite : Texture::access_write;
     auto [Handle, Metadata, FormatRange] =
         GetTextureDescriptor(Builder, HeapPointer, Index, ResourceKind, UAV.range.lower_bound, DescriptorOffset);
     return TextureDescirptor{
         Handle,  Metadata, UAV.global_coherent, ResourceKind, ResourceKindLogical, MemoryAccess, SampleType,
-        FormatRange, true
+        FormatRange, true, UAV.written && !UAV.read
     };
   }
 
