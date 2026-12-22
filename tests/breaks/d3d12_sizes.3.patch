@@ -1,0 +1,14 @@
+# a 2D texture of more layers than an array has is not refused
+diff --git a/src/d3d12/d3d12_texture.cpp b/src/d3d12/d3d12_texture.cpp
+index 9082c944..291a1161 100644
+--- a/src/d3d12/d3d12_texture.cpp
++++ b/src/d3d12/d3d12_texture.cpp
+@@ -196,7 +196,7 @@ PopulateWMTTextureInfo(
+                                                                               : D3D12_REQ_TEXTURE3D_U_V_OR_W_DIMENSION;
+   // an array's layers have a limit of their own. a cube map is a 2D array here, its faces count as layers
+   const UINT depth_limit = Desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE1D   ? D3D12_REQ_TEXTURE1D_ARRAY_AXIS_DIMENSION
+-                           : Desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D ? D3D12_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION
++                           : Desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D ? UINT16_MAX
+                                                                                   : D3D12_REQ_TEXTURE3D_U_V_OR_W_DIMENSION;
+   if (Desc.Width > limit || Desc.Height > limit || Desc.DepthOrArraySize > depth_limit)
+     return FAIL(E_INVALIDARG);

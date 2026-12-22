@@ -190,6 +190,17 @@ PopulateWMTTextureInfo(
   if ((Desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) && (Desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL))
     return FAIL(E_INVALIDARG);
 
+  // the most texels a texture has in each direction ("Hardware Feature Levels", maximum texture dimension)
+  const UINT64 limit = Desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE1D   ? D3D12_REQ_TEXTURE1D_U_DIMENSION
+                       : Desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D ? D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION
+                                                                              : D3D12_REQ_TEXTURE3D_U_V_OR_W_DIMENSION;
+  // an array's layers have a limit of their own. a cube map is a 2D array here, its faces count as layers
+  const UINT depth_limit = Desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE1D   ? D3D12_REQ_TEXTURE1D_ARRAY_AXIS_DIMENSION
+                           : Desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D ? D3D12_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION
+                                                                                  : D3D12_REQ_TEXTURE3D_U_V_OR_W_DIMENSION;
+  if (Desc.Width > limit || Desc.Height > limit || Desc.DepthOrArraySize > depth_limit)
+    return FAIL(E_INVALIDARG);
+
   if (Format.Flag & MTL_DXGI_FORMAT_VIDEO_PLANAR) {
     if (Desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || !Desc.Width || !Desc.Height || !Desc.DepthOrArraySize ||
         ((Desc.Width | Desc.Height) & 1) || Desc.MipLevels != 1 || Desc.SampleDesc.Count != 1 ||
