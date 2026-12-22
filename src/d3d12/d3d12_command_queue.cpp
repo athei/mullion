@@ -853,6 +853,8 @@ class MTLD3D12CommandQueueImpl : public MTLD3D12Pageable<MTLD3D12CommandQueue, I
           ERR(line);
         else
           TRACE_IN(Gpu, line);
+        // its record of completing has the status of before. ahead of the removal, which dumps the records
+        FLIGHT_IN(Gpu, "queue %p: command buffer %llu fails after its work, status %llu", this, seq, uint64_t(status));
         device_->LoseDevice();
       }
       return true;
@@ -1288,14 +1290,8 @@ private:
       auto completed = profile_ ? diag::Now() : 0;
       Watched(0);
       Trace("command buffer ", internal_seq, " completed");
-      FLIGHT_HEAVY(Gpu, "queue %p: command buffer %llu completes, status %llu", this, internal_seq,
-             uint64_t(inflight.cmdbuf.status()));
-      device_->CheckAtomicLocks();
-      if (inflight.target_clears && inflight.target_clears.signaledValue() == UINT64_MAX)
-        device_->LoseDevice();
-      if (record_totals_)
-        CompareGPURecords(inflight.records, record_totals_);
-      // GetDeviceRemovedReason must not consume the feedback count between observing a pending buffer and listing it.
+      // read once, for the record and the report below. GetDeviceRemovedReason must not consume the feedback count
+      // between observing a pending buffer and listing it.
       WMTCommandBufferStatus status;
       {
         std::lock_guard lock(feedback_mutex_);
@@ -1303,6 +1299,12 @@ private:
         if (status <= WMTCommandBufferStatusScheduled)
           unsettled_.emplace_back(inflight.cmdbuf, internal_seq);
       }
+      FLIGHT_HEAVY(Gpu, "queue %p: command buffer %llu completes, status %llu", this, internal_seq, uint64_t(status));
+      device_->CheckAtomicLocks();
+      if (inflight.target_clears && inflight.target_clears.signaledValue() == UINT64_MAX)
+        device_->LoseDevice();
+      if (record_totals_)
+        CompareGPURecords(inflight.records, record_totals_);
       if (status == WMTCommandBufferStatusError) {
         // the first says why; Metal fails what follows a fault of the process's too. MULLION_TRACE_GPU has them all:
         // one Metal calls an innocent victim of a GPU recovery leaves the one at fault to another command buffer

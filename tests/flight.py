@@ -4,8 +4,8 @@ writes, in order ('== <reason>' sections), and that each holds the records of wh
 lines), in time order. a run that fails nothing writes no dump.
 
 removed: a removed device dumps, and so does the exit after it; the first holds the list's execution, the Signal of the
-program's fence to 1, its command buffer's completion (Metal's MTLCommandBufferStatusCompleted, 4) and the removal
-with DXGI_ERROR_DEVICE_REMOVED (0x887a0005, winerror.h).
+program's fence to 1, its command buffer's completion (Metal's MTLCommandBufferStatusCompleted, 4, or Committed, 2, where
+Metal 4's feedback comes after the GPU's work) and the removal with DXGI_ERROR_DEVICE_REMOVED (0x887a0005, winerror.h).
 exception: the first access violation dumps, its heading naming the module of its address (kernelbase's RaiseException),
 the second does not; the exit's dump holds both.
 unhoused: an access violation in code no module holds (a page the program allocated): the dump's heading names the
@@ -36,6 +36,7 @@ from pathlib import Path
 
 import run
 
+COMMITTED = 2
 COMPLETED = 4
 REMOVED = 0x887A0005
 # far past any ring of a thread's last frames, which holds thousands of records
@@ -82,7 +83,7 @@ def judge(mode, facts, dump):
     if mode == "removed":
         (queue, fence, signals), = facts["signal"]
         for pattern in ["ExecuteCommandLists of 1$", f"Signal of fence {fence} to {signals}$",
-                        f"completes, status {COMPLETED}$", f"is removed: {REMOVED:#x}$"]:
+                        f"completes, status ({COMMITTED}|{COMPLETED})$", f"is removed: {REMOVED:#x}$"]:
             if not any(re.search(pattern, text) for text in first):
                 wrong.append(f"the first dump has no record matching '{pattern}'")
         order = [next((i for i, text in enumerate(first) if re.search(p, text)), -1)
