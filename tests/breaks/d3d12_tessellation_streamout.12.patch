@@ -1,12 +1,14 @@
 # a pipeline with stream output after a tessellator rasterizes nothing
 --- a/src/d3d12/d3d12_pipeline_graphics.cpp
 +++ b/src/d3d12/d3d12_pipeline_graphics.cpp
-@@ -2126,7 +2126,7 @@
-         so_data.next = &clip_data;
+@@ -2297,8 +2297,8 @@
          pso_tess.next = &so_data;
        }
--      bool rasterized = !positionless && (!stream_output || so_data.rasterized_stream != ~0u);
-+      bool rasterized = !positionless && !stream_output;
        auto mesh_info = MeshInfo(info, *root);
-       mesh_info.fragment_function = rasterized ? ps_func.handle : obj_handle_t{};
-       mesh_info.rasterization_enabled = rasterized;
+-      mesh_info.fragment_function = rasterless ? obj_handle_t{} : ps_func.handle;
+-      mesh_info.rasterization_enabled = !rasterless;
++      mesh_info.fragment_function = rasterless || stream_output ? obj_handle_t{} : ps_func.handle;
++      mesh_info.rasterization_enabled = !rasterless && !stream_output;
+       // the vertex and hull stages run 32 threads per object threadgroup, the domain stage 32 per mesh threadgroup
+       mesh_info.mesh_tgsize_is_multiple_of_sgwidth = true;
+       mesh_info.object_tgsize_is_multiple_of_sgwidth = true;

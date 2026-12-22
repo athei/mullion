@@ -1,12 +1,12 @@
 # a fence object takes its shared event to have a value only once the event is past it
---- a/src/d3d12/d3d12_fence.cpp
-+++ b/src/d3d12/d3d12_fence.cpp
-@@ -91,7 +91,7 @@
+--- a/src/mullion/mullion_fence.hpp
++++ b/src/mullion/mullion_fence.hpp
+@@ -374,7 +374,7 @@
+ 
    bool
    CheckOrWatch(uint64_t expected) override {
-     auto signaled = event.signaledValue();
--    if (expected <= signaled)
-+    if (expected < signaled)
+-    if (expected <= Current())
++    if (expected < Current())
        return true;
-     std::erase_if(notified, [&](uint64_t notifying) { return notifying <= signaled; });
-     if (!notified.insert(expected).second)
+     auto &watcher = Watcher::Get();
+     if (!watch)
