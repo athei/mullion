@@ -300,6 +300,25 @@ flight_exception_reason(char *reason, size_t size, const void *address, const ui
   }
 }
 
+// whether the caller runs on a stack of its thread's: its own or, in an x86_64 process on ARM64, the emulator's, which
+// a fault in the emulator's own code is raised on. Wine raises a trap in the host code of a unix call on the stack that
+// call has, and every system call begins at the top of that stack again: one made there writes over its caller's frames
+static BOOL
+on_thread_stack(void) {
+  ULONG_PTR low, high, here = (ULONG_PTR)&low;
+#if defined(__arm64ec__)
+  // CHPE_V2_CPU_AREA_INFO, TEB.ChpeV2CpuAreaInfo (Wine's winternl.h), which mingw lacks
+  const struct {
+    BOOLEAN in_simulation, in_syscall_callback;
+    ULONG64 emulator_stack_base, emulator_stack_limit;
+  } *area = *(void **)((char *)NtCurrentTeb() + 0x1788);
+  if (here >= area->emulator_stack_limit && here < area->emulator_stack_base)
+    return TRUE;
+#endif
+  GetCurrentThreadStackLimits(&low, &high);
+  return here >= low && here < high;
+}
+
 // the exceptions that end a process unless it catches them: the first dumps the records before its handlers run
 static LONG CALLBACK
 flight_exception(EXCEPTION_POINTERS *pointers) {
@@ -307,6 +326,9 @@ flight_exception(EXCEPTION_POINTERS *pointers) {
   EXCEPTION_RECORD *record = pointers->ExceptionRecord;
   // informational and warning codes, such as OutputDebugString's, are not failures
   if ((record->ExceptionCode >> 30) != 3)
+    return EXCEPTION_CONTINUE_SEARCH;
+  // a dump makes system calls, which never came back from there: the process has to end without one
+  if (!on_thread_stack())
     return EXCEPTION_CONTINUE_SEARCH;
   WMTFlightRecord(flight_exception_site, record->ExceptionCode, (uint64_t)(uintptr_t)record->ExceptionAddress,
                   record->NumberParameters > 0 ? record->ExceptionInformation[0] : 0,

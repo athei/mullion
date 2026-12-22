@@ -10,6 +10,8 @@ exception: the first access violation dumps, its heading naming the module of it
 the second does not; the exit's dump holds both.
 unhoused: an access violation in code no module holds (a page the program allocated): the dump's heading names the
 page, the offset in it and the modules of the first return addresses on the stack, the program's own first.
+emulator: an access violation on the stack that the emulator of an x86_64 process on ARM64 runs on dumps, as one in the
+emulator's own code does. for an ARM64X program only, as x86_64.
 quiet: nothing failed: no dump.
 many: more signals than a ring holds: the dump keeps the last of them, consecutive up to the program's last, and
 counts the others overwritten.
@@ -22,6 +24,8 @@ first dump holds the first refusal and the exit's both, each with the level aske
 and its tiled resources tier, as the program read them from D3D12_FEATURE_FEATURE_LEVELS and D3D12_FEATURE_D3D12_OPTIONS.
 unloaded: tests/d3d12/d3d12_flight_unload.cpp frees winemetal.dll and raises an exception its own handler continues
 from: the run ends well and writes no dump, as the DLL's handler left with it.
+host: a trap in the host code of a unix call (a message to a freed Objective-C object, NSZombieEnabled) ends the process
+with a failure, within HOST_SECONDS and without a dump. an ARM64X program runs it as x86_64 too (host_x86_64).
 """
 import argparse
 import re
@@ -35,6 +39,8 @@ COMPLETED = 4
 REMOVED = 0x887A0005
 # far past any ring of a thread's last frames, which holds thousands of records
 SIGNALS = 100_000
+# many times what a process that ends by itself takes: one that spins never ends
+HOST_SECONDS = 60
 
 
 def sections(path):
@@ -59,7 +65,7 @@ def judge(mode, facts, dump):
     if isinstance(got, str):
         return [f"a line that is no record: {got[:120]!r}"]
     want = {"removed": ["a removed device", "exit"], "exception": ["exception", "exit"],
-            "unhoused": ["exception", "exit"], "many": ["a removed device", "exit"],
+            "unhoused": ["exception", "exit"], "emulator": ["exception", "exit"], "many": ["a removed device", "exit"],
             "d3d11": ["exit"], "refused": ["a refused feature level", "exit"], "busy": ["busy"] * int(facts["busy"][0][0]) + ["exit"] if "busy" in facts else []}[mode]
     # an exception's dump names the module of its address, "exception in <module>+<offset>", or its memory
     named = r"^exception in (memory )?[^+ ]+\+0x[0-9a-f]+( .*)?$"
@@ -134,8 +140,13 @@ def main():
     with run.session(args) as (builds, binary, base):
         base = run.as_family(base, args.family)
         exe = next(path for build in builds for path in build.glob("tests/*/d3d12_flight.exe"))
+        native = emulated = [binary, exe]
+        # an ARM64X program is an arm64 one unless it is started as x86_64
+        arm64x = run.machine(exe) == "aarch64"
+        if arm64x:
+            emulated = [binary, "start", "/b", "/wait", "/machine", "amd64", "/unix", exe]
         failed = 0
-        for mode in ("removed", "exception", "unhoused", "quiet", "many", "d3d11", "busy", "refused"):
+        for mode in ("removed", "exception", "unhoused", "quiet", "many", "d3d11", "busy", "refused") + ("emulator",) * arm64x:
             out = (args.out / mode).resolve()
             shutil.rmtree(out, ignore_errors=True)
             out.mkdir(parents=True)
@@ -145,7 +156,8 @@ def main():
                 env["MULLION_FLIGHT"] = "exit"
             if mode == "many":
                 env["FLIGHT_SIGNALS"] = str(SIGNALS)
-            status = run.finish([binary, exe, mode], env, args.seconds, out / "log.txt")
+            command = emulated if mode == "emulator" else native
+            status = run.finish(command + [mode], env, args.seconds, out / "log.txt")
             text = (out / "log.txt").read_text(errors="replace")
             facts = {}
             for kind, rest in re.findall(r"^fact (\w+) ?(.*)$", text, re.M):
@@ -167,6 +179,24 @@ def main():
             wrong.append("a dump, from a handler of a DLL that was freed")
         failed += bool(wrong)
         print(f"unloaded: {'failed' if wrong else 'passed'}", *(f"  {line}" for line in wrong[:8]), sep="\n", flush=True)
+        for name, command in {"host": native, "host_x86_64": emulated}.items() if arm64x else {"host": native}.items():
+            out = (args.out / name).resolve()
+            shutil.rmtree(out, ignore_errors=True)
+            out.mkdir(parents=True)
+            status = run.finish(command + ["host"], dict(base, MULLION_DIAG_PATH=str(out)),
+                                min(args.seconds, HOST_SECONDS), out / "log.txt")
+            text = (out / "log.txt").read_text(errors="replace")
+            wrong = []
+            if not re.search(r"^fact host$", text, re.M) or "took a release" in text:
+                wrong.append("the run did not trap where it should")
+            if status is None:
+                wrong.append("the process did not end")
+            elif not status:
+                wrong.append("the process ended without a failure")
+            if any(out.glob("*.flight")):
+                wrong.append("a dump, from the stack of the unix call")
+            failed += bool(wrong)
+            print(f"{name}: {'failed' if wrong else 'passed'}", *(f"  {line}" for line in wrong), sep="\n", flush=True)
         out = (args.out / "cost").resolve()
         out.mkdir(parents=True, exist_ok=True)
         status = run.finish([binary, exe, "cost"], dict(base), args.seconds, out / "log.txt")

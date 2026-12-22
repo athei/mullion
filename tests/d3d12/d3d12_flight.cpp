@@ -1,4 +1,4 @@
-// the runs tests/flight.py reads the flight recorder's dumps of. argv: <removed|exception|unhoused|quiet|many|d3d11|busy|refused|cost>.
+// the runs tests/flight.py reads the flight recorder's dumps of. argv: <removed|exception|unhoused|quiet|many|d3d11|busy|refused|host|emulator|cost>.
 // each says what it did in 'fact' lines, which the dump must hold in the same order.
 // removed: a list executes, the queue signals a fence and waits for it, and the device is removed
 // (ID3D12Device5::RemoveDevice). exception: two continuable access violations (RaiseException), which a handler of
@@ -6,7 +6,10 @@
 // fence more times than the ring is said to hold, then the device is removed. d3d11: a cleared and flushed context,
 // waited for with an event query. busy: dumps while other threads record without pause, each after a record of the
 // dumping thread's own, whose ring is the oldest. refused: D3D12CreateDevice is asked twice for a feature level above
-// every level, after the program read what the device reaches. cost: how long a record takes.
+// every level, after the program read what the device reaches. host: a Metal object is released once too often, which
+// traps in the host code of a unix call under NSZombieEnabled. emulator: a store to address 0 on the stack that an
+// x86_64 process's emulator runs on, as in the emulator's own code, which a handler of the program's own steps over.
+// cost: how long a record takes.
 #include "d3d12_test.hpp"
 #include <d3d11.h>
 #include <algorithm>
@@ -30,6 +33,26 @@ step_over(EXCEPTION_POINTERS *pointers) {
     return EXCEPTION_CONTINUE_SEARCH;
   pointers->ContextRecord->Rip += 2;
   return EXCEPTION_CONTINUE_EXECUTION;
+}
+#endif
+
+// `emulator` needs the emulator's stack, which a thread of an x86_64 process on ARM64 has
+#if defined(__arm64ec__)
+static LONG CALLBACK
+step_over_store(EXCEPTION_POINTERS *pointers) {
+  if (pointers->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION)
+    return EXCEPTION_CONTINUE_SEARCH;
+  pointers->ContextRecord->Rip += 4;
+  return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static void
+store_on_emulator_stack() {
+  // TEB.ChpeV2CpuAreaInfo and its EmulatorStackBase (Wine's winternl.h), which mingw lacks. the emulator starts at the
+  // base each time it is entered, so nothing is kept there while native code runs
+  const ULONG64 area = *reinterpret_cast<ULONG64 *>(reinterpret_cast<char *>(NtCurrentTeb()) + 0x1788);
+  const ULONG64 base = *reinterpret_cast<ULONG64 *>(area + 8);
+  asm volatile("mov x19, sp\n mov sp, %0\n str wzr, [%1]\n mov sp, x19" ::"r"(base), "r"(0ull) : "x19", "memory");
 }
 #endif
 
@@ -61,7 +84,8 @@ d3d11() {
 
 int
 main(int argc, char **argv) {
-  if (!expect(argc == 2, "usage: d3d12_flight <removed|exception|unhoused|quiet|many|d3d11|busy|refused|cost>"))
+  if (!expect(argc == 2, "usage: d3d12_flight <removed|exception|unhoused|quiet|many|d3d11|busy|refused|host|emulator|"
+                         "cost>"))
     return verdict();
   std::string mode = argv[1];
   if (mode == "exception") {
@@ -85,6 +109,14 @@ main(int argc, char **argv) {
     AddVectoredExceptionHandler(0, step_over);
     reinterpret_cast<void (*)()>(page)();
     printf("fact unhoused %#llx\n", (unsigned long long)(uintptr_t)page);
+    return verdict();
+  }
+#endif
+#if defined(__arm64ec__)
+  if (mode == "emulator") {
+    AddVectoredExceptionHandler(0, step_over_store);
+    store_on_emulator_stack();
+    printf("fact emulator\n");
     return verdict();
   }
 #endif
@@ -128,6 +160,19 @@ main(int argc, char **argv) {
     for (auto &writer : writers)
       writer.join();
     printf("fact busy %llu\n", (unsigned long long)dumps);
+    return verdict();
+  }
+  if (mode == "host") {
+    auto devices = (uint64_t (*)())GetProcAddress(metal, "WMTCopyAllDevices");
+    auto release = (void (*)(uint64_t))GetProcAddress(metal, "NSObject_release");
+    if (!expect(devices && release, "winemetal.dll has no WMTCopyAllDevices or NSObject_release"))
+      return verdict();
+    const uint64_t array = devices();
+    release(array);
+    printf("fact host\n");
+    fflush(stdout);
+    release(array);
+    expect(false, "the freed array took a release");
     return verdict();
   }
   if (mode == "cost") {

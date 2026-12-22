@@ -239,7 +239,9 @@ thread about 10 ns, and nothing is written while the game runs. A removed device
 command buffer still awaited after ten seconds, a feature level `D3D12CreateDevice` refuses (the record says which
 level the device reaches), or an exception that ends a process unless it is caught writes the records in time order to `~/Library/Logs/Mullion/<executable>.flight`, or to `MULLION_DIAG_PATH` when it is set, and
 Wine's console output names the file. A process that ends after such a dump adds what was recorded since, and
-`MULLION_FLIGHT=exit` writes one at the end of every process, for a failure Mullion does not see.
+`MULLION_FLIGHT=exit` writes one at the end of every process, for a failure Mullion does not see. A trap in the host
+code of a unix call, such as a message to a freed Metal object under `NSZombieEnabled`, ends the process without a
+record: it is raised on the unix call's stack, where a dump cannot run.
 
 **A slow frame** is profiled with `MULLION_DIAG=profile` and `MULLION_DIAG_PATH`, a macOS directory, and read with
 [`tools/mullion-diag`](../tools/mullion-diag): `mullion-diag report <directory>` lists frame times and where their
