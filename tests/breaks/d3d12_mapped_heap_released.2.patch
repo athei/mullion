@@ -1,0 +1,31 @@
+# a buffer's mapped tile that is mapped again stays at the memory it had, also where that heap was released
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -16,6 +16,7 @@
+  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+  */
+ 
++#include <map>
+ #include <deque>
+ #include <variant>
+ #include "util_cpu_fence.hpp"
+@@ -1565,10 +1566,17 @@ public:
+               mirror(queue);
+             return;
+           }
++          static std::map<void *, std::vector<bool>> held;
++          auto &tiles = held[res.ptr()];
+           // a buffer's tiles are its x
+           std::vector<WMTSparseBufferMapping> ranges;
+-          for (auto &op : operations)
+-            ranges.push_back({op.mode, op.origin.x, op.size.width, op.heap_tile});
++          for (auto &op : operations) {
++            tiles.resize(std::max<size_t>(tiles.size(), op.origin.x + op.size.width));
++            const bool stays = op.mode == WMTSparseMappingModeMap && tiles[op.origin.x];
++            std::fill_n(tiles.begin() + op.origin.x, op.size.width, op.mode == WMTSparseMappingModeMap);
++            if (!stays)
++              ranges.push_back({op.mode, op.origin.x, op.size.width, op.heap_tile});
++          }
+           queue.updateMappings(res->buffer->current()->buffer(), false, heap_handle, ranges);
+           settle(queue);
+           device_->UpdateSparseBufferMappings(res->buffer->current(), ranges);

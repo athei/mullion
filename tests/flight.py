@@ -9,7 +9,8 @@ with DXGI_ERROR_DEVICE_REMOVED (0x887a0005, winerror.h).
 exception: the first access violation dumps, its heading naming the module of its address (kernelbase's RaiseException),
 the second does not; the exit's dump holds both.
 unhoused: an access violation in code no module holds (a page the program allocated): the dump's heading names the
-page, the offset in it and the modules of the first return addresses on the stack, the program's own first.
+page, the offset in it and the modules of the first return addresses on the stack, the program's own first. x86_64 code,
+so an ARM64X program runs it as x86_64.
 emulator: an access violation on the stack that the emulator of an x86_64 process on ARM64 runs on dumps, as one in the
 emulator's own code does. for an ARM64X program only, as x86_64.
 quiet: nothing failed: no dump.
@@ -156,7 +157,7 @@ def main():
                 env["MULLION_FLIGHT"] = "exit"
             if mode == "many":
                 env["FLIGHT_SIGNALS"] = str(SIGNALS)
-            command = emulated if mode == "emulator" else native
+            command = emulated if mode in ("unhoused", "emulator") else native
             status = run.finish(command + [mode], env, args.seconds, out / "log.txt")
             text = (out / "log.txt").read_text(errors="replace")
             facts = {}
