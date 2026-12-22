@@ -382,10 +382,9 @@ class MTLD3D12GraphicsCommandListImpl : public MTLD3D12DeviceChild<MTLD3D12Graph
 
   // what orders the passes (EncoderData::overlap): events that order work without a pass of their own (barriers,
   // queries, predication, stream output) so far; the last pass a draw or dispatch began, and how many such events
-  // there had been then; and what render passes drew to since the last ordering point
+  // there had been then
   uint64_t order_serial_ = 0, plain_serial_ = 0;
   const EncoderData *plain_pass_ = nullptr;
-  std::vector<const Texture *> overlap_targets_;
   // borrowed until the next potential reader or the end of recording
   std::unordered_map<const TextureAllocation *, RenderEncoderData *> stores_;
   // an ordering point since the last pass a draw or dispatch began that the vertex stages of draws after it may
@@ -416,25 +415,17 @@ class MTLD3D12GraphicsCommandListImpl : public MTLD3D12DeviceChild<MTLD3D12Graph
 
   // the overlap of a pass a draw or dispatch just began, after the passes before it are in the list
   void
-  Overlap(EncoderData *pass, std::span<const Texture *const> targets) {
-    // a list's first pass with nothing before it follows the last pass of the list before, whose targets it may share
+  Overlap(EncoderData *pass) {
+    // a list's first pass with nothing before it follows the last pass of the list before
     // ("the second command list (D) may begin executing work before all work from the first (C) has finished",
     // ID3D12CommandQueue::ExecuteCommandLists): Close orders it where that pass does not end its list
     bool first = !plain_pass_ && allocator_->encoder_last == entry && !order_serial_;
     bool follows = first || (plain_pass_ && allocator_->encoder_last == plain_pass_ && order_serial_ == plain_serial_);
-    if (!follows)
-      overlap_targets_.clear();
-    bool shared = first || std::ranges::any_of(targets, [&](auto texture) {
-      return texture && std::ranges::find(overlap_targets_, texture) != overlap_targets_.end();
-    });
-    pass->overlap = !follows ? PassOverlap::Ordered : shared ? PassOverlap::Shared : PassOverlap::Independent;
+    pass->overlap = follows ? PassOverlap::Independent : PassOverlap::Ordered;
     // only barriers whose work after them is pixel shading, render targets or depth since the last such pass
     pass->late = !first && !follows && plain_pass_ && allocator_->encoder_last == plain_pass_ && !vertex_order_ &&
                  pass->type == EncoderType::Render;
     vertex_order_ = false;
-    for (auto texture : targets)
-      if (texture)
-        overlap_targets_.push_back(texture);
     plain_pass_ = pass;
     plain_serial_ = order_serial_;
   }
@@ -468,7 +459,6 @@ class MTLD3D12GraphicsCommandListImpl : public MTLD3D12DeviceChild<MTLD3D12Graph
     const EncoderData *prev_plain_pass = nullptr;
     uint64_t prev_plain_serial = 0;
     bool prev_vertex_order = false;
-    std::vector<const Texture *> prev_overlap_targets;
   };
   std::vector<PendingClear> clears_;
 
@@ -992,7 +982,6 @@ public:
     marked_placed_ = marked_mapped_ = false;
     plain_pass_ = nullptr;
     order_serial_ = 0;
-    overlap_targets_.clear();
     named_.clear();
     hoisted_ = nullptr;
     hoisted_for_ = nullptr;
@@ -1242,12 +1231,8 @@ public:
   RemovePass(RenderEncoderData *pass) {
     pass->previous->next = pass->next;
     if (auto next = pass->next) {
-      if (next->type == EncoderType::Clear || next->type == EncoderType::Render) {
+      if (next->type == EncoderType::Clear || next->type == EncoderType::Render)
         static_cast<RenderEncoderData *>(next)->previous = pass->previous;
-        // the first pass may share a target with the list before this one (Overlap)
-        if (pass->previous == entry && next->overlap == PassOverlap::Independent)
-          next->overlap = PassOverlap::Shared;
-      }
       // the barrier before a folded clear or overwritten draw still orders the work after it
       if (pass->overlap == PassOverlap::Ordered) {
         next->overlap = PassOverlap::Ordered;
@@ -1360,7 +1345,6 @@ public:
         plain_pass_ = clears_[pending].prev_plain_pass;
         plain_serial_ = clears_[pending].prev_plain_serial;
         vertex_order_ |= clears_[pending].prev_vertex_order;
-        overlap_targets_ = std::move(clears_[pending].prev_overlap_targets);
       }
       RemovePass(clear);
       clears_.erase(clears_.begin() + pending);
@@ -1575,7 +1559,7 @@ public:
           }
         }
       }
-      Overlap(render, targets_);
+      Overlap(render);
 
       dirty_state_.set(DirtyState::VertexBuffer, DirtyState::GraphicsRootArguments, DirtyState::GraphicsRootSignature);
       dirty_state_.set(DirtyState::Viewport, DirtyState::ScissorRect);
@@ -2617,7 +2601,7 @@ public:
   bool
   PreDispatch(bool SkipResourceBinding = false) {
     if (!allocator_->encoder_current || allocator_->encoder_current->type != EncoderType::Compute)
-      Overlap(StartComputePass(), {});
+      Overlap(StartComputePass());
 
     if (!pso_compute_ || !TakeFuller(pso_compute_, DirtyState::ComputePipelineState))
       return false;
@@ -4461,13 +4445,8 @@ public:
 
   RenderEncoderData *
   ClearPass(RenderEncoderData *joined, const MTL_RENDER_TARGET_DESC &Desc) {
-    const Texture *tex = Desc.Texture;
     if (joined) {
       JoinLast(joined, Desc.Texture);
-      if (joined->overlap == PassOverlap::Independent &&
-          std::ranges::find(overlap_targets_, tex) != overlap_targets_.end())
-        joined->overlap = PassOverlap::Shared;
-      overlap_targets_.push_back(tex);
       return joined;
     }
     allocator_->InvalidateCurrentPass();
@@ -4478,8 +4457,8 @@ public:
     clear->render_target_width = Desc.Width;
     clear->render_target_height = Desc.Height;
     clear->clear_sample_count = Desc.Texture->sampleCount();
-    PendingClear pending{clear, {}, plain_pass_, plain_serial_, vertex_order_, overlap_targets_};
-    Overlap(clear, {&tex, 1});
+    PendingClear pending{clear, {}, plain_pass_, plain_serial_, vertex_order_};
+    Overlap(clear);
     allocator_->InvalidateCurrentPass();
     clear_joinable_ = true;
     clears_.push_back(std::move(pending));

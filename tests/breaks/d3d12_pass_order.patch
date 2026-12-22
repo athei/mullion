@@ -1,0 +1,13 @@
+# a pass does not wait for one of an earlier list that drew to its target
+# family native
+diff --git a/src/d3d12/d3d12_command_queue.cpp b/src/d3d12/d3d12_command_queue.cpp
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -186,6 +186,7 @@ class MTLD3D12CommandQueueImpl : public MTLD3D12Pageable<MTLD3D12CommandQueue, I
+     if (!Encodes(pass)) {
+       order_next_ |= pass->overlap == PassOverlap::Ordered;
+       list_begins_ |= pass->type == EncoderType::Null;
++      group_targets_.clear();
+       return sync;
+     }
+     bool ordered_next = std::exchange(order_next_, false);

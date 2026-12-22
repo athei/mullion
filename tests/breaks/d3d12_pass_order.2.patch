@@ -1,0 +1,13 @@
+# a pass does not wait for one that wrote the depth it tests against
+# family native
+diff --git a/src/d3d12/d3d12_command_queue.cpp b/src/d3d12/d3d12_command_queue.cpp
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -218,7 +218,6 @@ class MTLD3D12CommandQueueImpl : public MTLD3D12Pageable<MTLD3D12CommandQueue, I
+         draws_to(color.attachment);
+         draws_to(color.resolve_attachment);
+       }
+-      draws_to(data->depth.attachment);
+       draws_to(data->stencil.attachment);
+     }
+     // a late pass's vertices and its work before it (before_head) wait for the group before the last, whose passes each

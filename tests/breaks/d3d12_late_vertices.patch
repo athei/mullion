@@ -10,5 +10,5 @@
 -    for (unsigned i = 0; late && i < older_count_; i++)
 +    for (unsigned i = 0; false && i < older_count_; i++)
        sync.waits[sync.wait_count++] = group_fences_[group_half_ * kGroupPasses + i];
-     if (overlap == PassOverlap::Shared)
+     if (shared)
        for (unsigned i = 0; i < group_count_; i++)

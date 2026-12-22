@@ -139,9 +139,13 @@ class MTLD3D12CommandQueueImpl : public MTLD3D12Pageable<MTLD3D12CommandQueue, I
   // the half of group_fences_ the current group's passes update, how many have, how many of the group before did, and
   // how many of the one before that, whose fences the current half holds until its passes update them
   unsigned group_half_ = 0, group_count_ = 0, previous_count_ = 0, older_count_ = 0;
+  // what the current group's passes draw to, whichever lists they are of. a texture's allocation is its own for life
+  std::vector<const TextureAllocation *> group_targets_;
   // a pass that orders itself after all before it encoded nothing (a list's first, which is no pass of Metal's): the
   // next that does is ordered in its place
   bool order_next_ = false;
+  // the next pass that encodes is a list's first
+  bool list_begins_ = false;
 
   // what a pass waits for and updates: `waits` before it begins (a render pass's before its vertices), `pixels`
   // before its fragments
@@ -184,9 +188,12 @@ class MTLD3D12CommandQueueImpl : public MTLD3D12Pageable<MTLD3D12CommandQueue, I
                    pass->type != EncoderType::Resolve;
     if (!Encodes(pass)) {
       order_next_ |= pass->overlap == PassOverlap::Ordered;
+      list_begins_ |= pass->type == EncoderType::Null;
       return sync;
     }
     bool ordered_next = std::exchange(order_next_, false);
+    // a list's first pass may use what the last one of the list before did beyond its targets: a rasterizer ordered view
+    bool shared = std::exchange(list_begins_, false);
     auto overlap = ordered_next ? PassOverlap::Ordered : pass->overlap;
     if (segment && (overlap == PassOverlap::Ordered || !group_count_ || group_count_ == kGroupPasses)) {
       WaitAll([&](WMT::Fence fence) { sync.waits[sync.wait_count++] = fence; });
@@ -194,10 +201,28 @@ class MTLD3D12CommandQueueImpl : public MTLD3D12Pageable<MTLD3D12CommandQueue, I
     }
     sync.waits[sync.wait_count++] = fence_;
     if (overlap == PassOverlap::Ordered || !group_count_ || group_count_ == kGroupPasses) {
-      overlap = PassOverlap::Ordered;
       older_count_ = std::exchange(previous_count_, group_count_);
       group_half_ ^= 1;
       group_count_ = 0;
+      group_targets_.clear();
+    }
+    // draws to one target keep their order (D3D11.3 4.2, "Fixed Order of Pipeline Results"), and so do resolves
+    if (pass->type == EncoderType::Render || pass->type == EncoderType::Clear) {
+      auto data = static_cast<const RenderEncoderData *>(pass);
+      const auto before = group_targets_.size();
+      auto draws_to = [&](const TextureViewRef &target) {
+        if (!target)
+          return;
+        auto end = group_targets_.begin() + before;
+        shared |= std::find(group_targets_.begin(), end, target->allocation) != end;
+        group_targets_.push_back(target->allocation);
+      };
+      for (auto &color : data->colors) {
+        draws_to(color.attachment);
+        draws_to(color.resolve_attachment);
+      }
+      draws_to(data->depth.attachment);
+      draws_to(data->stencil.attachment);
     }
     // a late pass's vertices and its work before it (before_head) wait for the group before the last, whose passes each
     // waited for all before them: what they read was written before a barrier that is not for pixel shading alone, so
@@ -208,7 +233,7 @@ class MTLD3D12CommandQueueImpl : public MTLD3D12Pageable<MTLD3D12CommandQueue, I
           group_fences_[(group_half_ ^ 1) * kGroupPasses + i];
     for (unsigned i = 0; late && i < older_count_; i++)
       sync.waits[sync.wait_count++] = group_fences_[group_half_ * kGroupPasses + i];
-    if (overlap == PassOverlap::Shared)
+    if (shared)
       for (unsigned i = 0; i < group_count_; i++)
         sync.pixels[sync.pixel_count++] = group_fences_[group_half_ * kGroupPasses + i];
     sync.update = group_fences_[group_half_ * kGroupPasses + group_count_++];
