@@ -285,10 +285,9 @@ main(int argc, char **argv) {
   step("a window of %u pixels with a swap chain of %u buffers", client, buffers);
   WNDCLASSA wc{0, DefWindowProcA, 0, 0, GetModuleHandleA(nullptr), nullptr, nullptr, nullptr, nullptr, "d3d12_video"};
   RegisterClassA(&wc);
-  RECT rect{0, 0, (LONG)client, (LONG)client};
-  AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
-  HWND window = CreateWindowA("d3d12_video", "d3d12_video", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, rect.right - rect.left,
-                              rect.bottom - rect.top, nullptr, nullptr, wc.hInstance, nullptr);
+  // without a frame: one with a caption is at least SM_CXMINTRACK wide, more than this at a high DPI
+  HWND window = CreateWindowA("d3d12_video", "d3d12_video", WS_POPUP | WS_VISIBLE, 0, 0, client, client, nullptr, nullptr,
+                              wc.hInstance, nullptr);
   ComPtr<IDXGIFactory4> factory;
   CHECK(CreateDXGIFactory1(IID_PPV_ARGS(&factory)));
   DXGI_SWAP_CHAIN_DESC1 sc_desc{client, client, target_format, FALSE, {1, 0}, DXGI_USAGE_RENDER_TARGET_OUTPUT, buffers,
