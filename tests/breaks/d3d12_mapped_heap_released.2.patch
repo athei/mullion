@@ -1,0 +1,24 @@
+# a buffer's mapped tile that is mapped again stays at the memory it had, also where that heap was released
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -979,10 +979,17 @@
+       if (!texture) {
+         ranges.reserve(pending.size());
+         for (auto &op : pending) {
+-          if constexpr (copy)
++          if constexpr (copy) {
+             ranges.push_back({op.origin.x, 1, op.destination_origin.x});
+-          else
+-            ranges.push_back({op.mode, op.origin.x, op.size.width, op.heap_tile});
++          } else {
++            static std::map<void *, std::vector<bool>> held;
++            auto &tiles = held[dst.ptr()];
++            tiles.resize(std::max<size_t>(tiles.size(), op.origin.x + op.size.width));
++            const bool stays = op.mode == WMTSparseMappingModeMap && tiles[op.origin.x];
++            std::fill_n(tiles.begin() + op.origin.x, op.size.width, op.mode == WMTSparseMappingModeMap);
++            if (!stays)
++              ranges.push_back({op.mode, op.origin.x, op.size.width, op.heap_tile});
++          }
+         }
+       }
+       auto update = [this, texture, dst = std::move(dst), src = std::move(src), spare, settle, ops = std::move(pending),
