@@ -80,11 +80,10 @@ main(int argc, char **argv) {
     ComPtr<ID3D12Resource> back[buffers];
   };
   auto shown = [&](UINT size, DXGI_SCALING scaling, Shown &out) -> HRESULT {
-    RECT rect{0, 0, (LONG)client, (LONG)client};
-    AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
+    // without a frame: one with a caption is at least SM_CXMINTRACK wide, more than this at a high DPI
     out.window = CreateWindowA(
-        "d3d12_presented", "d3d12_presented", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, rect.right - rect.left,
-        rect.bottom - rect.top, nullptr, nullptr, wc.hInstance, nullptr
+        "d3d12_presented", "d3d12_presented", WS_POPUP | WS_VISIBLE, 0, 0, client, client, nullptr, nullptr,
+        wc.hInstance, nullptr
     );
     out.size = size;
     DXGI_SWAP_CHAIN_DESC1 sc_desc{size, size, DXGI_FORMAT_R8G8B8A8_UNORM, FALSE, {1, 0}, DXGI_USAGE_RENDER_TARGET_OUTPUT, buffers, scaling,
@@ -215,9 +214,7 @@ main(int argc, char **argv) {
   CHECK(kept.swapchain->SetSourceSize(small / 2, small / 2));
   CHECK(presents("a source size that is not stretched", kept, within(small / 2, client)));
   const UINT larger = client * 3 / 2;
-  RECT rect{0, 0, (LONG)larger, (LONG)larger};
-  AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
-  SetWindowPos(kept.window, nullptr, 0, 0, rect.right - rect.left, rect.bottom - rect.top, SWP_NOMOVE | SWP_NOZORDER);
+  SetWindowPos(kept.window, nullptr, 0, 0, larger, larger, SWP_NOMOVE | SWP_NOZORDER);
   CHECK(presents("a picture that is not stretched in a window made larger", kept, within(small / 2, larger)));
   printf("%s: %u wrong pixels of the window in %u cases\n", failures ? "failed" : "passed", failures, cases);
   return failures != 0;

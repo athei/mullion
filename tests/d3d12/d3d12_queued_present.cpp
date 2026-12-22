@@ -81,10 +81,9 @@ float4 ps(V v) : SV_Target { return float4(v.uv, 0.5, 1); }
   WNDCLASSA wc{0, DefWindowProcA, 0, 0, GetModuleHandleA(nullptr), nullptr, nullptr, nullptr, nullptr,
                "d3d12_queued_present"};
   RegisterClassA(&wc);
-  RECT rect{0, 0, client, client};
-  AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
-  auto window = CreateWindowA(wc.lpszClassName, wc.lpszClassName, WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0,
-                              rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr, wc.hInstance, nullptr);
+  // without a frame: one with a caption is at least SM_CXMINTRACK wide, more than this at a high DPI
+  auto window = CreateWindowA(wc.lpszClassName, wc.lpszClassName, WS_POPUP | WS_VISIBLE, 0, 0, client, client, nullptr,
+                              nullptr, wc.hInstance, nullptr);
   if (!expect(window != nullptr, "could not create window"))
     return verdict();
   D3D12_COMMAND_QUEUE_DESC queue_desc{D3D12_COMMAND_LIST_TYPE_DIRECT};
