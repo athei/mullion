@@ -1,0 +1,11 @@
+# a Metal 4 timestamp after an indirect dispatch of no groups is not written.
+--- a/src/winemetal/unix/winemetal_unix.c
++++ b/src/winemetal/unix/winemetal_unix.c
+@@ -6396,7 +6396,6 @@
+                  beforeEncoderStages:MTLStageDispatch
+                    visibilityOptions:MTL4VisibilityOptionNone];
+   [encoder setComputePipelineState:pipeline];
+-  [encoder dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+   [encoder writeTimestampWithGranularity:MTL4TimestampGranularityRelaxed
+                                 intoHeap:(id<MTL4CounterHeap>)state->samples.sample_buffer
+                                  atIndex:state->samples.end_of_encoder_sample_index];

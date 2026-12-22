@@ -1,0 +1,13 @@
+# a render pass after a timestamp does not load its depth.
+diff --git a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -1788,6 +1788,8 @@
+         auto &view = dsv.Texture->view(dsv.View);
+         if (planes & 1)
+           attach(render->depth, view, 0);
++        if (allocator_->encoder_last->stamps)
++          render->depth.load_action = WMTLoadActionClear;
+         if (planes & 2)
+           attach(render->stencil, view, 0);
+       }

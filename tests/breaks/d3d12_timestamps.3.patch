@@ -1,0 +1,13 @@
+# an aliasing barrier between two timestamps makes a pass for the second.
+diff --git a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -4872,7 +4872,7 @@ public:
+       auto pass = samples ? open : allocator_->encoder_last;
+       // a query with no work since the one before has its clock: what a barrier leaves in between only orders
+       for (auto p = samples ? nullptr : stamped_; p; p = p->next) {
+-        if (p != stamped_ && p->type != EncoderType::Settle && p->type != EncoderType::Null)
++        if (p != stamped_)
+           break;
+         if (p == allocator_->encoder_last) {
+           pass = stamped_;
