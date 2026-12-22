@@ -1,0 +1,12 @@
+# a mapped pipeline names a target its pass lacks, whose writes land in another
+--- a/src/d3d12/d3d12_pipeline_graphics.cpp
++++ b/src/d3d12/d3d12_pipeline_graphics.cpp
+@@ -2583,7 +2583,7 @@ public:
+           for (unsigned i = 0; i < std::size(info.colors); i++)
+             if (unwritten & (1u << i))
+               info.colors[i] = {.pixel_format = WMTPixelFormat(ORIGINAL_FORMAT(Colors[i]))};
+-            else if (!(Mask & (1u << i)))
++            else if (!mapped && !(Mask & (1u << i)))
+               info.colors[i] = {.pixel_format = WMTPixelFormatInvalid};
+             else if (other_encoding & (1u << i))
+               // in the channel order the pixel shader was made for

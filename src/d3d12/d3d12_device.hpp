@@ -656,6 +656,8 @@ public:
   PipelineShaderCache cached_shaders;
   // what of the device's it is made of: functions (MTLD3D12Device::functions)
   std::vector<std::shared_ptr<const void>> functions;
+  // the library each of its Metal functions was made from, as Metal 4 has a pipeline name a function by its library
+  std::unordered_map<obj_handle_t, WMT::Reference<WMT::Library>> libraries;
   // the sampler emulations its shaders leave out, as no sampler of the device needed them when it was made
   // (MTLD3D12Device::sampler_emulations), and what it is made of, to make it again with them once a draw or dispatch
   // can read a sampler that does
@@ -858,9 +860,9 @@ public:
   // an empty binding awaits the base pipeline. a null Metal handle means compilation failed.
   using Binding = std::optional<WMT::RenderPipelineState>;
   // `Pipeline` for the pass's attachments: the render targets of `Mask`, whose views' formats are `Colors`, and the
-  // planes `DSVPlanar` of a depth stencil view of `DSVFormat`
+  // planes `DSVPlanar` of a depth stencil view of `DSVFormat`. `Mapping`: the pass has color_attachment_mapping
   virtual Binding RenderTargets(
-      Binding Pipeline, uint32_t Mask, uint32_t DSVPlanar, bool Statistics, bool Occluded, bool Coarse,
+      Binding Pipeline, uint32_t Mask, uint32_t DSVPlanar, bool Mapping, bool Statistics, bool Occluded, bool Coarse,
       WMTPixelFormat DSVFormat, const WMTPixelFormat (&Colors)[D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT]
   ) = 0;
   virtual WMT::DepthStencilState GetDepthStencilState(UINT DSVPlanar, UINT DSVReadonlyFlags) = 0;
@@ -974,6 +976,7 @@ public:
   // (CompileFunction): made once while any pipeline holds them
   struct SharedFunction {
     WMT::Reference<WMT::Function> function;
+    WMT::Reference<WMT::Library> library;
     WMT::Reference<WMT::DispatchData> data;
   };
   struct {
@@ -1211,6 +1214,14 @@ public:
            GetMTLDevice().supportsFamily(WMTGPUFamilyApple9);
   }
 
+  // whether a pass can be made for pipelines that leave out what else it draws to (WMTRenderPipelineInfo's
+  // inherit_color_attachment_mapping)
+  bool
+  MapsColorAttachments() {
+    static const bool maps = GetMTLDevice().supportsFamily(WMTGPUFamilyMetal4);
+    return maps;
+  }
+
   virtual HRESULT RegisterResidency(WMT::Allocation allocation) = 0;
 
   virtual HRESULT UnregisterResidency(WMT::Allocation allocation) = 0;
@@ -1344,7 +1355,7 @@ public:
 
   // the fragment functions of pipelines without a pixel shader, by what they do (conservative rasterization, the depth
   // bounds test, the sample mask): compiled once each (MTLD3D12GraphicsPipelineState's TestFragment)
-  std::map<std::tuple<bool, bool, bool, uint32_t, uint32_t, bool>, WMT::Reference<WMT::Function>> test_fragments;
+  std::map<std::tuple<bool, bool, bool, uint32_t, uint32_t, bool>, SharedFunction> test_fragments;
   mullion::mutex test_fragments_mutex;
 
   // whether acceleration structures keep what they were built from, which serializing and decoding them gives back

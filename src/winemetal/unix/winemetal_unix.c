@@ -485,6 +485,17 @@ SamplesVertexStage(const struct WMTSampleBufferAttachmentInfo *sample) {
          sample->end_of_encoder_sample_index - sample->start_of_encoder_sample_index + 1 == WMTRenderTimestampSamples;
 }
 
+// each color output of a shader to the target of its number, which is what a new map holds
+static MTLLogicalToPhysicalColorAttachmentMap *
+API_AVAILABLE(macos(26.0)) identity_color_attachment_map(void) {
+  static MTLLogicalToPhysicalColorAttachmentMap *map;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    map = [[MTLLogicalToPhysicalColorAttachmentMap alloc] init];
+  });
+  return map;
+}
+
 static NTSTATUS
 renderCommandEncoder(void *obj, const struct WMTSampleBufferAttachmentInfo *sample) {
   struct unixcall_generic_obj_uint64_obj_ret *params = obj;
@@ -555,7 +566,15 @@ renderCommandEncoder(void *obj, const struct WMTSampleBufferAttachmentInfo *samp
                                                : sample->start_of_encoder_sample_index;
     samples.endOfFragmentSampleIndex = sample->end_of_encoder_sample_index;
   }
+  if (info->color_attachment_mapping) {
+    if (@available(macOS 26.0, *))
+      descriptor.supportColorAttachmentMapping = YES;
+  }
   params->ret = (obj_handle_t)[(id<MTLCommandBuffer>)params->handle renderCommandEncoderWithDescriptor:descriptor];
+  if (info->color_attachment_mapping) {
+    if (@available(macOS 26.0, *))
+      [(id<MTLRenderCommandEncoder>)params->ret setColorAttachmentMap:identity_color_attachment_map()];
+  }
 
   [descriptor release];
   return STATUS_SUCCESS;
@@ -605,10 +624,129 @@ MTLMeshRenderPipelineDescriptor ()
 
 #endif
 
+// the device's Metal 4 compiler, made once
+static id<MTL4Compiler>
+API_AVAILABLE(macos(26.0)) device_compiler(id<MTLDevice> device) {
+  static char key;
+  @synchronized(device) {
+    id<MTL4Compiler> compiler = objc_getAssociatedObject(device, &key);
+    if (!compiler) {
+      MTL4CompilerDescriptor *desc = [[MTL4CompilerDescriptor alloc] init];
+      compiler = [device newCompilerWithDescriptor:desc error:nil];
+      objc_setAssociatedObject(device, &key, compiler, OBJC_ASSOCIATION_RETAIN);
+      [compiler release];
+      [desc release];
+    }
+    return compiler;
+  }
+}
+
+// the device's library of the fragment function that writes nothing, `empty`, made once
+static id<MTLLibrary>
+empty_fragment_library(id<MTLDevice> device) {
+  static char key;
+  @synchronized(device) {
+    id<MTLLibrary> library = objc_getAssociatedObject(device, &key);
+    if (!library) {
+      library = [device newLibraryWithSource:@"[[fragment]] void empty() {}" options:nil error:nil];
+      objc_setAssociatedObject(device, &key, library, OBJC_ASSOCIATION_RETAIN);
+      [library release];
+    }
+    return library;
+  }
+}
+
+static MTL4LibraryFunctionDescriptor *
+API_AVAILABLE(macos(26.0)) metal4_function(obj_handle_t library, obj_handle_t function) {
+  if (!function)
+    return nil;
+  MTL4LibraryFunctionDescriptor *descriptor = [[[MTL4LibraryFunctionDescriptor alloc] init] autorelease];
+  descriptor.library = (id<MTLLibrary>)library;
+  descriptor.name = ((id<MTLFunction>)function).name;
+  return descriptor;
+}
+
+static void
+API_AVAILABLE(macos(26.0)) metal4_colors(
+    MTL4RenderPipelineColorAttachmentDescriptorArray *attachments, const struct WMTColorAttachmentBlendInfo *colors
+) {
+  for (unsigned i = 0; i < 8; i++) {
+    MTL4RenderPipelineColorAttachmentDescriptor *color = attachments[i];
+    color.pixelFormat = to_metal_pixel_format(colors[i].pixel_format);
+    color.blendingState = colors[i].blending_enabled ? MTL4BlendStateEnabled : MTL4BlendStateDisabled;
+    color.writeMask = (MTLColorWriteMask)colors[i].write_mask;
+    color.alphaBlendOperation = (MTLBlendOperation)colors[i].alpha_blend_operation;
+    color.rgbBlendOperation = (MTLBlendOperation)colors[i].rgb_blend_operation;
+    color.sourceRGBBlendFactor = (MTLBlendFactor)colors[i].src_rgb_blend_factor;
+    color.sourceAlphaBlendFactor = (MTLBlendFactor)colors[i].src_alpha_blend_factor;
+    color.destinationRGBBlendFactor = (MTLBlendFactor)colors[i].dst_rgb_blend_factor;
+    color.destinationAlphaBlendFactor = (MTLBlendFactor)colors[i].dst_alpha_blend_factor;
+  }
+}
+
+// a pipeline with inherit_color_attachment_mapping: Metal 3's descriptors name every target of the pass
+static id<MTLRenderPipelineState>
+API_AVAILABLE(macos(26.0)) metal4_render_pipeline(
+    id<MTLDevice> device, const struct WMTRenderPipelineInfo *info, NSError **err
+) {
+  MTL4RenderPipelineDescriptor *descriptor = [[[MTL4RenderPipelineDescriptor alloc] init] autorelease];
+  metal4_colors(descriptor.colorAttachments, info->colors);
+  descriptor.alphaToCoverageState =
+      info->alpha_to_coverage_enabled ? MTL4AlphaToCoverageStateEnabled : MTL4AlphaToCoverageStateDisabled;
+  descriptor.rasterizationEnabled = info->rasterization_enabled;
+  descriptor.rasterSampleCount = info->raster_sample_count;
+  descriptor.inputPrimitiveTopology = (MTLPrimitiveTopologyClass)info->input_primitive_topology;
+  descriptor.vertexFunctionDescriptor = metal4_function(info->vertex_library, info->vertex_function);
+  descriptor.fragmentFunctionDescriptor = metal4_function(info->fragment_library, info->fragment_function);
+  descriptor.supportIndirectCommandBuffers = info->support_indirect_command_buffers
+                                                 ? MTL4IndirectCommandBufferSupportStateEnabled
+                                                 : MTL4IndirectCommandBufferSupportStateDisabled;
+  descriptor.colorAttachmentMappingState = MTL4LogicalToPhysicalColorAttachmentMappingStateInherited;
+  return [device_compiler(device) newRenderPipelineStateWithDescriptor:descriptor compilerTaskOptions:nil error:err];
+}
+
+static id<MTLRenderPipelineState>
+API_AVAILABLE(macos(26.0)) metal4_mesh_render_pipeline(
+    id<MTLDevice> device, const struct WMTMeshRenderPipelineInfo *info, NSError **err
+) {
+  MTL4MeshRenderPipelineDescriptor *descriptor = [[[MTL4MeshRenderPipelineDescriptor alloc] init] autorelease];
+  metal4_colors(descriptor.colorAttachments, info->colors);
+  descriptor.alphaToCoverageState =
+      info->alpha_to_coverage_enabled ? MTL4AlphaToCoverageStateEnabled : MTL4AlphaToCoverageStateDisabled;
+  descriptor.rasterizationEnabled = info->rasterization_enabled;
+  descriptor.rasterSampleCount = info->raster_sample_count;
+  descriptor.objectFunctionDescriptor = metal4_function(info->object_library, info->object_function);
+  descriptor.meshFunctionDescriptor = metal4_function(info->mesh_library, info->mesh_function);
+  descriptor.fragmentFunctionDescriptor = metal4_function(info->fragment_library, info->fragment_function);
+  // as _MTLDevice_newMeshRenderPipelineState
+  if (info->rasterization_enabled && !info->fragment_function) {
+    MTL4LibraryFunctionDescriptor *empty = [[[MTL4LibraryFunctionDescriptor alloc] init] autorelease];
+    empty.library = empty_fragment_library(device);
+    empty.name = @"empty";
+    descriptor.fragmentFunctionDescriptor = empty;
+  }
+  descriptor.payloadMemoryLength = info->payload_memory_length;
+  descriptor.meshThreadgroupSizeIsMultipleOfThreadExecutionWidth = info->mesh_tgsize_is_multiple_of_sgwidth;
+  descriptor.objectThreadgroupSizeIsMultipleOfThreadExecutionWidth = info->object_tgsize_is_multiple_of_sgwidth;
+  descriptor.supportIndirectCommandBuffers = info->support_indirect_command_buffers
+                                                 ? MTL4IndirectCommandBufferSupportStateEnabled
+                                                 : MTL4IndirectCommandBufferSupportStateDisabled;
+  descriptor.colorAttachmentMappingState = MTL4LogicalToPhysicalColorAttachmentMappingStateInherited;
+  return [device_compiler(device) newRenderPipelineStateWithDescriptor:descriptor compilerTaskOptions:nil error:err];
+}
+
 static NTSTATUS
 CREATES(_MTLDevice_newRenderPipelineState)(void *obj) {
   struct unixcall_mtldevice_newrenderpso *params = obj;
   const struct WMTRenderPipelineInfo *info = params->info.ptr;
+  if (info->inherit_color_attachment_mapping) {
+    NSError *err = NULL;
+    params->ret_pso = 0;
+    if (@available(macOS 26.0, *))
+      params->ret_pso = (obj_handle_t)metal4_render_pipeline((id<MTLDevice>)params->device, info, &err);
+    params->ret_error = (obj_handle_t)[err retain];
+    return STATUS_SUCCESS;
+  }
   MTLRenderPipelineDescriptor *descriptor = [[MTLRenderPipelineDescriptor alloc] init];
 
   for (unsigned i = 0; i < 8; i++) {
@@ -668,44 +806,18 @@ CREATES(_MTLDevice_newRenderPipelineState)(void *obj) {
   return STATUS_SUCCESS;
 }
 
-// the device's Metal 4 compiler, made once
-static id<MTL4Compiler>
-API_AVAILABLE(macos(26.0)) device_compiler(id<MTLDevice> device) {
-  static char key;
-  @synchronized(device) {
-    id<MTL4Compiler> compiler = objc_getAssociatedObject(device, &key);
-    if (!compiler) {
-      MTL4CompilerDescriptor *desc = [[MTL4CompilerDescriptor alloc] init];
-      compiler = [device newCompilerWithDescriptor:desc error:nil];
-      objc_setAssociatedObject(device, &key, compiler, OBJC_ASSOCIATION_RETAIN);
-      [compiler release];
-      [desc release];
-    }
-    return compiler;
-  }
-}
-
-// the device's fragment function that writes nothing, made once
-static id<MTLFunction>
-empty_fragment_function(id<MTLDevice> device) {
-  static char key;
-  @synchronized(device) {
-    id<MTLFunction> function = objc_getAssociatedObject(device, &key);
-    if (!function) {
-      id<MTLLibrary> library = [device newLibraryWithSource:@"[[fragment]] void empty() {}" options:nil error:nil];
-      function = [library newFunctionWithName:@"empty"];
-      objc_setAssociatedObject(device, &key, function, OBJC_ASSOCIATION_RETAIN);
-      [function release];
-      [library release];
-    }
-    return function;
-  }
-}
-
 static NTSTATUS
 CREATES(_MTLDevice_newMeshRenderPipelineState)(void *obj) {
   struct unixcall_mtldevice_newmeshrenderpso *params = obj;
   const struct WMTMeshRenderPipelineInfo *info = params->info.ptr;
+  if (info->inherit_color_attachment_mapping) {
+    NSError *err = NULL;
+    params->ret_pso = 0;
+    if (@available(macOS 26.0, *))
+      params->ret_pso = (obj_handle_t)metal4_mesh_render_pipeline((id<MTLDevice>)params->device, info, &err);
+    params->ret_error = (obj_handle_t)[err retain];
+    return STATUS_SUCCESS;
+  }
   MTLMeshRenderPipelineDescriptor *descriptor = [[MTLMeshRenderPipelineDescriptor alloc] init];
 
   for (unsigned i = 0; i < 8; i++) {
@@ -747,7 +859,8 @@ CREATES(_MTLDevice_newMeshRenderPipelineState)(void *obj) {
   // Metal aborts on a mesh pipeline that rasterizes to a color attachment without a fragment function, which an
   // ordinary pipeline may: one that does nothing stands in, and depth is written as without
   if (info->rasterization_enabled && !info->fragment_function)
-    descriptor.fragmentFunction = empty_fragment_function((id<MTLDevice>)params->device);
+    descriptor.fragmentFunction =
+        [[empty_fragment_library((id<MTLDevice>)params->device) newFunctionWithName:@"empty"] autorelease];
   descriptor.payloadMemoryLength = info->payload_memory_length;
 
   descriptor.meshThreadgroupSizeIsMultipleOfThreadExecutionWidth = info->mesh_tgsize_is_multiple_of_sgwidth;
@@ -4996,8 +5109,11 @@ CREATES(_MTLDevice_newIndirectCommandBuffer)(void *obj) {
   desc.inheritDepthStencilState = info->inherit_depth_stencil_state;
   desc.inheritFrontFacingWinding = info->inherit_front_facing;
   desc.inheritTriangleFillMode = info->inherit_fill_mode;
-  desc.supportColorAttachmentMapping = info->support_color_attachment_mapping;
 #endif
+  if (info->support_color_attachment_mapping) {
+    if (@available(macOS 26.0, *))
+      desc.supportColorAttachmentMapping = YES;
+  }
 
   id<MTLIndirectCommandBuffer> icb =
       [device newIndirectCommandBufferWithDescriptor:desc
@@ -6424,6 +6540,7 @@ _MTL4CommandBuffer_encoder(void *obj) {
       // set either way: the pooled descriptor is reused from pass to pass, and a fresh one's type is Reset
       descriptor.visibilityResultType =
           info->visibility_accumulate ? MTLVisibilityResultTypeAccumulate : MTLVisibilityResultTypeReset;
+      descriptor.supportColorAttachmentMapping = info->color_attachment_mapping;
       if (info->programmed_samples > 1)
         sample_positions(descriptor, info);
 
@@ -6440,6 +6557,8 @@ _MTL4CommandBuffer_encoder(void *obj) {
       metal4_resident(owner, (id<MTLTexture>)info->stencil.texture);
       metal4_resident(owner, (id<MTLBuffer>)info->visibility_buffer);
       state->encoder = [[owner->buffer renderCommandEncoderWithDescriptor:descriptor] retain];
+      if (info->color_attachment_mapping)
+        [(id<MTL4RenderCommandEncoder>)state->encoder setColorAttachmentMap:identity_color_attachment_map()];
       if (descriptor != owner->render_desc)
         [descriptor release];
     } else {

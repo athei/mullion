@@ -78,9 +78,9 @@ foreach t : [['d3d12_sdk_configuration', []], ['d3d12_clip_distance', ['timing']
   exe = executable(t[0], [t[0] + '.cpp'] + d3d12_test_sources.get(t[0], []), dependencies: d3d12_test_deps +
                    (t[0] in ['d3d12_swapchain_fullscreen', 'd3d12_shared_fence', 'd3d12_shared_fence_teardown', 'd3d12_shared_texture'] ? [cpp.find_library('d3d11')] : []))
   foreach front_end : t.get(2, ['dxil', 'dxbc'])
-    # d3d12_attachments draws each of its 512 pipelines under each of 256 sets of bound targets, three times, and
-    # Metal needs a pipeline of its own for each set: up to 393216 pipeline variants, which took 40 to 1530 s on an
-    # M5 Max, the longest under validation
+    # d3d12_attachments draws each of its 512 pipelines under each of 256 sets of bound targets, three times. a Metal 3
+    # pipeline is for one set: up to 393216 pipeline variants, which took 40 to 1530 s on an M5 Max, the longest under
+    # validation. with Metal 4 there are 40644, for the targets a pipeline writes, which took up to 160 s under it
     test(t[0] + '_' + front_end, exe, args: [ front_end ], suite: t[1], is_parallel: 'timing' not in t[1],
          timeout: t[0] == 'd3d12_attachments' ? 3600 : 600)
     if t[0] == 'd3d12_persistent'

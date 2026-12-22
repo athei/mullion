@@ -1445,7 +1445,7 @@ public:
 
       unsigned render_target_width = 16384, render_target_height = 16384, render_target_array_length = 0;
 
-      unsigned effective_rtvs = 0, samples = 0;
+      unsigned effective_rtvs = 0, samples = 0, color_bytes = 0;
       bool paired = false;
       render_serial_ = barrier_serial_;
       targets_.fill(nullptr);
@@ -1461,6 +1461,7 @@ public:
         samples = AttachmentDesc.Texture->sampleCount();
         paired = AttachmentDesc.Texture->paired;
         targets_[i] = AttachmentDesc.Texture;
+        color_bytes += std::max(MTLGetTexelSize(AttachmentDesc.Texture->pixelFormat()), 8u);
         auto &rt = render->colors[i];
         rt.attachment = AttachmentDesc.Texture->view(AttachmentDesc.View);
         rt.depth_plane = AttachmentDesc.DepthPlane;
@@ -1470,6 +1471,11 @@ public:
         render_target_height = std::min(render_target_height, AttachmentDesc.Height);
         render_target_array_length = std::max(render_target_array_length, AttachmentDesc.RenderTargetArrayLength);
       }
+      // such a pass has at most 64 bytes of color a sample, and 32 KB in a tile of 16 by 16 pixels. Metal's API
+      // validation refuses a larger one, which without it loses its colors or fails. a tile holds some formats of less
+      // than 8 bytes in 8, as RGB10A2Uint, and aligns the others, so each target counts as 8 at least
+      render->color_attachment_mapping =
+          color_bytes <= 64 && color_bytes * samples <= 128 && device_->MapsColorAttachments();
       if (dsv.Texture && pso_graphics_->dsv_mask) {
         auto &AttachmentDesc = dsv;
         effective_rtvs++;
@@ -2154,7 +2160,8 @@ public:
           colors[i] = rtvs[i].Texture->pixelFormat(rtvs[i].View);
       }
     return pso_graphics_->RenderTargets(
-        Pipeline, mask, pass->dsv_planar_flags, !active_statistics_.empty(), !active_queries_.empty(), CoarseShading(),
+        Pipeline, mask, pass->dsv_planar_flags, pass->color_attachment_mapping, !active_statistics_.empty(),
+        !active_queries_.empty(), CoarseShading(),
         dsv.Texture ? dsv.Texture->pixelFormat(dsv.View) : WMTPixelFormatInvalid, colors
     );
   }

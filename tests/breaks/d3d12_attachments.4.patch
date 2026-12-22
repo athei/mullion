@@ -1,0 +1,12 @@
+# the size of a pass is the sum of its texels, which is less than a tile takes for targets of mixed formats
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -1448,7 +1448,7 @@ public:
+         samples = AttachmentDesc.Texture->sampleCount();
+         paired = AttachmentDesc.Texture->paired;
+         targets_[i] = AttachmentDesc.Texture;
+-        color_bytes += std::max(MTLGetTexelSize(AttachmentDesc.Texture->pixelFormat()), 8u);
++        color_bytes += MTLGetTexelSize(AttachmentDesc.Texture->pixelFormat());
+         auto &rt = render->colors[i];
+         rt.attachment = AttachmentDesc.Texture->view(AttachmentDesc.View);
+         rt.depth_plane = AttachmentDesc.DepthPlane;

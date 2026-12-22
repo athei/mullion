@@ -685,6 +685,9 @@ struct WMTRenderPassInfo {
   // the pass adds its counts to what visibility_buffer holds instead of storing them: an Apple7 GPU that starts a pass
   // over partway (many draws over a large target) stores the counts of the segments before that point as 0 otherwise
   uint8_t visibility_accumulate;
+  // pipelines made with inherit_color_attachment_mapping can draw in the pass, with each color output of a shader going
+  // to the target of its number: macOS 26 with a Metal 4 GPU, and at most 64 bytes of color a sample and 32 KB a tile
+  bool color_attachment_mapping;
 };
 
 WINEMETAL_API obj_handle_t MTLCommandBuffer_renderCommandEncoder(obj_handle_t cmdbuf, struct WMTRenderPassInfo *info);
@@ -803,6 +806,9 @@ struct WMTRenderPipelineInfo {
   enum WMTPixelFormat stencil_pixel_format;
   obj_handle_t vertex_function;
   obj_handle_t fragment_function;
+  // those the functions were made from: only for inherit_color_attachment_mapping
+  obj_handle_t vertex_library;
+  obj_handle_t fragment_library;
   uint32_t immutable_vertex_buffers;
   uint32_t immutable_fragment_buffers;
   enum WMTPrimitiveTopologyClass input_primitive_topology;
@@ -816,7 +822,11 @@ struct WMTRenderPipelineInfo {
   uint16_t num_binary_archives_for_lookup;
   bool fail_on_binary_archive_miss;
   bool support_indirect_command_buffers;
-  uint8_t padding[4];
+  // Metal 4's compiler makes the pipeline, for passes with color_attachment_mapping: it draws in one with targets it
+  // does not name in `colors`, which keep what they hold, and with any depth stencil buffer or none, whose formats here
+  // are not read. a target it names has to be in the pass. it has no logic operation and is in no binary archive
+  bool inherit_color_attachment_mapping;
+  uint8_t padding[3];
 };
 
 struct WMTMeshRenderPipelineInfo {
@@ -831,6 +841,10 @@ struct WMTMeshRenderPipelineInfo {
   obj_handle_t object_function;
   obj_handle_t mesh_function;
   obj_handle_t fragment_function;
+  // those the functions were made from: only for inherit_color_attachment_mapping
+  obj_handle_t object_library;
+  obj_handle_t mesh_library;
+  obj_handle_t fragment_library;
   uint32_t immutable_object_buffers;
   uint32_t immutable_mesh_buffers;
   uint32_t immutable_fragment_buffers;
@@ -843,7 +857,8 @@ struct WMTMeshRenderPipelineInfo {
   uint16_t num_binary_archives_for_lookup;
   bool fail_on_binary_archive_miss;
   bool support_indirect_command_buffers;
-  uint8_t padding[4];
+  bool inherit_color_attachment_mapping; // as WMTRenderPipelineInfo's
+  uint8_t padding[3];
 };
 
 WINEMETAL_API obj_handle_t

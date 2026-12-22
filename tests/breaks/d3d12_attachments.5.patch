@@ -1,0 +1,11 @@
+# a pipeline drawn in a pass with other targets loses its alpha to coverage
+--- a/src/d3d12/d3d12_pipeline_graphics.cpp
++++ b/src/d3d12/d3d12_pipeline_graphics.cpp
+@@ -943,6 +943,7 @@ protected:
+     }
+     info.fragment_library = Library(info.fragment_function);
+     info.inherit_color_attachment_mapping = true;
++    info.alpha_to_coverage_enabled = false;
+     return device_->GetMTLDevice().newRenderPipelineState(info, error);
+   }
+ 

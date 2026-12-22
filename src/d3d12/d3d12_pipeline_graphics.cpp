@@ -759,10 +759,11 @@ CompileFunction(
     std::lock_guard lock(pipeline->shader_mutex);
     pipeline->cached_shaders.emplace(key, kept->data);
     pipeline->functions.push_back(kept);
+    pipeline->libraries.emplace(kept->function.handle, kept->library);
     return kept->function;
   };
-  auto share = [&](WMT::Reference<WMT::Function> function, WMT::Reference<WMT::DispatchData> data) {
-    auto kept = std::make_shared<const MTLD3D12Device::SharedFunction>(std::move(function), std::move(data));
+  auto share = [&](MTLD3D12Device::SharedFunction function) {
+    auto kept = std::make_shared<const MTLD3D12Device::SharedFunction>(std::move(function));
     if (enabled) {
       std::lock_guard lock(shared.mutex);
       auto &made = shared.made[key];
@@ -790,7 +791,7 @@ CompileFunction(
   auto load = [&](const WMT::Reference<WMT::DispatchData> &data, WMT::Reference<WMT::Error> &error) {
     auto library = device->GetMTLDevice().newLibrary(data, error);
     auto function = library ? library.newFunction(name) : WMT::Reference<WMT::Function>{};
-    return function ? share(function, data) : function;
+    return function ? share({function, library, data}) : function;
   };
   WMT::Reference<WMT::DispatchData> stored;
   {
@@ -927,6 +928,38 @@ protected:
       descriptor.functions.emplace_back(WMT::Function(info.mesh_function));
     }
     return pipeline;
+  }
+
+  // for a function of another library than a converted shader's, whose CompileFunction keeps
+  void
+  KeepLibrary(WMT::Function function, const WMT::Reference<WMT::Library> &library) {
+    std::lock_guard lock(shader_mutex);
+    if (function)
+      libraries.emplace(function.handle, library);
+  }
+
+  obj_handle_t
+  Library(obj_handle_t function) {
+    std::lock_guard lock(shader_mutex);
+    auto found = libraries.find(function);
+    assert(!function || found != libraries.end());
+    return found != libraries.end() ? found->second.handle : obj_handle_t{};
+  }
+
+  // a pipeline for any pass whose targets include those of `info`, and for any depth stencil buffer or none
+  // (WMTRenderPipelineInfo's inherit_color_attachment_mapping). the archive takes no Metal 4 pipeline
+  template <typename Info>
+  WMT::Reference<WMT::RenderPipelineState>
+  MappedPipeline(Info info, WMT::Reference<WMT::Error> &error) {
+    if constexpr (std::is_same_v<Info, WMTRenderPipelineInfo>) {
+      info.vertex_library = Library(info.vertex_function);
+    } else {
+      info.object_library = Library(info.object_function);
+      info.mesh_library = Library(info.mesh_function);
+    }
+    info.fragment_library = Library(info.fragment_function);
+    info.inherit_color_attachment_mapping = true;
+    return device_->GetMTLDevice().newRenderPipelineState(info, error);
   }
 
   WMT::Reference<WMT::DepthStencilState> dsso;
@@ -1160,7 +1193,9 @@ struct Group {
       ERR("Failed to compile the conservative rasterizer's object function: ", err.description().getUTF8String());
       return {};
     }
-    return library.newFunction("conservative_object");
+    auto function = library.newFunction("conservative_object");
+    KeepLibrary(function, library);
+    return function;
   }
 
   // a fragment function for a pipeline without a pixel shader that does what a pixel shader would: discards the pixels
@@ -1173,15 +1208,16 @@ struct Group {
   WMT::Reference<WMT::Function>
   TestFragment(bool conservative, bool depth, bool bounds, uint32_t sample_mask, uint32_t culls, bool cull_depth) {
     std::lock_guard<mullion::mutex> lock(device_->test_fragments_mutex);
-    auto &function = device_->test_fragments[{conservative, depth, bounds, sample_mask, culls, cull_depth}];
-    if (!function)
-      function = CompileTestFragment(conservative, depth, bounds, sample_mask, culls, cull_depth);
-    return function;
+    auto &made = device_->test_fragments[{conservative, depth, bounds, sample_mask, culls, cull_depth}];
+    if (!made.function)
+      made = CompileTestFragment(conservative, depth, bounds, sample_mask, culls, cull_depth);
+    KeepLibrary(made.function, made.library);
+    return made.function;
   }
 
   // `depth`: it writes the depth, as a conservative rasterizer's that may discard does (a hull's too, whose pixels
   // it does not test)
-  WMT::Reference<WMT::Function>
+  MTLD3D12Device::SharedFunction
   CompileTestFragment(bool conservative, bool depth, bool bounds, uint32_t sample_mask, uint32_t culls, bool cull_depth) {
     // and a clamped depth where it may discard by cull distance
     depth |= conservative || (culls && cull_depth);
@@ -1244,7 +1280,7 @@ struct Group {
       ERR("Failed to compile the fragment function of a pipeline without a pixel shader: ", err.description().getUTF8String());
       return {};
     }
-    return library.newFunction("test_fragment");
+    return {library.newFunction("test_fragment"), library, {}};
   }
 
 public:
@@ -2497,12 +2533,12 @@ public:
 
   Binding
   RenderTargets(
-      Binding Pipeline, uint32_t Mask, uint32_t DSVPlanar, bool Statistics, bool Occluded, bool Coarse,
+      Binding Pipeline, uint32_t Mask, uint32_t DSVPlanar, bool Mapping, bool Statistics, bool Occluded, bool Coarse,
       WMTPixelFormat DSVFormat, const WMTPixelFormat (&Colors)[D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT]
   ) override {
     // a pass may have targets this pipeline does not write, as one a pipeline of more targets began (the list's
-    // SetPipelineState): its variant names them in the pass's formats, as Metal has a pipeline name every target of
-    // its pass, and writes none of them
+    // SetPipelineState), and lack some it does. a Metal 3 pipeline names every target of its pass, so its variant names
+    // those in the pass's formats and writes none of them: a pipeline of eight targets has one for each of 256 sets
     uint32_t unwritten = Mask & ~rtv_mask, unwritten_planes = DSVPlanar & ~dsv_mask;
     Mask &= rtv_mask;
     DSVPlanar &= dsv_mask;
@@ -2525,8 +2561,9 @@ public:
     // a pixel shader's discard of the depth bounds test takes its samples out of an occlusion query only before the
     // depth and stencil tests
     bool late = Occluded && depth_bounds_emulated && pixel_shader;
-    if (!Statistics && !late && !Coarse && Mask == rtv_mask && !other_encoding && !other_dsv &&
-        !unwritten && !unwritten_planes && (dsv_any_format ? !DSVPlanar : DSVPlanar == dsv_mask))
+    bool same_targets =
+        Mask == rtv_mask && !unwritten && !unwritten_planes && (dsv_any_format ? !DSVPlanar : DSVPlanar == dsv_mask);
+    if (!Statistics && !late && !Coarse && same_targets && !other_encoding && !other_dsv)
       return Pipeline;
     if (!Pipeline)
       Pipeline = WaitPipeline();
@@ -2538,6 +2575,16 @@ public:
     if (described == pipeline_descriptors_.end())
       return Pipeline;
     auto &descriptor = described->second;
+    // a mapped pipeline names only the targets it writes, so one draws in every pass that has the same of them. it
+    // cannot name one the pass lacks: Metal takes it, and its writes land in another target. of the depth stencil
+    // buffer it depends on nothing but where the depth its shader outputs goes
+    bool mapped = Mapping && !same_targets;
+    if (mapped) {
+      unwritten = unwritten_planes = 0;
+      DSVPlanar &= ref_ps.PixelShader.DepthOutput ? 1 : 0;
+      any_format &= DSVPlanar != 0;
+      other_dsv = false;
+    }
     std::array<uint64_t, 5> key{
         Mask | (DSVPlanar << D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT) |
         (uint32_t(Statistics) << (D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT + 2)) |
@@ -2545,7 +2592,8 @@ public:
         (uint32_t(Coarse) << (D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT + 4)) |
         (other_encoding << (D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT + 5)) |
         (unwritten_planes << (2 * D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT + 5)) |
-        (uint64_t(any_format || other_dsv || unwritten_planes ? DSVFormat : WMTPixelFormatInvalid) << 32)
+        (uint32_t(mapped) << (2 * D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT + 7)) |
+        (uint64_t(!mapped && (any_format || other_dsv || unwritten_planes) ? DSVFormat : WMTPixelFormatInvalid) << 32)
     };
     for (unsigned i = 0; i < std::size(Colors); i++)
       if (unwritten & (1u << i))
@@ -2554,7 +2602,7 @@ public:
     if (found != descriptor.variants.end())
       return found->second;
     WMT::Reference<WMT::Error> error;
-    // Metal's pipeline formats must match its pass, including the slots with no texture (Metal Programming Guide,
+    // a Metal 3 pipeline's formats must match its pass, including the slots with no texture (Metal Programming Guide,
     // Graphics Rendering: Render Command Encoder, Creating and Configuring a Render Pipeline Descriptor)
     auto pipeline = std::visit(
         [&](auto info) {
@@ -2602,7 +2650,7 @@ public:
             info.stencil_pixel_format = WMTPixelFormatInvalid;
           else if (any_format || other_dsv)
             info.stencil_pixel_format = DSVFormat;
-          return MetalPipeline(info, error);
+          return mapped ? MappedPipeline(info, error) : MetalPipeline(info, error);
         },
         descriptor.info
     );

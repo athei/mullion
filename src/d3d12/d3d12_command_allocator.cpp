@@ -631,7 +631,7 @@ MTLD3D12CommandAllocatorImpl::EncodeIndirectRenderCommand(
   info.inherit_depth_bias = 1;
   info.inherit_depth_clip_mode = 1;
   info.inherit_depth_stencil_state = 1;
-  info.support_color_attachment_mapping = 0;
+  info.support_color_attachment_mapping = static_cast<RenderEncoderData *>(encoder_current)->color_attachment_mapping;
   info.support_dynamic_attribute_stride = 0;
   info.support_ray_tracing = 0;
   info.type = pCmdSig->CommandType == D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED ? WMTIndirectCommandTypeDrawIndexed

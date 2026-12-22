@@ -546,8 +546,8 @@ class MTLD3D12CommandQueueImpl : public MTLD3D12Pageable<MTLD3D12CommandQueue, I
     for (unsigned i = 0; i < x->colors.size(); i++)
       if (!same(x->colors[i], y->colors[i]) || x->colors[i].resolve_attachment || y->colors[i].resolve_attachment)
         return false;
-    return same(x->depth, y->depth) && same(x->stencil, y->stencil) &&
-           x->visibility_buffer == y->visibility_buffer && x->rasterless == y->rasterless &&
+    return same(x->depth, y->depth) && same(x->stencil, y->stencil) && x->visibility_buffer == y->visibility_buffer &&
+           x->rasterless == y->rasterless && x->color_attachment_mapping == y->color_attachment_mapping &&
            x->render_target_width == y->render_target_width && x->render_target_height == y->render_target_height &&
            x->render_target_array_length == y->render_target_array_length &&
            x->default_raster_sample_count == y->default_raster_sample_count &&
@@ -2343,6 +2343,7 @@ public:
         render_pass_info.visibility_buffer = data->visibility_buffer;
         // a slot is zero until the one pass that counts in it does (VisibilitySlot)
         render_pass_info.visibility_accumulate = true;
+        render_pass_info.color_attachment_mapping = data->color_attachment_mapping;
       }
       // its work before it, and that of the passes that go on in it
       auto befores = [&](auto &&each) {

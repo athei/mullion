@@ -1,0 +1,13 @@
+# a pass over the size Metal takes for mapped targets is made for them, which API validation refuses
+# validate
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -1462,7 +1462,7 @@ public:
+       // validation refuses a larger one, which without it loses its colors or fails. a tile holds some formats of less
+       // than 8 bytes in 8, as RGB10A2Uint, and aligns the others, so each target counts as 8 at least
+       render->color_attachment_mapping =
+-          color_bytes <= 64 && color_bytes * samples <= 128 && device_->MapsColorAttachments();
++          device_->MapsColorAttachments();
+       if (dsv.Texture && pso_graphics_->dsv_mask) {
+         auto &AttachmentDesc = dsv;
+         effective_rtvs++;
