@@ -1,8 +1,8 @@
 # conflicting embedded signatures are accepted
 --- a/src/d3d12/d3d12_pipeline_graphics.cpp
 +++ b/src/d3d12/d3d12_pipeline_graphics.cpp
-@@ -1414,8 +1414,8 @@
-       if (FAILED(microsoft::DXBCGetRootSignature(code.pShaderBytecode, &part, &size)))
+@@ -2619,8 +2619,8 @@ CreateGraphicsPipelineState(
+       if (FAILED(microsoft::DXBCGetRootSignature(code.pShaderBytecode, code.BytecodeLength, &part, &size)))
          continue;
        if (signature) {
 -        if (size != signature_size || memcmp(part, signature, size))
