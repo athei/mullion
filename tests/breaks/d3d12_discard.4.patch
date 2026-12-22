@@ -1,0 +1,12 @@
+# a copy to a discarded texture in the pass open at the discard is not loaded.
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -377,7 +377,7 @@
+   DiscardPoint
+   RecordingPoint() const {
+     auto current = allocator_->encoder_current;
+-    return {allocator_->encoder_last, current, current ? current->commands : 0};
++    return {allocator_->encoder_last, current, 0};
+   }
+
+   // the last pass with a timestamp query (EndQuery)
