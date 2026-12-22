@@ -2803,6 +2803,19 @@ Converter::operator()(const InstCalcLOD &lod) {
   );
 }
 
+// A LOD that has the sampler's bias, without the step in it that rounds Metal's mips up, which is not D3D's.
+static llvm::Value *
+WithoutMipStep(llvm::IRBuilderBase &ir, llvm::air::AIRBuilder &air, llvm::Value *SamplerMetadata, llvm::Value *LOD) {
+  auto Up = ir.CreateAnd(ir.CreateLShr(SamplerMetadata, SM50_SAMPLER_METADATA_ROUNDS_MIPS_UP), 1);
+  auto Step = ir.CreateFMul(
+      air.CreateConvertToFloat(ir.CreateTrunc(Up, air.getIntTy())),
+      llvm::ConstantFP::get(
+          air.getFloatTy(), std::ldexp(double(SM50_SAMPLER_LOD_STEP), -SM50_SAMPLER_METADATA_LOD_FRACTION_BITS)
+      )
+  );
+  return ir.CreateFSub(LOD, Step);
+}
+
 // The sampler selects the minification or magnification filter before the view runs out of mips.
 static llvm::Value *
 SamplerLOD(
@@ -2839,7 +2852,8 @@ Converter::CalculateLOD(
   using namespace llvm::air;
   if (!Level)
     Level = air.CreateCalculateLOD(Tex.Texture, Tex.Handle, Sampler, Coord).second;
-  auto Unclamped = ir.CreateFAdd(Level, DecodeSamplerBias(SamplerMetadata));
+  auto Unclamped =
+      WithoutMipStep(ir, air, SamplerMetadata, ir.CreateFAdd(Level, DecodeSamplerBias(SamplerMetadata)));
   auto Mips = air.CreateTextureQuery(Tex.Texture, Tex.Handle, Texture::num_mip_levels, ir.getInt32(0));
   auto Last = air.CreateConvertToFloat(ir.CreateSub(Mips, ir.getInt32(1)), Signedness::Unsigned);
   // the sampler's clamp first, MinLOD over MaxLOD where they cross (D3D11.3 7.18.11), within the mips there are; then
@@ -3188,7 +3202,9 @@ Converter::MinMaxFilter(
   // bias includes the sampler's, and a shader clamp already includes the view's.
   auto Bias = Footprint.Bias ? Footprint.Bias : DecodeSamplerBias(SamplerMetadata);
   auto MinLOD = Footprint.MinLOD ? Footprint.MinLOD : DecodeTextureMinLODClamp(Tex.Metadata);
-  auto Sampled = SamplerLOD(ir, air, SamplerMetadata, ir.CreateFAdd(Level, Bias), false);
+  auto Sampled = SamplerLOD(
+      ir, air, SamplerMetadata, WithoutMipStep(ir, air, SamplerMetadata, ir.CreateFAdd(Level, Bias)), false
+  );
   auto LOD = FilterFixed(ir, air, FMax(Sampled, MinLOD));
 
   // the texels and their reduction are one function per kind of texture, border and offset, which every sample of
@@ -3493,7 +3509,7 @@ Converter::SamplingResidency(
     } else if (Implicit && Bias) {
       Level = ir.CreateFAdd(Level, Bias);
     }
-    auto LOD = SamplerLOD(ir, air, SamplerMetadata, Level, false);
+    auto LOD = SamplerLOD(ir, air, SamplerMetadata, WithoutMipStep(ir, air, SamplerMetadata, Level), false);
     LOD = air.CreateFPBinOp(AIRBuilder::fmax, LOD, MinLOD ? MinLOD : DecodeTextureMinLODClamp(Tex.Metadata));
     LOD = FilterFixed(ir, air, LOD);
     auto Shift = air.TexelOffsets ? ir.CreateShuffleVector(air.TexelOffsets, {0, 1}) : air.getInt2(Offset[0], Offset[1]);
