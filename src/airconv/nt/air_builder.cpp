@@ -1,4 +1,5 @@
 #include "air_builder.hpp"
+#include "../transforms/drop_texture_fences.hpp"
 #include "llvm/IR/TypedPointerType.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/IR/DerivedTypes.h"
@@ -678,8 +679,12 @@ AIRBuilder::CreateWrite(
   FnName += getTypeOverloadSuffix(getTexelType(Texture), getTexelSign(Texture));
 
   auto Write = AirCall(FnName, getVoidTy(), Ops, Attrs, {getTextureHandleType(Texture)});
-  if (Texture.memory_access == Texture::acesss_readwrite) // a thread reads what it wrote only past a fence
-    CreateTextureFence(Texture, Handle);
+  // a thread reads what it wrote, and its later store to a texel stays the later one, only past a fence
+  if (Texture.memory_access == Texture::acesss_readwrite) {
+    auto Fence = CreateTextureFence(Texture, Handle);
+    if (Texture.StoresOnly)
+      Fence->setMetadata(StoreFenceMetadata, MDNode::get(getContext(), {}));
+  }
   return Write;
 }
 

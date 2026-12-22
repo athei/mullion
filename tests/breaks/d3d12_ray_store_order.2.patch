@@ -1,0 +1,15 @@
+# a ray tracing shader that stores once is taken for the only one that stores to the texture
+# family native
+# family native-metal3
+--- a/src/airconv/dxil_converter.cpp
++++ b/src/airconv/dxil_converter.cpp
+@@ -1145,8 +1145,7 @@
+   // whether the thread can run another shader after the store, of this library or of another, that stores to the
+   // texel: any other ray tracing shader returns to one, and may run again
+   auto shader_follows = [&](CallInst *store) {
+-    if (!library)
+-      return false;
++    return false;
+     if (!generators.count(store->getFunction()))
+       return true;
+     return any_of(instructions(store->getFunction()), [&](llvm::Instruction &I) {

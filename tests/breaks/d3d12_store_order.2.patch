@@ -1,0 +1,13 @@
+# every two stores are taken to be to different texels
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -112,6 +112,7 @@
+   // around all others A is in, or null
+   bool
+   Apart(CallInst *A, CallInst *B, const Loop *Outermost) {
++    return true;
+     SmallVector<Loop *, 4> Common, Other;
+     for (auto *L = LI.getLoopFor(A->getParent()); L; L = L->getParentLoop())
+       (L->contains(B->getParent()) ? Common : Other).push_back(L);

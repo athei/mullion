@@ -5,15 +5,12 @@
 // Metal's fast forms give these results on the GPU the test runs on, though MSL 6.3/8.1 leave NaN/INF undefined.
 // runtime buffer operands cover every pair of edge values, in every width and stage, with and without precise.
 // stored library call instructions require each operation to use its fast form; declarations do not count.
-#include "d3d12_test.hpp"
+#include "converted_library.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
 #include <limits>
-#include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <sstream>
 
 static const char hlsl[] = R"hlsl(
@@ -42,48 +39,6 @@ uint4 ps(float4 position : SV_Position) : SV_Target {
   for (uint op = 0; op < OPERATIONS; op++) dst[id.x * OPERATIONS + op] = evaluate(id.x, op);
 }
 )hlsl";
-
-static std::string
-converted_calls(const std::string &code) {
-  auto unix_name = reinterpret_cast<char *(__cdecl *)(const WCHAR *)>(
-      GetProcAddress(GetModuleHandleA("kernel32.dll"), "wine_get_unix_file_name")
-  );
-  auto spawn = reinterpret_cast<LONG(WINAPI *)(char *const *, int)>(
-      GetProcAddress(GetModuleHandleA("ntdll.dll"), "__wine_unix_spawnvp")
-  );
-  WCHAR exe[MAX_PATH], temporary[MAX_PATH], name[MAX_PATH];
-  if (!expect(unix_name && spawn && GetModuleFileNameW(nullptr, exe, std::size(exe)) &&
-                  GetTempPathW(std::size(temporary), temporary) && GetTempFileNameW(temporary, L"mm", 0, name),
-              "converter paths or process launch unavailable"))
-    return {};
-  std::filesystem::path source(name), output(source.wstring() + L".ll");
-  auto tool = std::filesystem::path(exe).parent_path().parent_path().parent_path() / "src" / "airconv" / "darwin" /
-              "airconv";
-  {
-    std::ofstream file(source, std::ios::binary);
-    file.write(code.data(), code.size());
-    if (!expect(bool(file), "pipeline library was not written")) {
-      DeleteFileW(source.c_str());
-      return {};
-    }
-  }
-  char *paths[] = {unix_name(tool.c_str()), unix_name(source.c_str()), unix_name(output.c_str())};
-  std::string calls;
-  if (expect(paths[0] && paths[1] && paths[2], "no Unix converter paths")) {
-    const char *args[] = {paths[0], "-S", paths[1], "-o", paths[2], nullptr};
-    if (expect(spawn(const_cast<char *const *>(args), TRUE) == 0, "library disassembly failed: %ls", tool.c_str())) {
-      std::ifstream file(output);
-      calls.assign(std::istreambuf_iterator<char>(file), {});
-      expect(!calls.empty(), "no converted instructions");
-    }
-  }
-  for (auto path : paths)
-    if (path)
-      HeapFree(GetProcessHeap(), 0, path);
-  DeleteFileW(source.c_str());
-  DeleteFileW(output.c_str());
-  return calls;
-}
 
 int
 main(int argc, char **argv) {

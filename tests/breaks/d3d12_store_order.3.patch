@@ -1,0 +1,14 @@
+# an element read after a loop is taken for the one in the loop
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -208,7 +208,7 @@
+     auto *Home = Def ? LI.getLoopFor(Def->getParent()) : nullptr;
+     for (auto *User : V->users())
+       if (match(User, m_ExtractElt(m_Specific(V), m_SpecificInt(I))) &&
+-          LI.getLoopFor(cast<Instruction>(User)->getParent()) == Home)
++          (Home || !Home))
+         return SE.getSCEV(User);
+     auto &Block = Def ? *Def->getParent() : cast<Argument>(V)->getParent()->getEntryBlock();
+     auto Before = Def && !isa<PHINode>(Def) ? std::next(Def->getIterator()) : Block.getFirstInsertionPt();
