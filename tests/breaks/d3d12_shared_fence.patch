@@ -1,11 +1,11 @@
 # a shared Direct3D 12 fence does not watch its event, so a Direct3D 11 signal never reaches its waiters
---- a/src/d3d12/d3d12_fence.cpp
-+++ b/src/d3d12/d3d12_fence.cpp
-@@ -99,7 +99,6 @@
-     auto &watcher = Watcher::Get();
-     if (!watch)
-       watch = watcher.Watch(weak_from_this());
--    listener->setEventOnValue(event, watcher.reached, expected);
+--- a/src/mullion/mullion_fence.hpp
++++ b/src/mullion/mullion_fence.hpp
+@@ -392,7 +392,6 @@
+     std::erase_if(notified, [&](uint64_t notifying) { return notifying <= signaled; });
+     if (!notified.insert(expected).second)
+       return false;
+-    listener().setEventOnValue(event, watcher.reached, expected);
      return false;
    }
  };

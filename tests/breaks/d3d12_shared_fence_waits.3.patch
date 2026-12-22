@@ -1,9 +1,12 @@
 # a released fence stays registered even if no notification ever arrives
---- a/src/d3d12/d3d12_fence.cpp
-+++ b/src/d3d12/d3d12_fence.cpp
-@@ -85,5 +85,3 @@
-
-   ~Completion() override {
+--- a/src/mullion/mullion_fence.hpp
++++ b/src/mullion/mullion_fence.hpp
+@@ -333,8 +333,6 @@
+   std::optional<Watcher::Watches::iterator> watch;
+ 
+   ~FenceCompletion() override {
 -    if (watch)
 -      Watcher::Get().Unwatch(*watch);
    }
+ 
+   uint64_t

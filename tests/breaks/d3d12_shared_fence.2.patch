@@ -1,12 +1,11 @@
 # a Direct3D 12 signal of a shared fence does not reach its event
---- a/src/d3d12/d3d12_fence.cpp
-+++ b/src/d3d12/d3d12_fence.cpp
-@@ -177,8 +177,6 @@
-   void
-   Signaled(uint64_t Value) override {
-     completion->Reach(Value);
--    if (shared_)
--      shared_->event.signalValue(Value);
-   }
-
-   HRESULT
+--- a/src/mullion/mullion_fence.hpp
++++ b/src/mullion/mullion_fence.hpp
+@@ -357,7 +357,6 @@
+   Signaled(uint64_t signaled, const std::function<void(uint64_t)> &set_back = {}) {
+     Reach([&](uint64_t from) {
+       if (!state || !state->Signal(event, signaled)) {
+-        event.signalValue(signaled);
+         return std::max(from, signaled);
+       }
+       if (set_back && signaled < from)

@@ -1,12 +1,12 @@
 # each notification of a shared fence sets an event of its own, which nothing closes
---- a/src/d3d12/d3d12_fence.cpp
-+++ b/src/d3d12/d3d12_fence.cpp
-@@ -99,7 +99,7 @@
-     auto &watcher = Watcher::Get();
-     if (!watch)
-       watch = watcher.Watch(weak_from_this());
--    listener->setEventOnValue(event, watcher.reached, expected);
-+    listener->setEventOnValue(event, CreateEventW(nullptr, FALSE, FALSE, nullptr), expected);
+--- a/src/mullion/mullion_fence.hpp
++++ b/src/mullion/mullion_fence.hpp
+@@ -392,7 +392,7 @@
+     std::erase_if(notified, [&](uint64_t notifying) { return notifying <= signaled; });
+     if (!notified.insert(expected).second)
+       return false;
+-    listener().setEventOnValue(event, watcher.reached, expected);
++    listener().setEventOnValue(event, CreateEventW(nullptr, FALSE, FALSE, nullptr), expected);
      return false;
    }
  };
