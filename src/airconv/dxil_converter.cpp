@@ -24,6 +24,8 @@
 #include "nt/dxbc_converter_base.hpp"
 #include "airconv_ray.h"
 #include "DXBCParser/BlobContainer.h"
+#include "llvm/ADT/DepthFirstIterator.h"
+#include "llvm/Analysis/CFG.h"
 #include "llvm/Analysis/LoopInfo.h"
 #include "llvm/IR/Dominators.h"
 #include "llvm/IR/Constants.h"
@@ -1078,6 +1080,7 @@ if (auto resources = M.getNamedMetadata("dx.resources")) {
                ? call
                : nullptr;
   };
+  std::map<uint32_t, SmallVector<CallInst *, 2>> stores;
   for (auto &F : M) {
     if (!F.getName().starts_with("dx.op."))
       continue;
@@ -1108,10 +1111,57 @@ if (auto resources = M.getNamedMetadata("dx.resources")) {
         } else if (cls == UAV) {
           info.uavMap[id].read |= read;
           info.uavMap[id].written |= written;
+          if (how == TextureStore || how == TextureStoreSample)
+            stores[id].push_back(consumer);
         }
       }
     }
   }
+  // whether one thread can run `to` after `from`; what a function that is called does, each of its calls does again, so
+  // a store in one also follows itself
+  auto follows = [](CallInst *from, CallInst *to) {
+    if (from->getFunction() != to->getFunction() || !from->getFunction()->use_empty())
+      return true;
+    if (from != to)
+      return isPotentiallyReachable(from, to);
+    // LLVM's query gives up after 32 blocks
+    return llvm::any_of(successors(from->getParent()), [&](auto next) {
+      return llvm::is_contained(depth_first(next), from->getParent());
+    });
+  };
+  // the ray generation shaders of a library, each of which a thread runs once
+  auto model = M.getNamedMetadata("dx.shaderModel");
+  auto stage = model ? cast<MDString>(model->getOperand(0)->getOperand(0))->getString() : "";
+  bool library = stage == "lib";
+  const bool loops = library || stage == "cs" || stage == "ps";
+  std::set<Function *> generators;
+  if (library)
+    for (auto entry : M.getNamedMetadata("dx.entryPoints")->operands())
+      if (auto kind = tag(dyn_cast_or_null<MDNode>(entry->getOperand(4).get()), 8);
+          kind && md_uint(*kind) == SM50_RAY_SHADER_RAY_GENERATION)
+        generators.insert(mdconst::extract_or_null<Function>(entry->getOperand(0)));
+  // whether the thread can run another shader after the store, of this library or of another, that stores to the
+  // texel: any other ray tracing shader returns to one, and may run again
+  auto shader_follows = [&](CallInst *store) {
+    if (!library)
+      return false;
+    if (!generators.count(store->getFunction()))
+      return true;
+    return any_of(instructions(store->getFunction()), [&](llvm::Instruction &I) {
+      auto call = dyn_cast<CallInst>(&I);
+      if (!call || isa<IntrinsicInst>(call) ||
+          (is_dx_op(call) && opcode(call) != TraceRay && opcode(call) != CallShader))
+        return false;
+      return isPotentiallyReachable(store, call);
+    });
+  };
+  // without `loops`, a store in a function that is called counts as one in a loop
+  for (auto &[id, calls] : stores)
+    info.uavMap[id].stores_again =
+        (loops || llvm::none_of(calls, [&](auto call) { return follows(call, call); })) &&
+        llvm::any_of(calls, [&](auto from) {
+          return shader_follows(from) || llvm::any_of(calls, [&](auto to) { return follows(from, to); });
+        });
 }
 
 // links into a library's module the functions it calls that another library of its state object defines, with their

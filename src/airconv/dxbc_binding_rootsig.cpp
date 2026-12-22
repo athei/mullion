@@ -299,14 +299,14 @@ public:
         },
         air::to_air_scaler_type(UAV.scaler_type)
     );
-    auto MemoryAccess = UAV.written
-                            ? (UAV.read ? Texture::MemoryAccess::acesss_readwrite : Texture::MemoryAccess::access_write)
-                            : Texture::MemoryAccess::access_read;
+    auto MemoryAccess = UAV.written ? (UAV.fenced() ? Texture::MemoryAccess::acesss_readwrite
+                                                    : Texture::MemoryAccess::access_write)
+                                    : Texture::MemoryAccess::access_read;
     auto [Handle, Metadata, FormatRange] =
         GetTextureDescriptor(Builder, HeapPointer, Index, ResourceKind, UAV.range.lower_bound, DescriptorOffset);
     return TextureDescirptor{
         Handle,  Metadata, UAV.global_coherent, ResourceKind, ResourceKindLogical, MemoryAccess, SampleType,
-        FormatRange, true
+        FormatRange, true, UAV.written && !UAV.read
     };
   }
 

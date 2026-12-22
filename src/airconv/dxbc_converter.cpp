@@ -2062,7 +2062,7 @@ static int SM50InitializeUncached(
   }
   for (auto &[range_id, uav] : shader_info->uavMap) {
     auto access =
-      uav.written ? (uav.read ? MemoryAccess::read_write : MemoryAccess::write)
+      uav.written ? (uav.fenced() ? MemoryAccess::read_write : MemoryAccess::write)
                   : MemoryAccess::read;
     auto attr_index = GetArgumentIndex(SM50BindingType::UAV, range_id);
     if (uav.resource_type != ResourceType::NonApplicable) {

@@ -48,6 +48,7 @@
 #include "transforms/merge_sample_branches.hpp"
 #include "transforms/merge_minmax_branches.hpp"
 #include "transforms/simdgroup_implicit_membarrier.hpp"
+#include "transforms/drop_texture_fences.hpp"
 #include "transforms/hoist_loads.hpp"
 #include "transforms/hoist_derivatives.hpp"
 
@@ -443,6 +444,9 @@ runOptimizationPasses(llvm::Module &M, llvm::raw_ostream &Error) {
     GlobalCleanupPM.addPass(llvm::air::Lower16BitTexReadPass());
     // MULLION_AIRCONV_SKIP names what the converter leaves out, to find the one a shader goes wrong with
     auto skip = getenv("MULLION_AIRCONV_SKIP") ?: getenv("DXMT_AIRCONV_SKIP");
+    // before the passes that move and merge loads, which stop at a fence. MULLION_AIRCONV_SKIP=drop-texture-fences
+    // leaves a fence after every store to a texture one thread stores to more than once
+    GlobalCleanupPM.addPass(llvm::air::DropTextureFencesPass(!skip || !strstr(skip, "drop-texture-fences")));
     if (!skip || !strstr(skip, "simdgroup-barrier"))
       GlobalCleanupPM.addPass(llvm::air::SimdgroupImplicitMemBarrierPass());
     GlobalCleanupPM.addPass(llvm::air::GuardOutOfBoundsPass());

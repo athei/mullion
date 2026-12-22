@@ -1,0 +1,26 @@
+# the stores of a loop are fenced in every stage
+# family native
+# family native-metal3
+--- a/src/airconv/dxbc_converter_cfg.cpp
++++ b/src/airconv/dxbc_converter_cfg.cpp
+@@ -828,8 +828,7 @@
+
+   find_repeated_stores(
+       all_bb, shader_info,
+-      sm50_shader->shader_type == microsoft::D3D11_SB_COMPUTE_SHADER ||
+-          sm50_shader->shader_type == microsoft::D3D10_SB_PIXEL_SHADER
++      true
+   );
+   return all_bb;
+ }
+--- a/src/airconv/dxil_converter.cpp
++++ b/src/airconv/dxil_converter.cpp
+@@ -1138,7 +1138,7 @@
+   auto model = M.getNamedMetadata("dx.shaderModel");
+   auto stage = model ? cast<MDString>(model->getOperand(0)->getOperand(0))->getString() : "";
+   bool library = stage == "lib";
+-  const bool loops = library || stage == "cs" || stage == "ps";
++  const bool loops = true;
+   std::set<Function *> generators;
+   if (library)
+     for (auto entry : M.getNamedMetadata("dx.entryPoints")->operands())

@@ -29,6 +29,23 @@ Metal, so a macOS release can be checked for it without Mullion.
 | `sign-bit-counts` | Metal's compiler counts the leading zeros and the ones of a value it can tell is all ones or zero (a sign-extended bool) as if it were 16 bits wide: `clz(c == 0 ? ~0u : 0u)` is 16, `popcount` of it 16 | M6, macOS 27.3 | Every 32-bit `clz` is a `ctz` of the reversed bits, and every 32-bit `popcount` a `popcount` of them, which Metal does not fold back ([`airconv_context.cpp`](../src/airconv/airconv_context.cpp)) |
 | `constant-dividends` | Metal's compiler divides a constant by a variable wrongly for some divisors, how many depending on the program around it: `0xfffffffe / 3` gives `0x55555555`, and over a million divisors `0xfffffffe / y` was wrong for 12% in one kernel (a division of two variables is right) | M6, macOS 27.3 | A 32-bit constant dividend goes through `reverse_bits` twice, which Metal does not fold, so the division is of two values |
 
+A thread's stores to a texture have no order in Metal: it can keep the first of two to one texel, which Direct3D does
+not allow. On an M5 Max, macOS 27.3, plain Metal kept it in 6 to 12% of the texels, on Metal 3 and Metal 4 queues; a
+`texture.fence()` between the two keeps the second, `atomic_thread_fence(mem_flags::mem_texture)` does not. The
+converter fences a store that another can follow, except where it can tell that the other is to another texel
+([`drop_texture_fences.cpp`](../src/airconv/transforms/drop_texture_fences.cpp)).
+
+It adds no fence for a texture with a store in a loop in a vertex, hull, domain, geometry, amplification or mesh
+shader, unless the shader also reads the texture or changes it with an atomic. These become Metal vertex, object and
+mesh functions, and there a loop of fenced stores hangs the GPU: on an M5 Max, 256 invocations of a vertex shader or 255
+of a domain shader that each store to 128x128 texels did in 9 of 12 runs, and in none without the fences. So the order
+Direct3D asks for is not kept for the stores of such a texture.
+
+`MULLION_AIRCONV_SKIP=drop-texture-fences` leaves out `drop_texture_fences.cpp`, not the fences. The tests are
+[`d3d12_store_order`](../tests/d3d12/d3d12_store_order.cpp),
+[`d3d12_ray_store_order`](../tests/d3d12/d3d12_ray_store_order.cpp) and, for each stage but amplification and mesh
+shaders and a hull shader's control point phase, [`d3d12_stage_stores`](../tests/d3d12/d3d12_stage_stores.cpp).
+
 Not worked around: the same 16-bit view of a sign-extended bool also reaches `min` and `max` of two such values and a
 third (`min(min(v1, v2), a)` is `0xffff`). Doing so would cost every integer `min` and `max` an operation, and the
 values only come from comparisons a shader stores as integers; `tests/fuzz.py` still finds it in about one program in

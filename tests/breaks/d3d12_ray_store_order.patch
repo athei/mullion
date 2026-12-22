@@ -1,0 +1,13 @@
+# a ray tracing shader is taken for one that has its thread to itself, so its last store loses its fence
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -33,6 +33,7 @@
+ // after which other shaders run on the thread, or a dispatcher of them
+ static bool
+ StartsThread(const Function &F) {
++  return true;
+   for (auto *Stage : {"air.kernel", "air.vertex", "air.fragment", "air.object", "air.mesh"})
+     if (auto *Entries = F.getParent()->getNamedMetadata(Stage))
+       for (auto *Entry : Entries->operands())

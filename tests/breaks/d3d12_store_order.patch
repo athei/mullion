@@ -1,0 +1,14 @@
+# only a texture the shader reads is fenced
+# family native
+# family native-metal3
+--- a/src/airconv/dxbc_converter.hpp
++++ b/src/airconv/dxbc_converter.hpp
+@@ -69,7 +69,7 @@
+   uint32_t arg_counter_index = 0;
+
+   // the texture is bound read_write rather than write-only
+-  bool fenced() const { return read || stores_again; }
++  bool fenced() const { return read; }
+ };
+ struct ConstantBufferInfo {
+   ResourceRange range;

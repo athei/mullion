@@ -103,6 +103,9 @@ public:
   // a multisample texture's plane count, nonzero where it is a 2D array of a layer per slice and sample, read where
   // SingleSample holds (SM50_TEXTURE_MULTISAMPLE_METADATA_PLANE_COUNT)
   Value *Planes = nullptr;
+  // a texture the shader stores to and never reads: its fences are for the order of a thread's stores alone, and are
+  // marked StoreFenceMetadata
+  bool StoresOnly = false;
 };
 
 enum class Signedness { DontCare, Signed, Unsigned };

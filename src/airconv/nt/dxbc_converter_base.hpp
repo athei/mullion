@@ -719,6 +719,7 @@ public:
     llvm::air::Texture Texture;
     Texture.kind = Descriptor.ResourceKind;
     Texture.memory_access = Descriptor.MemoryAccess;
+    Texture.StoresOnly = Descriptor.StoresOnly;
     Texture.sample_type = Descriptor.SampleType;
     if (llvm::air::AIRBuilder::getTextureInfo(Texture.kind).is_ms) {
       Texture.SingleSample = ir.CreateICmpNE(

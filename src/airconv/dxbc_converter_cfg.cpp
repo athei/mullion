@@ -2,6 +2,7 @@
 #include "dxbc_converter.hpp"
 #include "dxbc_instructions.hpp"
 #include <memory>
+#include <set>
 #include <stack>
 
 using namespace microsoft;
@@ -62,6 +63,65 @@ to_shader_scaler_type(microsoft::D3D10_SB_RESOURCE_RETURN_TYPE type) {
   Refuse("an invalid resource return type");
   return ScalerDataType::Float;
 };
+
+static std::vector<BasicBlock *>
+successors(const BasicBlock &bb) {
+  return std::visit(
+      patterns{
+          [](const BasicBlockConditionalBranch &to) { return std::vector{to.true_branch, to.false_branch}; },
+          [](const BasicBlockUnconditionalBranch &to) { return std::vector{to.target}; },
+          [](const BasicBlockSwitch &to) {
+            std::vector<BasicBlock *> all;
+            if (to.case_default)
+              all.push_back(to.case_default);
+            for (auto &[_, body] : to.cases)
+              all.push_back(body);
+            return all;
+          },
+          [](const BasicBlockInstanceBarrier &to) { return std::vector{to.active, to.sync}; },
+          [](const BasicBlockHullShaderWriteOutput &to) { return std::vector{to.epilogue}; },
+          [](const BasicBlockCall &to) { return std::vector{to.return_point}; },
+          [](const BasicBlockDXIL &to) { return std::vector{to.next}; },
+          [](const auto &) { return std::vector<BasicBlock *>{}; },
+      },
+      bb.target
+  );
+}
+
+// marks the textures of which a store can be followed by another (UnorderedAccessViewInfo::stores_again), those with a
+// store in a loop only if `loops`
+static void
+find_repeated_stores(const std::vector<std::unique_ptr<BasicBlock>> &all_bb, ShaderInfo &shader_info, bool loops) {
+  std::map<uint32_t, std::set<const BasicBlock *>> stores;
+  for (auto &bb : all_bb)
+    bb->instructions.for_each(patterns{
+        [&](const InstStoreUAVTyped &store) {
+          auto &uav = shader_info.uavMap[store.dst.range_id];
+          if (uav.resource_type != ResourceType::TextureBuffer && !stores[store.dst.range_id].insert(bb.get()).second)
+            uav.stores_again = true;
+        },
+        [](const auto &) {},
+    });
+  for (auto &[range_id, blocks] : stores) {
+    auto &uav = shader_info.uavMap[range_id];
+    bool in_loop = false;
+    for (auto from = blocks.begin(); from != blocks.end() && !(uav.stores_again && loops); from++) {
+      std::set<const BasicBlock *> seen;
+      auto next = successors(**from);
+      while (!next.empty() && !(uav.stores_again && loops)) {
+        auto bb = next.back();
+        next.pop_back();
+        if (!seen.insert(bb).second)
+          continue;
+        uav.stores_again |= blocks.contains(bb);
+        in_loop |= bb == *from;
+        auto after = successors(*bb);
+        next.insert(next.end(), after.begin(), after.end());
+      }
+    }
+    uav.stores_again &= loops || !in_loop;
+  }
+}
 
 std::vector<std::unique_ptr<BasicBlock>>
 read_control_flow(
@@ -761,6 +821,11 @@ read_control_flow(
     call_targets = new_call_targets;
   }
 
+  find_repeated_stores(
+      all_bb, shader_info,
+      sm50_shader->shader_type == microsoft::D3D11_SB_COMPUTE_SHADER ||
+          sm50_shader->shader_type == microsoft::D3D10_SB_PIXEL_SHADER
+  );
   return all_bb;
 }
 
