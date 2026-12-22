@@ -255,6 +255,9 @@ main(int argc, char **argv) {
           continue;
         if (unordered && !(support.Support1 & D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW))
           continue;
+        // Metal writes no texture buffer of BGRA8, so its buffer views are refused
+        if (typed_buffer && unordered && f.id == DXGI_FORMAT_B8G8R8A8_UNORM)
+          continue;
         if ((mode == 3 || mode == 5) && !(support.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD))
           continue;
         if ((mode == 4 || mode == 6) && !(support.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE))

@@ -238,8 +238,10 @@ CreateMTLTextureDescriptorInternal(
   if (BindFlags & D3D11_BIND_UNORDERED_ACCESS) {
     if (BindFlags & D3D11_BIND_DEPTH_STENCIL)
       return E_INVALIDARG;
-    if (!WritableBGRATexture(pDevice, srgb ? Forget_sRGB(metal_format.PixelFormat) : metal_format.PixelFormat) &&
+    const auto written = srgb ? Forget_sRGB(metal_format.PixelFormat) : metal_format.PixelFormat;
+    if (!WritableBGRATexture(pDevice, written) &&
         !TypedUnorderedAccess(
+            written,
             srgb ? MTLGetDXGIFormatCapability(metal_format, pDevice->GetMTLPixelFormatCapability(encoded)) : capability,
             pDevice->GetMTLPixelFormatCapability(srgb ? encoded : metal_format.BufferPixelFormat)
         ))

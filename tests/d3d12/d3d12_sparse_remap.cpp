@@ -103,7 +103,8 @@ typed_clears(ID3D12Device *device, ID3D12CommandQueue *queue, ID3D12CommandAlloc
       continue;
     D3D12_FEATURE_DATA_FORMAT_SUPPORT support{format.id};
     CHECK(device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support)));
-    if (!(support.Support1 & D3D12_FORMAT_SUPPORT1_BUFFER) ||
+    // Metal writes no texture buffer of BGRA8, so its buffer views are refused
+    if (format.id == DXGI_FORMAT_B8G8R8A8_UNORM || !(support.Support1 & D3D12_FORMAT_SUPPORT1_BUFFER) ||
         !(support.Support1 & D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW))
       continue;
     widths |= 1u << format.bytes;
