@@ -1,0 +1,12 @@
+# a timestamp keeps a discard although the pass it ends was open since and wrote the texture through a UAV.
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -5009,7 +5009,7 @@
+       // action (FoldClears), whose time is then that pass's
+       auto open = allocator_->encoder_current;
+       // a pass open since a discard may have written the texture through a UAV
+-      bool discards = !open && discard_point_ == RecordingPoint();
++      bool discards = discard_point_.last == allocator_->encoder_last && discard_point_.current == open;
+       allocator_->InvalidateCurrentPass();
+       bool samples = open && (open->type == EncoderType::Render || open->type == EncoderType::Compute ||
+                               open->type == EncoderType::Blit);

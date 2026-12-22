@@ -1,0 +1,14 @@
+# a dispatch of no groups opens a pass, whose end Metal 3 does not sample.
+# family native-metal3
+diff --git a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -2645,8 +2645,6 @@ public:
+       return;
+     }
+     // no groups are no work (D3D11.3 18.6.2), and Metal 3 writes no timestamp at the end of a pass that has none
+-    if (!X || !Y || !Z)
+-      return;
+     if (Bundled() && Record([=](auto *l) { l->Dispatch(X, Y, Z); }))
+       return;
+     if (pso_compute_ && pso_compute_->groups_work_together) {
