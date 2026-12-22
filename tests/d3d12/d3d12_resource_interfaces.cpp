@@ -197,11 +197,15 @@ main() {
          {D3D12_RESOURCE_DIMENSION_TEXTURE1D, D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_DIMENSION_TEXTURE3D}) {
       if (method >= 7 && dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D)
         continue; // tiled tier 2 covers 2D textures, not 1D or tier 3's 3D textures
+      // the client area may be larger than a 3D texture can be
+      const UINT limit = dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? D3D12_REQ_TEXTURE3D_U_V_OR_W_DIMENSION
+                                                                         : D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+      const UINT width = std::min(UINT(client.right), limit), height = std::min(UINT(client.bottom), limit);
       for (UINT16 mips : {UINT16(1), UINT16(0)}) {
         D3D12_RESOURCE_DESC1 desc{dimension,
                                   0,
-                                  UINT64(client.right),
-                                  dimension == D3D12_RESOURCE_DIMENSION_TEXTURE1D ? 1u : UINT(client.bottom),
+                                  width,
+                                  dimension == D3D12_RESOURCE_DIMENSION_TEXTURE1D ? 1u : height,
                                   // D3D11.3 5.9.7.2: a tiled resource with a mip smaller than a tile is no array
                                   UINT16(method >= 7 && !mips ? 1 : 2),
                                   mips,

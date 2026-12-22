@@ -1,0 +1,14 @@
+# a texture higher than its dimension's limit is not refused
+diff --git a/src/d3d12/d3d12_texture.cpp b/src/d3d12/d3d12_texture.cpp
+index 9082c944..b73e735b 100644
+--- a/src/d3d12/d3d12_texture.cpp
++++ b/src/d3d12/d3d12_texture.cpp
+@@ -198,7 +198,7 @@ PopulateWMTTextureInfo(
+   const UINT depth_limit = Desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE1D   ? D3D12_REQ_TEXTURE1D_ARRAY_AXIS_DIMENSION
+                            : Desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D ? D3D12_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION
+                                                                                   : D3D12_REQ_TEXTURE3D_U_V_OR_W_DIMENSION;
+-  if (Desc.Width > limit || Desc.Height > limit || Desc.DepthOrArraySize > depth_limit)
++  if (Desc.Width > limit || Desc.DepthOrArraySize > depth_limit)
+     return FAIL(E_INVALIDARG);
+ 
+   if (Format.Flag & MTL_DXGI_FORMAT_VIDEO_PLANAR) {

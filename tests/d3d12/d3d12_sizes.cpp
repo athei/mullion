@@ -8,7 +8,11 @@
 //   at the heap's start, middle and end sample with their own border;
 // - a texture is 16384 texels wide and high, an array has 2048 layers (Microsoft Learn, "Hardware Feature Levels",
 //   maximum texture dimension; D3D12_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION), and the last texel of each holds what
-//   was copied into it.
+//   was copied into it;
+// - a texture past its dimension's limit in any direction (D3D12_REQ_TEXTURE1D_U_DIMENSION,
+//   D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION, D3D12_REQ_TEXTURE3D_U_V_OR_W_DIMENSION) or in its layers
+//   (D3D12_REQ_TEXTURE1D_ARRAY_AXIS_DIMENSION, D3D12_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION) is refused with E_INVALIDARG
+//   and has no allocation size, and one of exactly the limit is made. a cube map's faces are layers.
 #include "d3d12_test.hpp"
 
 static const char hlsl[] = R"hlsl(
@@ -233,5 +237,47 @@ main(int argc, char **argv) {
   CHECK(last_texel("the highest", 4, D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION, 1));
   CHECK(last_texel("the widest and highest", D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION, D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION, 1));
   CHECK(last_texel("the most layers", 4, 4, D3D12_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION));
+
+  struct Size {
+    D3D12_RESOURCE_DIMENSION dimension;
+    UINT64 width;
+    UINT height;
+    UINT16 depth;
+    bool allowed;
+  };
+  const UINT wide1 = D3D12_REQ_TEXTURE1D_U_DIMENSION, wide2 = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION,
+             wide3 = D3D12_REQ_TEXTURE3D_U_V_OR_W_DIMENSION, layers1 = D3D12_REQ_TEXTURE1D_ARRAY_AXIS_DIMENSION,
+             layers2 = D3D12_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION;
+  for (auto &size : {
+           Size{D3D12_RESOURCE_DIMENSION_TEXTURE1D, wide1, 1, 1, true},
+           Size{D3D12_RESOURCE_DIMENSION_TEXTURE1D, wide1 + 1, 1, 1, false},
+           Size{D3D12_RESOURCE_DIMENSION_TEXTURE2D, wide2 + 1, 4, 1, false},
+           Size{D3D12_RESOURCE_DIMENSION_TEXTURE2D, 4, wide2 + 1, 1, false},
+           // a width whose low 32 bits are within the limit
+           Size{D3D12_RESOURCE_DIMENSION_TEXTURE2D, (UINT64(1) << 32) + 4, 4, 1, false},
+           Size{D3D12_RESOURCE_DIMENSION_TEXTURE1D, 4, 1, UINT16(layers1), true},
+           Size{D3D12_RESOURCE_DIMENSION_TEXTURE1D, 4, 1, UINT16(layers1 + 1), false},
+           Size{D3D12_RESOURCE_DIMENSION_TEXTURE2D, 4, 4, UINT16(layers2 + 1), false},
+           // the most whole cubes, and one more
+           Size{D3D12_RESOURCE_DIMENSION_TEXTURE2D, 4, 4, UINT16(layers2 / 6 * 6), true},
+           Size{D3D12_RESOURCE_DIMENSION_TEXTURE2D, 4, 4, UINT16(layers2 / 6 * 6 + 6), false},
+           Size{D3D12_RESOURCE_DIMENSION_TEXTURE3D, wide3, 4, 4, true},
+           Size{D3D12_RESOURCE_DIMENSION_TEXTURE3D, 4, wide3, 4, true},
+           Size{D3D12_RESOURCE_DIMENSION_TEXTURE3D, 4, 4, UINT16(wide3), true},
+           Size{D3D12_RESOURCE_DIMENSION_TEXTURE3D, wide3 + 1, 4, 4, false},
+           Size{D3D12_RESOURCE_DIMENSION_TEXTURE3D, 4, wide3 + 1, 4, false},
+           Size{D3D12_RESOURCE_DIMENSION_TEXTURE3D, 4, 4, UINT16(wide3 + 1), false},
+       }) {
+    step("dimension %d of %llu x %u x %u texels, %s", size.dimension, size.width, size.height, size.depth,
+         size.allowed ? "at the limit" : "past it");
+    D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_DEFAULT};
+    D3D12_RESOURCE_DESC desc{size.dimension, 0, size.width, size.height, size.depth, 1, DXGI_FORMAT_R8_UNORM, {1, 0}};
+    auto info = device->GetResourceAllocationInfo(0, 1, &desc);
+    expect((info.SizeInBytes != UINT64_MAX) == size.allowed, "GetResourceAllocationInfo: %llu bytes", info.SizeInBytes);
+    ComPtr<ID3D12Resource> texture;
+    HRESULT hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST,
+                                                 nullptr, IID_PPV_ARGS(&texture));
+    expect(hr == (size.allowed ? S_OK : E_INVALIDARG) && !!texture == size.allowed, "CreateCommittedResource: %08lx", hr);
+  }
   return verdict();
 }
