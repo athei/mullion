@@ -1,0 +1,12 @@
+# leaves the step that rounds mips up in the LOD a shader asks for
+--- a/src/airconv/nt/dxbc_converter_base.cpp
++++ b/src/airconv/nt/dxbc_converter_base.cpp
+@@ -2866,7 +2866,7 @@
+           air.getFloatTy(), std::ldexp(double(SM50_SAMPLER_LOD_STEP), -SM50_SAMPLER_METADATA_LOD_FRACTION_BITS)
+       )
+   );
+-  auto Unclamped = ir.CreateFAdd(Level, ir.CreateFSub(DecodeSamplerBias(SamplerMetadata), Step));
++  auto Unclamped = Step ? ir.CreateFAdd(Level, DecodeSamplerBias(SamplerMetadata)) : Step;
+   // SM50_SAMPLER_METADATA: MaxLOD is stored as its distance from the largest field value
+   auto FieldMax = ir.getInt32((1 << SM50_SAMPLER_METADATA_LOD_BITS) - 1);
+   auto Field = [&](unsigned Shift) {

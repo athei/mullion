@@ -2787,7 +2787,15 @@ Converter::CalculateLOD(
   using namespace llvm::air;
   if (!Level)
     Level = air.CreateCalculateLOD(Tex.Texture, Tex.Handle, Sampler, Coord).second;
-  auto Unclamped = ir.CreateFAdd(Level, DecodeSamplerBias(SamplerMetadata));
+  // the bias without the step that rounds mips up, which is not D3D's
+  auto Up = ir.CreateAnd(ir.CreateLShr(SamplerMetadata, SM50_SAMPLER_METADATA_ROUNDS_MIPS_UP), 1);
+  auto Step = ir.CreateFMul(
+      air.CreateConvertToFloat(ir.CreateTrunc(Up, air.getIntTy())),
+      llvm::ConstantFP::get(
+          air.getFloatTy(), std::ldexp(double(SM50_SAMPLER_LOD_STEP), -SM50_SAMPLER_METADATA_LOD_FRACTION_BITS)
+      )
+  );
+  auto Unclamped = ir.CreateFAdd(Level, ir.CreateFSub(DecodeSamplerBias(SamplerMetadata), Step));
   // SM50_SAMPLER_METADATA: MaxLOD is stored as its distance from the largest field value
   auto FieldMax = ir.getInt32((1 << SM50_SAMPLER_METADATA_LOD_BITS) - 1);
   auto Field = [&](unsigned Shift) {

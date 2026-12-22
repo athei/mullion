@@ -1,0 +1,12 @@
+# leaves a LOD halfway between two mips to Metal, which takes the lower one
+--- a/src/mullion/mullion_sampler.cpp
++++ b/src/mullion/mullion_sampler.cpp
+@@ -149,7 +149,7 @@
+     return mode == WMTSamplerAddressModeClampToBorderColor ? SM50_SAMPLER_ADDRESS_BORDER : (uint64_t)mode;
+   };
+   auto bias = (uint16_t)(int16_t)std::lround(std::clamp(
+-      std::ldexp(lod_bias, SM50_SAMPLER_METADATA_LOD_FRACTION_BITS) + (up ? SM50_SAMPLER_LOD_STEP : 0),
++      std::ldexp(lod_bias, SM50_SAMPLER_METADATA_LOD_FRACTION_BITS),
+       (float)INT16_MIN, (float)INT16_MAX
+   ));
+   ret->metadata = bias | uint64_t(info.min_filter == WMTSamplerMinMagFilterLinear) << SM50_SAMPLER_METADATA_MIN_LINEAR |

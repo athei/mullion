@@ -533,7 +533,9 @@ enum SM50_SHADER_METAL_VERSION {
    filter is anisotropic), then the reduction a shader emulates (SM50_SAMPLER_REDUCTION) and the address mode of w, then
    MinLOD and (the largest LOD field value - MaxLOD) as unsigned LOD fields, then the comparison function
    (WMTCompareFunction), then the address modes of u and v as u + SM50_SAMPLER_ADDRESS_COUNT * v. LODs have D3D's 8
-   fractional bits (D3D11.3 7.18.16) */
+   fractional bits (D3D11.3 7.18.16). ROUNDS_MIPS_UP marks a bias that has SM50_SAMPLER_LOD_STEP added, one step of the
+   GPU's LOD in those units: a nearest mip filter then takes the upper of two equally near mips, as D3D's does */
+#define SM50_SAMPLER_LOD_STEP 4
 enum SM50_SAMPLER_METADATA {
   SM50_SAMPLER_METADATA_LOD_FRACTION_BITS = 8,
   SM50_SAMPLER_METADATA_LOD_BITS = 12, /* up to LOD 15.996, past the last mip of a 16384 texel texture */
@@ -546,6 +548,7 @@ enum SM50_SAMPLER_METADATA {
   SM50_SAMPLER_METADATA_REDUCTION_BITS = 2,
   SM50_SAMPLER_METADATA_ADDRESS_W = 26,
   SM50_SAMPLER_METADATA_ADDRESS_W_BITS = 3,
+  SM50_SAMPLER_METADATA_ROUNDS_MIPS_UP = 29,
   SM50_SAMPLER_METADATA_MIN_LOD = 32,
   SM50_SAMPLER_METADATA_MAX_LOD = 44,
   SM50_SAMPLER_METADATA_COMPARE = 56,
