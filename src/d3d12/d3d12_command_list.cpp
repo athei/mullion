@@ -1663,7 +1663,7 @@ public:
     render_serial_ = barrier_serial_;
     targets_.fill(nullptr);
 
-    unsigned samples = 0;
+    unsigned samples = 0, color_bytes = 0;
     bool paired = false, attached = false;
     auto include = [&](const MTL_RENDER_TARGET_DESC &target) {
       attached = true;
@@ -1685,7 +1685,13 @@ public:
       include(target);
       targets_[i] = target.Texture;
       attach(render->colors[i], target.Texture->view(target.View), target.DepthPlane);
+      color_bytes += std::max(MTLGetTexelSize(target.Texture->pixelFormat()), 8u);
     }
+    // such a pass has at most 64 bytes of color a sample, and 32 KB in a tile of 16 by 16 pixels. Metal's API
+    // validation refuses a larger one, which without it loses its colors or fails. a tile holds some formats of less
+    // than 8 bytes in 8, as RGB10A2Uint, and aligns the others, so each target counts as 8 at least
+    render->color_attachment_mapping =
+        color_bytes <= 64 && color_bytes * samples <= 128 && device_->MapsColorAttachments();
     if (dsv.Texture && pso_graphics_->dsv_mask) {
       include(dsv);
       targets_.back() = dsv.Texture;
@@ -2265,8 +2271,8 @@ public:
   RenderTargets(MTLD3D12GraphicsPipelineState::Binding Pipeline) {
     auto pass = static_cast<RenderEncoderData *>(allocator_->encoder_current);
     return pso_graphics_->RenderTargets(
-        Pipeline, pass_rtvs_, pass->dsv_planar_flags, !active_statistics_.empty(), !active_queries_.empty(),
-        CoarseShading(), dsv.Format, pass_colors_, recording_error_
+        Pipeline, pass_rtvs_, pass->dsv_planar_flags, pass->color_attachment_mapping, !active_statistics_.empty(),
+        !active_queries_.empty(), CoarseShading(), dsv.Format, pass_colors_, recording_error_
     );
   }
 
@@ -3746,10 +3752,12 @@ public:
       auto planes = graphics_pso->dsv_mask & bound_planes_;
       // only a fully bound pipeline can add a wider pass variant. otherwise each subset of missing targets
       // multiplies the extra formats. a targetless pipeline may have no descriptor to vary (CreatePipeline).
+      // a mapped pass has neither limit: its variants name only the targets they write (RenderTargets)
       if (colors != pass_rtvs_ || planes != pass->dsv_planar_flags)
         restart = (colors & ~pass_rtvs_) || (planes & ~pass->dsv_planar_flags) || !(colors | planes) ||
-                  colors != graphics_pso->rtv_mask || planes != graphics_pso->dsv_mask ||
-                  (graphics_pso->dual_source_blending && colors != pass_rtvs_);
+                  (!pass->color_attachment_mapping &&
+                   (colors != graphics_pso->rtv_mask || planes != graphics_pso->dsv_mask ||
+                    (graphics_pso->dual_source_blending && colors != pass_rtvs_)));
       // a pass without attachments rasterizes its first pipeline's samples, which a pipeline of others cannot draw in
       restart |= !pass_rtvs_ && !pass->dsv_planar_flags &&
                  pass->default_raster_sample_count != graphics_pso->raster_samples;

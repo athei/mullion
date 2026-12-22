@@ -1,0 +1,12 @@
+# the size of a pass is the sum of its texels, which is less than a tile takes for targets of mixed formats
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -1773,7 +1773,7 @@
+       include(target);
+       targets_[i] = target.Texture;
+       attach(render->colors[i], target.Texture->view(target.View), target.DepthPlane);
+-      color_bytes += std::max(MTLGetTexelSize(target.Texture->pixelFormat()), 8u);
++      color_bytes += MTLGetTexelSize(target.Texture->pixelFormat());
+     }
+     // such a pass has at most 64 bytes of color a sample, and 32 KB in a tile of 16 by 16 pixels. Metal's API
+     // validation refuses a larger one, which without it loses its colors or fails. a tile holds some formats of less
