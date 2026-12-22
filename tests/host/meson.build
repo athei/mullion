@@ -135,7 +135,9 @@ test('host_shader_store',
      suite : 'host', timeout : 120)
 # converted texture reads and atomics through Apple's verifier, which xcrun finds beside Metal's compiler
 test('host_texel_forms',
-     executable('host_texel_forms', 'texel_forms.cpp', dependencies : airconv_host_dep,
+     executable('host_texel_forms', 'texel_forms.cpp',
+                include_directories : llvm_include_path_darwin,
+                dependencies : airconv_host_dep,
                 cpp_args : ['-w'], override_options : ['cpp_std=c++20'], native : true),
      suite : 'host', timeout : 300)
 test('host_simdgroup_barrier',

@@ -1,0 +1,11 @@
+# a 64-bit minimum or maximum on a texture takes no offset
+--- a/src/airconv/nt/air_builder.cpp
++++ b/src/airconv/nt/air_builder.cpp
+@@ -1593,7 +1593,6 @@
+   SmallVector<Value *> Ops{Handle, Pos};
+   if (TexInfo.is_array)
+     Ops.push_back(ArrayIndex ? ArrayIndex : getInt(0));
+-  PushTexelOffset(Texture, Ops);
+   Ops.push_back(builder.CreateInsertElement(
+       Constant::getNullValue(FixedVectorType::get(builder.getInt64Ty(), 4)), Val, (uint64_t)0
+   ));
