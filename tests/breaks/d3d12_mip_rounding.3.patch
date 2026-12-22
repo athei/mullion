@@ -1,0 +1,12 @@
+# leaves the step that rounds mips up out of the LOD clamps
+--- a/src/mullion/mullion_sampler.cpp
++++ b/src/mullion/mullion_sampler.cpp
+@@ -90,7 +90,7 @@
+   // the GPU keeps LOD clamps as 0 to 14 in steps of 1/64, rounded down, and anisotropy as a power of two: samplers
+   // that differ only within one step share one Metal sampler
+   auto step = [up](float lod) {
+-    return std::min(std::floor(std::clamp(lod, 0.0f, 14.0f) * 64.0f) + (up ? 1.0f : 0.0f), 14.0f * 64.0f) / 64.0f;
++    return std::min(std::floor(std::clamp(lod, 0.0f, 14.0f) * 64.0f) + (up ? 0.0f : 0.0f), 14.0f * 64.0f) / 64.0f;
+   };
+   WMTSamplerInfo capped = info;
+   capped.lod_min_clamp = step(capped.lod_min_clamp);

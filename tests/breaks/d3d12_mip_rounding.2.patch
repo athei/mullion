@@ -1,0 +1,12 @@
+# leaves the step that rounds mips up in the LOD a shader asks for
+--- a/src/airconv/nt/dxbc_converter_base.cpp
++++ b/src/airconv/nt/dxbc_converter_base.cpp
+@@ -2886,7 +2886,7 @@
+   if (!Level)
+     Level = air.CreateCalculateLOD(Tex.Texture, Tex.Handle, Sampler, Coord).second;
+   auto Unclamped =
+-      WithoutMipStep(ir, air, SamplerMetadata, ir.CreateFAdd(Level, DecodeSamplerBias(SamplerMetadata)));
++      ir.CreateFAdd(Level, DecodeSamplerBias(SamplerMetadata));
+   auto Mips = air.CreateTextureQuery(Tex.Texture, Tex.Handle, Texture::num_mip_levels, ir.getInt32(0));
+   auto Last = air.CreateConvertToFloat(ir.CreateSub(Mips, ir.getInt32(1)), Signedness::Unsigned);
+   // the sampler's clamp first, MinLOD over MaxLOD where they cross (D3D11.3 7.18.11), within the mips there are; then
