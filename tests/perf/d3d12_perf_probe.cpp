@@ -1455,54 +1455,80 @@ static std::vector<Scene> more_scenes()
         for (UINT i = 0; i < 20; i++) fullscreen(p.list, f * 0.01f);
     };
 
+    static ID3D12QueryHeap *pass_clocks;
+    static ID3D12Resource *pass_readback;
+    auto unity_init = [make_shadow, hdr_srvs, make_image, make_cimg, texture_copies] {
+        make_shadow(); hdr_srvs(); make_image(); make_cimg(); texture_copies();
+        PsoDesc d; d.rt = HDR_FORMAT; d.depth = true; d.ps = "ps_tex"; opaque = create_pso(d);
+        d = {}; d.rt = HDR_FORMAT; d.ps = "ps_post"; post = create_pso(d);
+        d = {}; d.ps = "ps_post"; final_pso = create_pso(d);
+        d = {}; d.ps = "ps_ui"; d.blend = true; ui = create_pso(d);
+    };
+    auto unity_frame = [shadow_pass, post_pass, dispatch_image, back_to_backbuffer](UINT f) {
+        double t = qpc_ms();
+        ID3D12GraphicsCommandList *l = p.list;
+        UINT stamps = 0;
+        // a clock where a pass ends and the next begins
+        auto stamp = [&] { if (pass_clocks) l->EndQuery(pass_clocks, D3D12_QUERY_TYPE_TIMESTAMP, stamps++); };
+        stamp();
+        shadow_pass(l, 400, f);
+        stamp();
+        // Opaque pass into hdr target 0 with depth; a fresh root CBV per draw, as Unity binds per-object data.
+        barrier(l, p.hdr_targets[0], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        auto h = rtv(FRAMES_IN_FLIGHT);
+        auto d = dsv(0);
+        l->OMSetRenderTargets(1, &h, FALSE, &d);
+        float c[4] = { 0, 0, 0, 0 };
+        l->ClearRenderTargetView(h, c, 0, nullptr);
+        l->ClearDepthStencilView(d, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+        set_quad_state(l, opaque);
+        for (UINT i = 0; i < 800; i++)
+        {
+            void *cpu;
+            D3D12_GPU_VIRTUAL_ADDRESS cb = upload_alloc(256, &cpu);
+            ((float *)cpu)[4] = (float)i;
+            l->SetGraphicsRootConstantBufferView(1, cb);
+            if (i % 16 == 0) l->SetGraphicsRootDescriptorTable(2, srv_gpu(8 + (i / 16) * 8 % 992));
+            small_quad(l, i, f * 0.01f);
+        }
+        barrier(l, p.hdr_targets[0], D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        stamp();
+        // Post chain: 0 -> 1 -> 2 -> 1 -> 2.
+        post_pass(l, post, 0, 1, f * 0.01f);
+        stamp();
+        post_pass(l, post, 1, 2, f * 0.01f);
+        stamp();
+        post_pass(l, post, 2, 1, f * 0.01f);
+        stamp();
+        post_pass(l, post, 1, 2, f * 0.01f);
+        stamp();
+        dispatch_image(l, 3, f);
+        stamp();
+        // Composite into the backbuffer, then UI.
+        post_pass(l, final_pso, 2, -1, f * 0.01f);
+        stamp();
+        set_quad_state(l, ui);
+        for (UINT i = 0; i < 300; i++)
+        {
+            if (i % 10 == 0) l->SetGraphicsRootDescriptorTable(2, srv_gpu(8 + i % 1000));
+            small_quad(l, i, 1.0f);
+        }
+        stamp();
+        if (pass_clocks) l->ResolveQueryData(pass_clocks, D3D12_QUERY_TYPE_TIMESTAMP, 0, stamps, pass_readback, 0);
+        back_to_backbuffer(l);
+        extras.add("record_ms", qpc_ms() - t);
+    };
+
     return {
         { "unity_frame", "a Unity-shaped frame: 400-draw shadow map, 800 opaque draws with a root CBV each, 4 post passes, "
-                         "3 compute passes with UAV barriers, composite and 300 UI quads", [make_shadow, hdr_srvs, make_image, make_cimg, texture_copies] {
-            make_shadow(); hdr_srvs(); make_image(); make_cimg(); texture_copies();
-            PsoDesc d; d.rt = HDR_FORMAT; d.depth = true; d.ps = "ps_tex"; opaque = create_pso(d);
-            d = {}; d.rt = HDR_FORMAT; d.ps = "ps_post"; post = create_pso(d);
-            d = {}; d.ps = "ps_post"; final_pso = create_pso(d);
-            d = {}; d.ps = "ps_ui"; d.blend = true; ui = create_pso(d);
-        }, [shadow_pass, post_pass, dispatch_image, back_to_backbuffer](UINT f) {
-            double t = qpc_ms();
-            ID3D12GraphicsCommandList *l = p.list;
-            shadow_pass(l, 400, f);
-            // Opaque pass into hdr target 0 with depth; a fresh root CBV per draw, as Unity binds per-object data.
-            barrier(l, p.hdr_targets[0], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
-            auto h = rtv(FRAMES_IN_FLIGHT);
-            auto d = dsv(0);
-            l->OMSetRenderTargets(1, &h, FALSE, &d);
-            float c[4] = { 0, 0, 0, 0 };
-            l->ClearRenderTargetView(h, c, 0, nullptr);
-            l->ClearDepthStencilView(d, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
-            set_quad_state(l, opaque);
-            for (UINT i = 0; i < 800; i++)
-            {
-                void *cpu;
-                D3D12_GPU_VIRTUAL_ADDRESS cb = upload_alloc(256, &cpu);
-                ((float *)cpu)[4] = (float)i;
-                l->SetGraphicsRootConstantBufferView(1, cb);
-                if (i % 16 == 0) l->SetGraphicsRootDescriptorTable(2, srv_gpu(8 + (i / 16) * 8 % 992));
-                small_quad(l, i, f * 0.01f);
-            }
-            barrier(l, p.hdr_targets[0], D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-            // Post chain: 0 -> 1 -> 2 -> 1 -> 2.
-            post_pass(l, post, 0, 1, f * 0.01f);
-            post_pass(l, post, 1, 2, f * 0.01f);
-            post_pass(l, post, 2, 1, f * 0.01f);
-            post_pass(l, post, 1, 2, f * 0.01f);
-            dispatch_image(l, 3, f);
-            // Composite into the backbuffer, then UI.
-            post_pass(l, final_pso, 2, -1, f * 0.01f);
-            set_quad_state(l, ui);
-            for (UINT i = 0; i < 300; i++)
-            {
-                if (i % 10 == 0) l->SetGraphicsRootDescriptorTable(2, srv_gpu(8 + i % 1000));
-                small_quad(l, i, 1.0f);
-            }
-            back_to_backbuffer(l);
-            extras.add("record_ms", qpc_ms() - t);
-        } },
+                         "3 compute passes with UAV barriers, composite and 300 UI quads", unity_init, unity_frame },
+        { "unity_frame_timestamps", "unity_frame with a timestamp before and after each of its passes, as a profiler or a "
+                                    "resolution scaler has them, the UI's after the composite in the backbuffer too", [unity_init] {
+            unity_init();
+            D3D12_QUERY_HEAP_DESC qh = { D3D12_QUERY_HEAP_TYPE_TIMESTAMP, 16 };
+            CHECK(p.device->CreateQueryHeap(&qh, IID_PPV_ARGS(&pass_clocks)));
+            pass_readback = create_buffer(16 * 8, D3D12_HEAP_TYPE_READBACK);
+        }, unity_frame },
         { "depth_only", "2000 draws into a 2048x2048 shadow map with no pixel shader", make_shadow, [shadow_pass](UINT f) {
             shadow_pass(p.list, 2000, f);
         } },
