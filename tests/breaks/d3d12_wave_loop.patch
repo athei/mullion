@@ -1,0 +1,12 @@
+# leaves the constant condition with which DXC keeps a wave operation inside the loop it leaves
+--- a/src/airconv/dxil_converter.cpp
++++ b/src/airconv/dxil_converter.cpp
+@@ -1744,7 +1744,7 @@
+   // the block is behind the loop, and its operations run over every lane that was in it. so each such branch asks for
+   // whether a lane reaches it, which one always does. Metal folds what it knows of the mask, that its high bits are 0.
+   // a pixel shader's helper lanes ask for themselves, since not every GPU's ballot has them
+-  if (auto zero = (*module)->getNamedGlobal("dx.break.cond"); zero && start) {
++  if (auto zero = (*module)->getNamedGlobal("dx.break.cond"); zero && !start) {
+     auto i64 = Type::getInt64Ty(ctx.llvm);
+     auto i1 = Type::getInt1Ty(ctx.llvm);
+     auto attributes = AttributeList::get(

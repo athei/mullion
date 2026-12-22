@@ -1735,6 +1735,40 @@ convert_dxil(
           inlined = true;
         }
     }
+  // a block with a wave operation that then leaves its loop runs once per iteration, over the lanes that leave in it.
+  // DXC keeps it in the loop with a branch on `dx.break.cond[0] == 0`, which is always true (DXC's dx.break). folded,
+  // the block is behind the loop, and its operations run over every lane that was in it. so each such branch asks for
+  // whether a lane reaches it, which one always does. Metal folds what it knows of the mask, that its high bits are 0.
+  // a pixel shader's helper lanes ask for themselves, since not every GPU's ballot has them
+  if (auto zero = (*module)->getNamedGlobal("dx.break.cond"); zero && start) {
+    auto i64 = Type::getInt64Ty(ctx.llvm);
+    auto i1 = Type::getInt1Ty(ctx.llvm);
+    auto attributes = AttributeList::get(
+        ctx.llvm, {{~0U, Attribute::get(ctx.llvm, Attribute::Convergent)},
+                   {~0U, Attribute::get(ctx.llvm, Attribute::NoUnwind)},
+                   {~0U, Attribute::get(ctx.llvm, Attribute::WillReturn)}}
+    );
+    auto ballot =
+        (*module)->getOrInsertFunction("air.simd_ballot.i64", FunctionType::get(i64, {i1}, false), attributes);
+    for (auto &BB : *start) {
+      auto branch = dyn_cast<CondBrInst>(BB.getTerminator());
+      auto compare = branch ? dyn_cast<ICmpInst>(branch->getCondition()) : nullptr;
+      auto load = compare ? dyn_cast<LoadInst>(compare->getOperand(0)) : nullptr;
+      if (!load || load->getPointerOperand()->stripInBoundsConstantOffsets() != zero)
+        continue;
+      IRBuilder<> ir(branch);
+      auto none = ir.CreateICmpEQ(ir.CreateCall(ballot, {ir.getTrue()}), ir.getInt64(0));
+      if (shader->shader_type == D3D10_SB_PIXEL_SHADER) {
+        auto helper = (*module)->getOrInsertFunction(
+            "air.simd_is_helper_thread", FunctionType::get(i1, false), attributes
+        );
+        none = ir.CreateAnd(none, ir.CreateNot(ir.CreateCall(helper)));
+      }
+      branch->setCondition(
+          ir.CreateICmp(compare->getPredicate(), ir.CreateZExt(none, load->getType()), compare->getOperand(1))
+      );
+    }
+  }
   // LLVM's integer division and remainder by zero are undefined, as is INT_MIN / -1, and Apple's GPUs give the dividend
   // for a remainder by zero; D3D's give all ones (DXIL.rst, UDiv), as DXBC's udiv does here. a divisor that may be zero
   // (or -1, signed) divides as one when it is, and a quotient or remainder by zero is all ones
