@@ -702,6 +702,8 @@ class MTLD3D12CommandQueueImpl : public MTLD3D12Pageable<MTLD3D12CommandQueue, I
           ERR(line);
         else
           TRACE_IN(Gpu, line);
+        // its record of completing has the status of before. ahead of the removal, which dumps the records
+        FLIGHT_IN(Gpu, "queue %p: command buffer %llu fails after its work, status %llu", this, seq, uint64_t(status));
         device_->LoseDevice();
       }
       return true;
@@ -1058,14 +1060,13 @@ private:
       auto completed = profile_ ? diag::Now() : 0;
       Watched(0);
       Trace("command buffer ", internal_seq, " completed");
-      FLIGHT_HEAVY(Gpu, "queue %p: command buffer %llu completes, status %llu", this, internal_seq,
-             uint64_t(inflight.cmdbuf.status()));
+      // read once: Metal may fail the buffer between two reads, and an error neither the record and the report below nor
+      // the list of buffers whose status is to come sees would be lost
+      const auto status = inflight.cmdbuf.status();
+      FLIGHT_HEAVY(Gpu, "queue %p: command buffer %llu completes, status %llu", this, internal_seq, uint64_t(status));
       device_->CheckAtomicLocks();
       if (record_totals_)
         CompareGPURecords(inflight.records, record_totals_);
-      // read once: Metal may fail the buffer between two reads, and an error neither the report below nor the list of
-      // buffers whose status is to come sees would be lost
-      const auto status = inflight.cmdbuf.status();
       if (status == WMTCommandBufferStatusError) {
         // the first says why; Metal fails what follows a fault of the process's too. MULLION_TRACE_GPU has them all:
         // one Metal calls an innocent victim of a GPU recovery leaves the one at fault to another command buffer
