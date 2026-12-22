@@ -1,0 +1,13 @@
+# a pass does not wait for one of an earlier list that wrote the depth it tests against
+# family native
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -214,7 +214,7 @@
+       auto same = [&](const auto &other) {
+         return other.attachment && other.attachment->allocation == target.attachment->allocation;
+       };
+-      return std::ranges::any_of(y->colors, same) || same(y->depth) || same(y->stencil);
++      return std::ranges::any_of(y->colors, same) || same(y->stencil);
+     };
+     return std::ranges::any_of(x->colors, drawn) || drawn(x->depth) || drawn(x->stencil);
+   }
