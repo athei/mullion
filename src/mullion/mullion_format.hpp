@@ -97,9 +97,12 @@ uint32_t MTLGetTexelSize(WMTPixelFormat format);
 
 FormatCapability MTLGetDXGIFormatCapability(const MTL_DXGI_FORMAT_DESC &format, FormatCapability capability);
 
-// a typed unordered access view is of a buffer as well as a texture: `texture` is the format's capability, `buffer`
-// its buffer pixel format's
-bool TypedUnorderedAccess(FormatCapability texture, FormatCapability buffer);
+// whether `format` has typed unordered access views: `texture` is its capability, `buffer` its buffer pixel format's.
+// they are of buffers as well as textures, but for BGRA8Unorm's: Metal writes its textures and no texture buffer of it,
+// so a view of a buffer also asks TypedBufferUnorderedAccess. BGRX8Unorm, the same bytes with a swizzle, has none
+bool TypedUnorderedAccess(WMTPixelFormat format, FormatCapability texture, FormatCapability buffer);
+
+bool TypedBufferUnorderedAccess(FormatCapability buffer);
 
 WMTPixelFormat MTLGetUnsignedIntegerFormat(WMTPixelFormat format);
 

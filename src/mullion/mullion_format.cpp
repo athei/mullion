@@ -1780,9 +1780,14 @@ MTLGetDXGIFormatCapability(const MTL_DXGI_FORMAT_DESC &format, FormatCapability 
 }
 
 bool
-TypedUnorderedAccess(FormatCapability texture, FormatCapability buffer) {
+TypedBufferUnorderedAccess(FormatCapability buffer) {
+  return any_bit_set(buffer & (FormatCapability::TextureBufferWrite | FormatCapability::TextureBufferReadWrite));
+}
+
+bool
+TypedUnorderedAccess(WMTPixelFormat format, FormatCapability texture, FormatCapability buffer) {
   return any_bit_set(texture & FormatCapability::Write) &&
-         any_bit_set(buffer & (FormatCapability::TextureBufferWrite | FormatCapability::TextureBufferReadWrite));
+         (format == WMTPixelFormatBGRA8Unorm || TypedBufferUnorderedAccess(buffer));
 }
 
 /* D3D11_FORMAT_SUPPORT and D3D11_FORMAT_SUPPORT2 bits, derived from Metal; D3D12_FORMAT_SUPPORT1 and 2 share their
@@ -1936,8 +1941,11 @@ MTLQueryDXGIFormatSupport(
     Support1 |= D3D11_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET;
   }
 
-  if (TypedUnorderedAccess(Capability, GetMTLPixelFormatCapability(metal_format.BufferPixelFormat))) {
+  if (TypedUnorderedAccess(
+          metal_format.PixelFormat, Capability, GetMTLPixelFormatCapability(metal_format.BufferPixelFormat)
+      )) {
     Support1 |= D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW;
+    Support2 |= D3D11_FORMAT_SUPPORT2_UAV_TYPED_STORE;
   }
 
   if (Format == DXGI_FORMAT_R32_FLOAT || Format == DXGI_FORMAT_R32_UINT ||

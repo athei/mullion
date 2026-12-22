@@ -267,6 +267,7 @@ CreateMTLTextureDescriptorInternal(
   if ((BindFlags & D3D11_BIND_UNORDERED_ACCESS) &&
       ((BindFlags & D3D11_BIND_DEPTH_STENCIL) ||
        !TypedUnorderedAccess(
+           Forget_sRGB(metal_format.PixelFormat),
            MTLGetDXGIFormatCapability(metal_format, pDevice->GetMTLPixelFormatCapability(encoded)),
            pDevice->GetMTLPixelFormatCapability(srgb ? encoded : metal_format.BufferPixelFormat)
        )))

@@ -281,6 +281,10 @@ public:
         !(support.Support1 & D3D12_FORMAT_SUPPORT1_BUFFER) ||
         !(support.Support1 & D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW))
       return FAIL(E_INVALIDARG);
+    if (!TypedBufferUnorderedAccess(device_->GetMTLPixelFormatCapability(Format.BufferPixelFormat))) {
+      WARN("D3D12Buffer::CreateUnorderedAccessView: Metal writes no texture buffer of format ", ViewDesc.Format);
+      return FAIL(E_INVALIDARG);
+    }
     BufferViewDescriptor view_descriptor{Format.BufferPixelFormat, true};
     Slice.firstElement = ViewDesc.Buffer.FirstElement;
     Slice.elementCount = ViewDesc.Buffer.NumElements;
