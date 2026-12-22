@@ -5761,8 +5761,9 @@ API_AVAILABLE(macos(26.0)) @interface MullionMetal4Encoder : NSObject {
   bool render;
   // a compute encoder that updates a fence of its own overlaps other passes: its end leaves the buffer's fence
   bool overlaps;
-  // the pass copied or filled: a timestamp written after that alone is not after it (metal4_stamp_after_blits)
-  bool blits;
+  // the pass copied or filled, and it has a dispatch that surely runs: what its timestamp needs
+  // (metal4_stamp_after_work)
+  bool blits, dispatches;
   // whether endEncoding has already been sent to `encoder`, so teardown after OOM/DEVICE_REMOVED never releases an
   // active Metal command encoder without endEncoding
   bool ended;
@@ -6225,21 +6226,23 @@ empty_kernel(id<MTLDevice> device) {
 // a timestamp a Metal 4 compute encoder writes after copies and fills does not wait for them: with 64 MB copied and
 // filled between four timestamps, all four read the same tick, with a barrier before each too (M5 Pro, macOS 27.3,
 // lanes/2026-11-30-dmn/probes/m4stamp.m). one after a dispatch waits for it, and a dispatch after a barrier waits for
-// the copies: so an empty one goes before the timestamp
+// the copies: so an empty one goes before the timestamp. so it does where no dispatch may have run since the timestamp
+// before, as an indirect one of no groups does not: Metal then writes nothing, and the entry keeps an older clock
 static void
-API_AVAILABLE(macos(26.0)) metal4_stamp_after_blits(MullionMetal4Encoder *state) {
-  if (!state->blits)
+API_AVAILABLE(macos(26.0)) metal4_stamp_after_work(MullionMetal4Encoder *state) {
+  if (!state->blits && state->dispatches)
     return;
   id<MTL4ComputeCommandEncoder> encoder = (id<MTL4ComputeCommandEncoder>)state->encoder;
   id<MTLComputePipelineState> pipeline = empty_kernel(state->owner->device);
   if (!pipeline)
     return;
-  [encoder barrierAfterEncoderStages:MTLStageBlit
+  [encoder barrierAfterEncoderStages:MTLStageDispatch | MTLStageBlit
                  beforeEncoderStages:MTLStageDispatch
                    visibilityOptions:MTL4VisibilityOptionNone];
   [encoder setComputePipelineState:pipeline];
   [encoder dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
   state->blits = false;
+  state->dispatches = true;
 }
 
 static void
@@ -6304,7 +6307,7 @@ _MTL4CommandBuffer_encoder(void *obj) {
         sample->start_of_encoder_sample_index = owner->stamp_index;
       }
       owner->stamp_heap = 0;
-      state->blits = false;
+      state->blits = state->dispatches = false;
       metal4_begin_samples(state, sample ? &start : NULL);
       p->ret = (obj_handle_t)state;
       return STATUS_SUCCESS;
@@ -6505,7 +6508,7 @@ _MTL4CommandEncoder_endEncoding(void *obj) {
                                  intoHeap:(id<MTL4CounterHeap>)state->samples.sample_buffer
                                   atIndex:state->samples.end_of_encoder_sample_index];
       } else {
-        metal4_stamp_after_blits(state);
+        metal4_stamp_after_work(state);
         [(id<MTL4ComputeCommandEncoder>)state->encoder
             writeTimestampWithGranularity:MTL4TimestampGranularityPrecise
                                  intoHeap:(id<MTL4CounterHeap>)state->samples.sample_buffer
@@ -7391,6 +7394,7 @@ API_AVAILABLE(macos(26.0)) metal4_compute(MullionMetal4Encoder *state, const str
         break;
       [encoder dispatchThreadgroups:MTLSizeMake(body->size.width, body->size.height, body->size.depth)
               threadsPerThreadgroup:threadgroup_size];
+      state->dispatches = true;
       break;
     }
     case WMTComputeCommandDispatchPart: {

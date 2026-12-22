@@ -1,0 +1,13 @@
+# a resolve goes into the store of a pass whose end is a timestamp.
+diff --git a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -5693,7 +5693,7 @@ public:
+       // the view the render pass just before drew to is resolved as that pass stores it, as D3D11's are
+       // (ArgumentEncodingContext::isResolveSignatureMatched): nothing came between to write it. a timestamp at that
+       // pass's end does not cover the resolve
+-      if (auto last = allocator_->encoder_last; last->type == EncoderType::Render && !last->stamps) {
++      if (auto last = allocator_->encoder_last; last->type == EncoderType::Render) {
+         for (auto &color : static_cast<RenderEncoderData *>(last)->colors) {
+           if (!color.attachment || color.store_action != WMTStoreActionStore || color.resolve_attachment ||
+               color.attachment->allocation != source.allocation || !(color.attachment->key == source.key))

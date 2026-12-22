@@ -1,0 +1,13 @@
+# a Metal 4 timestamp after an indirect dispatch of no groups is not written.
+diff --git a/src/winemetal/unix/winemetal_unix.c b/src/winemetal/unix/winemetal_unix.c
+--- a/src/winemetal/unix/winemetal_unix.c
++++ b/src/winemetal/unix/winemetal_unix.c
+@@ -6385,7 +6385,7 @@ empty_kernel(id<MTLDevice> device) {
+ // before, as an indirect one of no groups does not: Metal then writes nothing, and the entry keeps an older clock
+ static void
+ API_AVAILABLE(macos(26.0)) metal4_stamp_after_work(MullionMetal4Encoder *state) {
+-  if (!state->blits && state->dispatches)
++  if (!state->blits)
+     return;
+   id<MTL4ComputeCommandEncoder> encoder = (id<MTL4ComputeCommandEncoder>)state->encoder;
+   id<MTLComputePipelineState> pipeline = empty_kernel(state->owner->device);

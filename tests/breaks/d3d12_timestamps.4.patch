@@ -1,0 +1,13 @@
+# a render pass after a timestamp does not load its color targets.
+diff --git a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -1454,7 +1454,7 @@ public:
+         auto &rt = render->colors[i];
+         rt.attachment = AttachmentDesc.Texture->view(AttachmentDesc.View);
+         rt.depth_plane = AttachmentDesc.DepthPlane;
+-        rt.load_action = discarded(rt.attachment) ? WMTLoadActionDontCare : WMTLoadActionLoad;
++        rt.load_action = discarded(rt.attachment) || allocator_->encoder_last->stamps ? WMTLoadActionDontCare : WMTLoadActionLoad;
+         rt.store_action = WMTStoreActionStore;
+         render_target_width = std::min(render_target_width, AttachmentDesc.Width);
+         render_target_height = std::min(render_target_height, AttachmentDesc.Height);

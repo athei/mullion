@@ -1,0 +1,15 @@
+# a pass goes on past a timestamp, which is then its end's clock.
+# family native,native-metal3
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -4891,6 +4891,10 @@
+       // costs a render pass whose targets are drawn to again one store and load of them, and compute and copies on
+       // Metal 4 a barrier. other work gets a blit encoder: Metal samples only encoders that do something
+       auto open = allocator_->encoder_current;
++      if (open && (open->type == EncoderType::Render || open->type == EncoderType::Compute)) {
++        open->stamps = new (allocator_->AllocateCommandData<Stamp>(1)) Stamp{heap, Index, open->stamps};
++        return;
++      }
+       // a pass open since a discard may have written the texture through a UAV
+       bool discards = !open && discard_point_ == RecordingPoint();
+       allocator_->InvalidateCurrentPass();

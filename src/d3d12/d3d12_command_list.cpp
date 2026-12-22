@@ -380,6 +380,8 @@ class MTLD3D12GraphicsCommandListImpl : public MTLD3D12DeviceChild<MTLD3D12Graph
     return {allocator_->encoder_last, current, current ? current->commands : 0};
   }
 
+  // the last pass with a timestamp query (EndQuery)
+  EncoderData *stamped_ = nullptr;
   // what orders the passes (EncoderData::overlap): events that order work without a pass of their own (barriers,
   // queries, predication, stream output) so far; the last pass a draw or dispatch began, and how many such events
   // there had been then
@@ -977,6 +979,7 @@ public:
     bundle_.clear();
     clears_.clear();
     discarded_.clear();
+    stamped_ = nullptr;
     stores_.clear();
     markers_.clear();
     marked_placed_ = marked_mapped_ = false;
@@ -2675,6 +2678,9 @@ public:
       WARN("Dispatch: ", X, " by ", Y, " by ", Z, " groups is over the limit in Y or Z, dropped");
       return;
     }
+    // no groups are no work (D3D11.3 18.6.2), and Metal 3 writes no timestamp at the end of a pass that has none
+    if (!X || !Y || !Z)
+      return;
     if (Bundled() && Record([=](auto *l) { l->Dispatch(X, Y, Z); }))
       return;
     if (pso_compute_ && pso_compute_->groups_work_together) {
@@ -4880,19 +4886,27 @@ public:
       if (!device_->timestamp_queries)
         return;
       // the clock "at the instant that the GPU is finished with all the preceding workload" (D3D11.3 20.4.3): the
-      // pass that work ends with samples it as it ends, a render pass or the pass of the query before. an open pass
-      // goes on, and its end is the clock, later than the query but not by more than its own work, as MoltenVK's
-      // timestamps in a pass are: ending it for the query costs a pass. other work gets a blit encoder: Metal
-      // samples only encoders that do something
-      if (auto open = allocator_->encoder_current;
-          open && (open->type == EncoderType::Render || open->type == EncoderType::Compute ||
-                   open->type == EncoderType::Blit)) {
-        open->stamps = new (allocator_->AllocateCommandData<Stamp>(1)) Stamp{heap, Index, open->stamps};
-        return;
-      }
+      // pass that work ends with samples it as it ends, the open pass or the pass of the query before. the open pass
+      // ends for it, as one that went on would give the queries on both sides of its later work the same clock. that
+      // costs a render pass whose targets are drawn to again one store and load of them, and compute and copies on
+      // Metal 4 a barrier. other work gets a blit encoder: Metal samples only encoders that do something
+      auto open = allocator_->encoder_current;
+      // a pass open since a discard may have written the texture through a UAV
+      bool discards = !open && discard_point_ == RecordingPoint();
       allocator_->InvalidateCurrentPass();
-      auto pass = allocator_->encoder_last;
-      if (!pass->stamps && pass->type != EncoderType::Render && pass->type != EncoderType::Clear) {
+      bool samples = open && (open->type == EncoderType::Render || open->type == EncoderType::Compute ||
+                              open->type == EncoderType::Blit);
+      auto pass = samples ? open : allocator_->encoder_last;
+      // a query with no work since the one before has its clock: what a barrier leaves in between only orders
+      for (auto p = samples ? nullptr : stamped_; p; p = p->next) {
+        if (p != stamped_ && p->type != EncoderType::Settle && p->type != EncoderType::Null)
+          break;
+        if (p == allocator_->encoder_last) {
+          pass = stamped_;
+          break;
+        }
+      }
+      if (!samples && !pass->stamps && pass->type != EncoderType::Render && pass->type != EncoderType::Clear) {
         PreBlit();
         pass = allocator_->encoder_current;
         auto [_, offset] = allocator_->AllocateGPUHeap(sizeof(uint32_t), sizeof(uint32_t));
@@ -4905,6 +4919,10 @@ public:
         allocator_->InvalidateCurrentPass();
       }
       pass->stamps = new (allocator_->AllocateCommandData<Stamp>(1)) Stamp{heap, Index, pass->stamps};
+      stamped_ = pass;
+      // a discard that the next render pass would have taken without the query is kept for it (DiscardTexture)
+      if (discards)
+        discard_point_ = RecordingPoint();
       return;
     }
     auto query = std::find_if(active_queries_.begin(), active_queries_.end(), [&](auto &q) {
@@ -5706,8 +5724,9 @@ public:
       allocator_->InvalidateCurrentPass();
       auto &source = src->texture->view(src_view), &destination = dst->texture->view(dst_view);
       // the view the render pass just before drew to is resolved as that pass stores it, as D3D11's are
-      // (ArgumentEncodingContext::isResolveSignatureMatched): nothing came between to write it
-      if (auto last = allocator_->encoder_last; last->type == EncoderType::Render) {
+      // (ArgumentEncodingContext::isResolveSignatureMatched): nothing came between to write it. a timestamp at that
+      // pass's end does not cover the resolve
+      if (auto last = allocator_->encoder_last; last->type == EncoderType::Render && !last->stamps) {
         for (auto &color : static_cast<RenderEncoderData *>(last)->colors) {
           if (!color.attachment || color.store_action != WMTStoreActionStore || color.resolve_attachment ||
               color.attachment->allocation != source.allocation || !(color.attachment->key == source.key))
