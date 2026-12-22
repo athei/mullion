@@ -294,7 +294,7 @@ struct ComputeEncoderData : EncoderData {
   void *allocated_argbuf_mapping;
   WMT::ComputePipelineState last_pso = {};
   WMTSize threadgroup_size = {};
-  // it dispatches rays, whose kernel reads the sparse buffer table even when there is none
+  // it dispatches rays, before which an indirect dispatch of rays orders its resolver (ExecuteIndirect)
   bool rays = false;
 };
 

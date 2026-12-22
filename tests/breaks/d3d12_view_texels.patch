@@ -1,0 +1,15 @@
+# a vertex or pixel shader has no table of the reserved buffers' tiles, which Metal's API validation refuses
+# validate
+# family native
+# family native-metal3
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -2631,7 +2631,7 @@
+         batch.Wait(sync.pixels[i], WMTRenderStageFragment);
+       KeepSparseMappings(inflight, sparse_mappings);
+       // the D12 Metal 4 layout shares the vertex and fragment table
+-      for (unsigned i = Metal4; i < std::size(stages); i++)
++      for (unsigned i = 2; i < std::size(stages); i++)
+         batch.Bind(stages[i], sparse_mappings, kSparseBufferArgumentIndex);
+       auto commands = batch.Before(&data->cmd_head);
+ 

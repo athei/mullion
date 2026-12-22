@@ -10,6 +10,11 @@
 //     NVIDIA's drivers do, the components the texel lacks 0 and alpha 1; a float slot reads the bits; a texel past
 //     the view reads (0, 0, 0, 1).
 // a RWBuffer<uint4> given a raw or structured view writes the texel it would read, and nothing past the view.
+//
+// and a read of a buffer that is not reserved reports all its memory mapped: "CheckAccessFullyMapped [...] returns true
+// if all values from the corresponding Sample, Gather, or Load operation accessed mapped tiles in a tiled resource"
+// (Microsoft Learn, CheckAccessFullyMapped), of raw, structured and typed buffers, in compute and pixel shaders, on a
+// device that has no reserved buffer.
 #include "d3d12_test.hpp"
 #include <vector>
 
@@ -28,6 +33,28 @@ RWStructuredBuffer<uint4> results : register(u0);
 RWBuffer<uint4> target : register(u1);
 [numthreads(64, 1, 1)] void read(uint i : SV_DispatchThreadID) { results[i] = texel(i); }
 [numthreads(64, 1, 1)] void write(uint i : SV_DispatchThreadID) { target[i] = uint4(100 + i, 200 + i, 300 + i, 400 + i); }
+)hlsl";
+
+// the first word of the view's element and whether the read reports it mapped; 2 is no answer of CheckAccessFullyMapped
+static const char status_hlsl[] = R"hlsl(
+#if KIND == 0
+ByteAddressBuffer source : register(t0);
+uint load(uint i, out uint status) { return source.Load(i * 4, status); }
+#elif KIND == 1
+StructuredBuffer<uint> source : register(t0);
+uint load(uint i, out uint status) { return source.Load(i, status); }
+#else
+Buffer<uint4> source : register(t0);
+uint load(uint i, out uint status) { return source.Load(i, status).x; }
+#endif
+RWStructuredBuffer<uint4> results : register(u0);
+void read(uint i) {
+  uint status, value = load(i, status);
+  results[i] = uint4(value, CheckAccessFullyMapped(status) ? 1 : 0, 0, 0);
+}
+[numthreads(64, 1, 1)] void cs(uint i : SV_DispatchThreadID) { read(i); }
+float4 vs(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }
+void ps(float4 at : SV_Position) { read(uint(at.x)); }
 )hlsl";
 
 static const UINT kWords = 256, kTexels = 64, kBase = 0x1000, kUntouched = 0xdeadbeef;
@@ -245,6 +272,70 @@ main(int argc, char **argv) {
     UINT wrong = compare(got, want.data(), kWords, 1);
     back->Unmap(0, nullptr);
     expect(!wrong, "%u of %u words are wrong", wrong, kWords);
+  }
+
+  // the views read: raw, structured of stride 4, and typed
+  const struct {
+    const char *kind;
+    UINT view, first, words;
+  } statuses[] = {{"ByteAddressBuffer", 2, 4, 1}, {"StructuredBuffer<uint>", 3, 1, 1}, {"Buffer<uint4>", 1, 8, 4}};
+  for (int k = 0; k < 3; k++) {
+    auto &status = statuses[k];
+    const std::vector<std::string> kind{"KIND=" + std::to_string(k)};
+    auto cs = compiler.compile(status_hlsl, "cs", "cs", kind), vs = compiler.compile(status_hlsl, "vs", "vs", kind),
+         ps = compiler.compile(status_hlsl, "ps", "ps", kind);
+    step("the status of a %s's reads", status.kind);
+    if (!expect(!cs.empty() && !vs.empty() && !ps.empty(), "the shaders did not compile"))
+      continue;
+    ComPtr<ID3D12PipelineState> compute, graphics;
+    D3D12_COMPUTE_PIPELINE_STATE_DESC compute_desc{rs.Get(), bytecode(cs)};
+    CHECK(device->CreateComputePipelineState(&compute_desc, IID_PPV_ARGS(&compute)));
+    // a pass without targets: the pixel shader writes the results
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC graphics_desc{rs.Get(), bytecode(vs), bytecode(ps)};
+    graphics_desc.SampleMask = ~0u;
+    graphics_desc.RasterizerState = {D3D12_FILL_MODE_SOLID, D3D12_CULL_MODE_NONE};
+    graphics_desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    graphics_desc.SampleDesc.Count = 1;
+    CHECK(device->CreateGraphicsPipelineState(&graphics_desc, IID_PPV_ARGS(&graphics)));
+    const UINT elements = views[status.view].count;
+    for (bool draw : {false, true}) {
+      step("the status of a %s's reads in a %s shader", status.kind, draw ? "pixel" : "compute");
+      CHECK(forget(back.Get()));
+      CHECK(allocator->Reset());
+      CHECK(list->Reset(allocator.Get(), draw ? graphics.Get() : compute.Get()));
+      transition(list.Get(), results.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST);
+      list->CopyBufferRegion(results.Get(), 0, fill.Get(), 0, kTexels * 16);
+      transition(list.Get(), results.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+      list->SetDescriptorHeaps(1, heap.GetAddressOf());
+      if (draw) {
+        list->SetGraphicsRootSignature(rs.Get());
+        list->SetGraphicsRootDescriptorTable(0, gpu(status.view));
+        list->SetGraphicsRootDescriptorTable(1, gpu(write_slot));
+        list->SetGraphicsRootUnorderedAccessView(2, results->GetGPUVirtualAddress());
+        D3D12_VIEWPORT viewport{0, 0, float(kTexels), 1, 0, 1};
+        D3D12_RECT scissor{0, 0, LONG(kTexels), 1};
+        list->RSSetViewports(1, &viewport);
+        list->RSSetScissorRects(1, &scissor);
+        list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        list->DrawInstanced(3, 1, 0, 0);
+      } else {
+        list->SetComputeRootSignature(rs.Get());
+        list->SetComputeRootDescriptorTable(0, gpu(status.view));
+        list->SetComputeRootDescriptorTable(1, gpu(write_slot));
+        list->SetComputeRootUnorderedAccessView(2, results->GetGPUVirtualAddress());
+        list->Dispatch(1, 1, 1);
+      }
+      transition(list.Get(), results.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+      list->CopyBufferRegion(back.Get(), 0, results.Get(), 0, kTexels * 16);
+      transition(list.Get(), results.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+      CHECK(submit(device.Get(), queue.Get(), list.Get()));
+      const UINT *got;
+      CHECK(back->Map(0, nullptr, (void **)&got));
+      for (UINT i = 0; i < elements; i++)
+        expect(got[i * 4] == kBase + status.first + i * status.words && got[i * 4 + 1] == 1,
+               "element %u: %#x, mapped %u", i, got[i * 4], got[i * 4 + 1]);
+      back->Unmap(0, nullptr);
+    }
   }
   return verdict();
 }

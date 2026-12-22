@@ -1968,6 +1968,10 @@ public:
         return;
       }
     }
+    // a shader that stores the status of a buffer read declares the table whether or not there is a reserved buffer,
+    // and Metal's API validation refuses a draw or dispatch without it: the null buffer is a table of no buffers
+    if (!sparse_mappings)
+      sparse_mappings = WMT::Buffer{device_->GetNullBufferHandle()};
     static const bool isolate = !env::getEnvVar("MULLION_D3D12_ISOLATE").empty();
     MetalCommandBuffer cmdbuf = scope.inflight->cmdbuf;
     auto available = [&] { return !Metal4 || cmdbuf; };
@@ -2446,6 +2450,23 @@ public:
     }
   };
 
+  // the command that gives a pass's kernels the table of the reserved buffers' tiles, which `inflight` then keeps
+  static wmtcmd_compute_setbuffer
+  BindSparseMappings(InflightCommandBuffer &inflight, WMT::Buffer sparse_mappings) {
+    KeepSparseMappings(inflight, sparse_mappings);
+    wmtcmd_compute_setbuffer binding{};
+    binding.type = WMTComputeCommandSetBuffer;
+    binding.buffer = sparse_mappings;
+    binding.index = kSparseBufferArgumentIndex;
+    return binding;
+  }
+
+  static void
+  KeepSparseMappings(InflightCommandBuffer &inflight, WMT::Buffer sparse_mappings) {
+    if (inflight.sparse_mappings.handle != sparse_mappings.handle)
+      inflight.sparse_mappings = sparse_mappings;
+  }
+
   // encodes a pass of draws, copies, dispatches or a resolve into `cmdbuf`: it needs nothing of the queue's but its
   // fences (`sync`), so the encoding threads run it too (EncodeParallel). false when the device is lost
   bool
@@ -2536,14 +2557,8 @@ public:
         auto before = cmdbuf.computeCommandEncoder(true);
         wait(before);
         // a kernel before the pass reads the pass's resources as its draws do
-        if (sparse_mappings) {
-          inflight.sparse_mappings = sparse_mappings;
-          wmtcmd_compute_setbuffer binding{};
-          binding.type = WMTComputeCommandSetBuffer;
-          binding.buffer = sparse_mappings;
-          binding.index = kSparseBufferArgumentIndex;
-          before.encodeCommands(reinterpret_cast<const wmtcmd_compute_nop *>(&binding));
-        }
+        auto binding = BindSparseMappings(inflight, sparse_mappings);
+        before.encodeCommands(reinterpret_cast<const wmtcmd_compute_nop *>(&binding));
         befores([&](auto pass) {
           if (pass->before_head.next.get())
             before.encodeCommands(&pass->before_head);
@@ -2601,12 +2616,10 @@ public:
         batch.Wait(sync.update, WMTRenderStagePreRaster);
       for (unsigned i = 0; i < sync.pixel_count; i++)
         batch.Wait(sync.pixels[i], WMTRenderStageFragment);
-      if (sparse_mappings) {
-        inflight.sparse_mappings = sparse_mappings;
-        // the D12 Metal 4 layout shares the vertex and fragment table
-        for (unsigned i = Metal4; i < std::size(stages); i++)
-          batch.Bind(stages[i], sparse_mappings, kSparseBufferArgumentIndex);
-      }
+      KeepSparseMappings(inflight, sparse_mappings);
+      // the D12 Metal 4 layout shares the vertex and fragment table
+      for (unsigned i = Metal4; i < std::size(stages); i++)
+        batch.Bind(stages[i], sparse_mappings, kSparseBufferArgumentIndex);
       auto commands = batch.Before(&data->cmd_head);
 
       const bool labelled = current->type == EncoderType::Clear || record_totals_ || trace::Heavy(trace::Pass);
@@ -2649,14 +2662,7 @@ public:
       auto data = static_cast<ComputeEncoderData *>(current);
       if (diag::trace_encoders)
         inflight.physical[WMTMetal4Compute]++;
-      wmtcmd_compute_setbuffer binding{};
-      bool bind = sparse_mappings || data->rays;
-      if (bind) {
-        inflight.sparse_mappings = sparse_mappings;
-        binding.type = WMTComputeCommandSetBuffer;
-        binding.buffer = sparse_mappings ? sparse_mappings.handle : device_->GetNullBufferHandle();
-        binding.index = kSparseBufferArgumentIndex;
-      }
+      auto binding = BindSparseMappings(inflight, sparse_mappings);
       WMT::String name;
       if (record_totals_ || trace::Heavy(trace::Pass)) {
         auto label = "compute " + device_->PassName(current, !profile_);
@@ -2666,7 +2672,7 @@ public:
           SnapshotGPURecords(records, current, label, inflight.records);
         name = WMT::String::string(label.c_str(), WMTUTF8StringEncoding);
       }
-      compute_batch(*data, {&binding, bind ? 1u : 0u}, name);
+      compute_batch(*data, {&binding, 1}, name);
       break;
     }
     case EncoderType::ComputeParts: {
@@ -2681,15 +2687,9 @@ public:
       auto encoder = attachment.sample_buffer ? cmdbuf.computeCommandEncoder(attachment, true)
                                               : cmdbuf.computeCommandEncoder(true);
       wait(encoder);
-      if (sparse_mappings) {
-        inflight.sparse_mappings = sparse_mappings;
-        wmtcmd_compute_setbuffer binding{};
-        binding.type = WMTComputeCommandSetBuffer;
-        binding.buffer = sparse_mappings;
-        binding.index = kSparseBufferArgumentIndex;
-        encoder.encodeCommands(reinterpret_cast<const wmtcmd_compute_nop *>(&binding));
-      }
-      encoder.encodeCommands(&data->cmd_head);
+      auto binding = BindSparseMappings(inflight, sparse_mappings);
+      binding.next.set(&data->cmd_head);
+      encoder.encodeCommands(reinterpret_cast<const wmtcmd_compute_nop *>(&binding));
       auto parts = [&](auto &parts, std::array<uint64_t, 3> origin, std::array<uint64_t, 3> size) -> void {
         if (size[0] * size[1] * size[2] > data->at_once) {
           auto axis = std::max_element(size.begin(), size.end()) - size.begin();
@@ -2919,8 +2919,7 @@ public:
       for (auto i = bounds[k]; i < bounds[k + 1]; i++)
         scope.inflight->encoders[size_t(passes[i].data->type)]++;
       order_aliases_ = carried[k + 1];
-      if (sparse_mappings)
-        scope.inflight->sparse_mappings = sparse_mappings;
+      KeepSparseMappings(*scope.inflight, sparse_mappings);
       if (k + 1 < parts) {
         scope.End();
         scope.Start(std::move(buffers[k + 1]));
