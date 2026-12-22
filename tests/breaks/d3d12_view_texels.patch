@@ -1,0 +1,17 @@
+# a pixel shader has no table of the reserved buffers' tiles, which Metal's API validation refuses
+# validate
+# family native
+# family native-metal3
+diff --git a/src/d3d12/d3d12_command_queue.cpp b/src/d3d12/d3d12_command_queue.cpp
+index 11e73c5b..e840fecb 100644
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -2350,7 +2350,7 @@ public:
+       KeepSparseMappings(inflight, sparse_mappings);
+       std::array<wmtcmd_render_setbuffer, 4> tables{};
+       const WMTRenderCommandType stages[] = {
+-          WMTRenderCommandSetVertexBuffer, WMTRenderCommandSetFragmentBuffer, WMTRenderCommandSetObjectBuffer,
++          WMTRenderCommandSetVertexBuffer, WMTRenderCommandSetVertexBuffer, WMTRenderCommandSetObjectBuffer,
+           WMTRenderCommandSetMeshBuffer
+       };
+       for (unsigned i = 0; i < tables.size(); i++) {
