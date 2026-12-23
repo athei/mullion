@@ -1,0 +1,12 @@
+# a new recording keeps the address of the last pass that drew with UAVs, which its first pass may have.
+diff --git a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -1037,7 +1037,6 @@
+     marked_placed_ = marked_mapped_ = false;
+     plain_pass_ = nullptr;
+     // the allocator may give a pass of this recording the memory of one of the last
+-    uav_draw_pass_ = nullptr;
+     targets_pass_ = nullptr;
+     order_serial_ = 0;
+     named_.clear();
