@@ -676,7 +676,7 @@ void i() { if (use([](int x) { return x + 1; })) { restore(); } }
             (source / "other.txt").write_text("a\n")
             value = lambda said: f'--- a/value.c\n+++ b/value.c\n@@ -2 +2 @@\n-int main(void) {{ puts("1"); return 0; }}\n+{said}\n'
             (breaks / "t.1.patch").write_text("# a value the test sees\n# family 9\n" + value('int main(void) { puts("2"); return 0; }'))
-            (breaks / "t.2.patch").write_text("# a change the test does not see\n--- a/other.txt\n+++ b/other.txt\n@@ -1 +1 @@\n-a\n+b\n")
+            (breaks / "t.2.patch").write_text("# a change the test does not see\n# validate-api\n--- a/other.txt\n+++ b/other.txt\n@@ -1 +1 @@\n-a\n+b\n")
             (breaks / "t.3.patch").write_text("# made for another source\n" + value("x").replace('"1"', '"3"', 1))
             (breaks / "u.patch").write_text("# does not compile\n" + value("int main(void) {"))
             (breaks / "v.patch").write_text("# its test does not run\n--- a/other.txt\n+++ b/other.txt\n@@ -1 +1 @@\n-a\n+c\n")
@@ -712,6 +712,8 @@ void i() { if (use([](int x) { return x + 1; })) { restore(); } }
             self.assertIn("--family 9 --known", ran[1])
             self.assertTrue(ran[1].endswith("--exact t t_dxil"), ran[1])
             self.assertIn("--family native --record", ran[2])
+            # each fault runs in its own mode, and the unfaulted build with it
+            self.assertEqual(["--validate-api" in line for line in ran], [False, False, True, True, False], ran)
 
     def test_stop_and_deadline(self):
         with tempfile.TemporaryDirectory() as tmp:
