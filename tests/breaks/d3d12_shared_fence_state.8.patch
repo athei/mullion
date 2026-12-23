@@ -1,0 +1,12 @@
+# a lower value counts without the floor that is written after it
+--- a/src/mullion/mullion_fence.hpp
++++ b/src/mullion/mullion_fence.hpp
+@@ -122,7 +122,7 @@
+   uint64_t
+   Value(WMT::SharedEvent event) const {
+     uint64_t floor = Floor(), signaled = event.signaledValue();
+-    return !floor || signaled > floor ? signaled : data_->value.load(std::memory_order_acquire);
++    uint64_t lower = data_->value.load(); return lower ? lower : signaled;
+   }
+ 
+   // whether this gave the fence the value; if not, no value has been above it and it goes to the event as it is

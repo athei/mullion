@@ -1597,8 +1597,8 @@ CreateFence(MTLD3D12Device *pDevice, UINT64 InitialValue, D3D12_FENCE_FLAGS Flag
 
 // the fence a handle shares (ID3D12Device::OpenSharedHandle), whose event and its name openSharedEvent gave
 HRESULT OpenFence(
-    MTLD3D12Device *pDevice, WMT::Reference<WMT::SharedEvent> &&Event, const char (&MachPortName)[54], REFIID riid,
-    void **ppFence
+    MTLD3D12Device *pDevice, WMT::Reference<WMT::SharedEvent> &&Event, const char (&MachPortName)[54],
+    std::shared_ptr<SharedFenceState> &&State, REFIID riid, void **ppFence
 );
 
 // true when the sampler needs a custom border color (SM50_SAMPLER_BORDER). `IntegerBorder`: the border color's floats

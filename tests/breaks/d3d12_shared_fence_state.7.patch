@@ -1,0 +1,11 @@
+# a watcher whose event has no name passes for one that has
+--- a/src/mullion/mullion_fence.hpp
++++ b/src/mullion/mullion_fence.hpp
+@@ -296,7 +296,6 @@
+       if (reached)
+         CloseHandle(reached);
+       reached = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+-      id = 0;
+     }
+     SetThreadpoolWait(CreateThreadpoolWait(Notified, this, nullptr), reached, nullptr);
+   }

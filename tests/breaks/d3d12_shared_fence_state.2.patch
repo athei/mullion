@@ -1,0 +1,12 @@
+# a new fence takes a section that is still open under its name
+--- a/src/mullion/mullion_fence.cpp
++++ b/src/mullion/mullion_fence.cpp
+@@ -126,7 +126,7 @@
+   HANDLE section = CreateFileMappingA(
+       INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Data), (std::string(name) + "_state").c_str()
+   );
+-  if (section && GetLastError() == ERROR_ALREADY_EXISTS) {
++  if (false) {
+     taken = true;
+     CloseHandle(section);
+     return {};

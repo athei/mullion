@@ -19,6 +19,7 @@
 #include "mullion_fence.hpp"
 #include "log/log.hpp"
 #include "util_env.hpp"
+#include <algorithm>
 #include <array>
 #include <mutex>
 #include <string>
@@ -67,6 +68,162 @@ EventListener::setEventOnValue(WMT::SharedEvent shared, HANDLE event, uint64_t v
 
 #ifdef _WIN32
 
+// a program may unload the DLL while something of it still runs or is set by others: from the first such use on, the
+// module stays
+static bool
+pinned() {
+  static const bool pin = [] {
+    HMODULE module;
+    return GetModuleHandleExW(
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, reinterpret_cast<LPCWSTR>(&pinned),
+        &module
+    );
+  }();
+  return pin;
+}
+
+// a fence works without its state, but for being set back: said once, as a program may make many
+static void
+warnNoState(const char *what) {
+  static std::atomic<bool> warned;
+  DWORD error = GetLastError();
+  if (!warned.exchange(true))
+    WARN("a shared fence cannot be set back: ", what, " failed, error ", error);
+}
+
+SharedFenceState::SharedFenceState(HANDLE section, Data *data, const char *name) :
+    section_(section),
+    data_(data),
+    name_(name) {}
+
+SharedFenceState::~SharedFenceState() {
+  UnmapViewOfFile(data_);
+  CloseHandle(section_);
+  if (mutex_)
+    CloseHandle(mutex_);
+}
+
+std::shared_ptr<SharedFenceState>
+SharedFenceState::Map(HANDLE section, const char *name) {
+  auto data = section ? static_cast<Data *>(MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, sizeof(Data))) : nullptr;
+  if (data)
+    return std::shared_ptr<SharedFenceState>(new SharedFenceState(section, data, name));
+  warnNoState("its section");
+  if (section)
+    CloseHandle(section);
+  return {};
+}
+
+std::shared_ptr<SharedFenceState>
+SharedFenceState::Make(const char (&name)[54], uint64_t initial, bool &taken) {
+  taken = false;
+  if (!Watcher::Get().id) {
+    warnNoState("its watcher's event");
+    return {};
+  }
+  HANDLE section = CreateFileMappingA(
+      INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Data), (std::string(name) + "_state").c_str()
+  );
+  if (section && GetLastError() == ERROR_ALREADY_EXISTS) {
+    taken = true;
+    CloseHandle(section);
+    return {};
+  }
+  auto state = Map(section, name);
+  if (state)
+    state->data_->issued = initial;
+  return state;
+}
+
+std::shared_ptr<SharedFenceState>
+SharedFenceState::Open(const char (&name)[54]) {
+  if (!Watcher::Get().id) {
+    warnNoState("its watcher's event");
+    return {};
+  }
+  return Map(OpenFileMappingA(FILE_MAP_WRITE, FALSE, (std::string(name) + "_state").c_str()), name);
+}
+
+// for what sets a fence back, and for a watcher that is new to it. a process that ended with it left the fence as it
+// was before or after: a floor is written after the value it goes with
+bool
+SharedFenceState::Lock() {
+  std::call_once(mutex_once_, [this] {
+    mutex_ = CreateMutexExA(nullptr, (name_ + "_lock").c_str(), 0, SYNCHRONIZE | MUTEX_MODIFY_STATE);
+  });
+  DWORD waited = mutex_ ? WaitForSingleObject(mutex_, INFINITE) : WAIT_FAILED;
+  if (waited == WAIT_OBJECT_0 || waited == WAIT_ABANDONED)
+    return true;
+  warnNoState("its mutex");
+  return false;
+}
+
+// the highest value given before
+uint64_t
+SharedFenceState::Raise(uint64_t value) {
+  uint64_t issued = data_->issued.load();
+  while (issued < value && !data_->issued.compare_exchange_weak(issued, value))
+    ;
+  return issued;
+}
+
+bool
+SharedFenceState::SignalsOnGPU(uint64_t value) {
+  if (value >= Raise(value) && !data_->lowered && !Floor())
+    return true;
+  data_->lowered++;
+  return false;
+}
+
+bool
+SharedFenceState::Signal(WMT::SharedEvent event, uint64_t value) {
+  // a higher value may be on its way from the GPU, behind this one: only one the event has makes this a lower value
+  if ((value >= Raise(value) || value >= event.signaledValue()) && !Floor())
+    return false;
+  if (!Lock())
+    return false;
+  uint64_t floor = Floor(), signaled = event.signaledValue();
+  if (value >= signaled && (!floor || value > floor)) {
+    event.signalValue(value);
+  } else {
+    data_->value.store(value, std::memory_order_release);
+    if (signaled > floor)
+      data_->floor.store(signaled, std::memory_order_release);
+    for (auto &watcher : data_->watchers) {
+      uint64_t id = watcher;
+      if (!id)
+        continue;
+      if (HANDLE reached = OpenEventA(EVENT_MODIFY_STATE, FALSE, Watcher::Name(id).c_str())) {
+        SetEvent(reached);
+        CloseHandle(reached);
+      } else if (GetLastError() == ERROR_FILE_NOT_FOUND) {
+        watcher = 0; // its process has ended
+      } else {
+        warnNoState("a watcher's event");
+      }
+    }
+  }
+  ReleaseMutex(mutex_);
+  return true;
+}
+
+void
+SharedFenceState::Watch() {
+  uint64_t id = Watcher::Get().id;
+  auto is = [&](auto &watcher) { return watcher == id; };
+  if (std::ranges::any_of(data_->watchers, is))
+    return;
+  pinned(); // others set the watcher's event for as long as the process lasts
+  if (!Lock())
+    return;
+  auto free = std::ranges::find_if(data_->watchers, [](auto &watcher) { return !watcher; });
+  if (free != std::end(data_->watchers))
+    *free = id;
+  else
+    warnNoState("a place for its watcher");
+  ReleaseMutex(mutex_);
+}
+
 void
 Watcher::Look(PTP_WAIT wait) {
   // set again first: a notification that comes while the fences are looked at has them looked at again
@@ -101,13 +258,18 @@ struct SharedFenceData {
 static constexpr char shared_fence_tag[16] = "MULLION_fence";
 
 bool
-shareEvent(WMT::SharedEvent event, char (&name)[54]) {
+shareEvent(WMT::SharedEvent event, uint64_t value, char (&name)[54], std::shared_ptr<SharedFenceState> &state) {
   mach_port_t mach_port = event.createMachPort();
   if (!mach_port) {
     ERR("shareEvent: Failed to create mach port for shared fence");
     return false;
   }
-  makeUniqueName(name);
+  // a state that others still have open under this name is of a fence that is gone, and would set this one back
+  bool taken = true;
+  for (int tries = 0; taken && tries < 4; tries++) {
+    makeUniqueName(name);
+    state = SharedFenceState::Make(name, value, taken);
+  }
   if (!WMTBootstrapRegister(name, event.handle, mach_port)) {
     ERR("shareEvent: Failed to register mach port for shared fence");
     return false;
@@ -139,6 +301,7 @@ namespace {
 struct RetainedSharedFence {
   HANDLE handle;
   WMT::Reference<WMT::SharedEvent> event;
+  std::shared_ptr<SharedFenceState> state;
   std::array<char, 54> name;
 };
 
@@ -179,29 +342,17 @@ sweep() {
   }
 }
 
-// the thread runs this module's code, and a program may unload the DLL while a handle is open: from the first kept
-// fence on, the module stays
-bool
-pinned() {
-  static const bool pin = [] {
-    HMODULE module;
-    return GetModuleHandleExW(
-        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, reinterpret_cast<LPCWSTR>(&sweep),
-        &module
-    );
-  }();
-  return pin;
-}
-
 void
-retainSharedFence(HANDLE handle, WMT::SharedEvent event, const char (&event_name)[54]) {
+retainSharedFence(
+    HANDLE handle, WMT::SharedEvent event, const std::shared_ptr<SharedFenceState> &state, const char (&event_name)[54]
+) {
   if (!pinned()) {
     WARN("shareHandle: the fence opens only while one of its objects lives: its module cannot be kept loaded");
     return;
   }
   auto &r = retained();
   std::lock_guard lock(r.mutex);
-  RetainedSharedFence fence{handle, WMT::Reference<WMT::SharedEvent>(event), {}};
+  RetainedSharedFence fence{handle, WMT::Reference<WMT::SharedEvent>(event), state, {}};
   memcpy(fence.name.data(), event_name, fence.name.size());
   r.fences.push_back(std::move(fence));
   if (r.sweeping)
@@ -219,8 +370,8 @@ retainSharedFence(HANDLE handle, WMT::SharedEvent event, const char (&event_name
 
 HRESULT
 shareHandle(
-    WMT::SharedEvent event, const char (&event_name)[54], const SECURITY_ATTRIBUTES *attributes, const WCHAR *name,
-    HANDLE *handle
+    WMT::SharedEvent event, const std::shared_ptr<SharedFenceState> &state, const char (&event_name)[54],
+    const SECURITY_ATTRIBUTES *attributes, const WCHAR *name, HANDLE *handle
 ) {
   if (name && wcslen(name) > MAX_PATH)
     return DXGI_ERROR_INVALID_CALL;
@@ -248,12 +399,14 @@ shareHandle(
   memcpy(data->mach_port_name, event_name, sizeof(event_name));
   UnmapViewOfFile(data);
   *handle = mapping;
-  retainSharedFence(mapping, event, event_name);
+  retainSharedFence(mapping, event, state, event_name);
   return S_OK;
 }
 
 WMT::Reference<WMT::SharedEvent>
-openSharedEvent(WMT::Device mtl, HANDLE handle, char (&event_name)[54]) {
+openSharedEvent(
+    WMT::Device mtl, HANDLE handle, char (&event_name)[54], std::shared_ptr<SharedFenceState> &state
+) {
   auto data = handle ? static_cast<const SharedFenceData *>(
                            MapViewOfFile(handle, FILE_MAP_READ, 0, 0, sizeof(SharedFenceData))
                        )
@@ -277,6 +430,8 @@ openSharedEvent(WMT::Device mtl, HANDLE handle, char (&event_name)[54]) {
   WMT::SharedNameHold hold(event_name);
   auto event = mtl.newSharedEventWithMachPort(mach_port);
   hold.keep(event.handle);
+  if (event)
+    state = SharedFenceState::Open(event_name);
   return event;
 }
 

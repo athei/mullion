@@ -1,0 +1,13 @@
+# every Signal of a shared fence takes the mutex
+--- a/src/mullion/mullion_fence.cpp
++++ b/src/mullion/mullion_fence.cpp
+@@ -180,8 +180,7 @@
+ bool
+ SharedFenceState::Signal(WMT::SharedEvent event, uint64_t value) {
+   // a higher value may be on its way from the GPU, behind this one: only one the event has makes this a lower value
+-  if ((value >= Raise(value) || value >= event.signaledValue()) && !Floor())
+-    return false;
++  Raise(value);
+   if (!Lock())
+     return false;
+   uint64_t floor = Floor(), signaled = event.signaledValue();

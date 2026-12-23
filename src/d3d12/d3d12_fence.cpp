@@ -32,14 +32,15 @@ class MTLD3D12FenceImpl : public MTLD3D12DeviceChild<MTLD3D12Fence> {
 public:
   MTLD3D12FenceImpl(
       MTLD3D12Device *pDevice, D3D12_FENCE_FLAGS flags, WMT::Reference<WMT::SharedEvent> &&event = {},
-      const char (&mach_port_name)[54] = {}
+      const char (&mach_port_name)[54] = {}, std::shared_ptr<SharedFenceState> &&state = {}
   ) :
       MTLD3D12DeviceChild<MTLD3D12Fence>(pDevice),
       flags_(flags) {
     memcpy(mach_port_name_, mach_port_name, sizeof(mach_port_name_));
     completion = completion_;
     completion_->event = std::move(event);
-    completion_->listener = &device_->GetEventListener();
+    completion_->state = std::move(state);
+    completion_->listener = [&listener = device_->GetEventListener()]() -> EventListener & { return listener; };
   }
 
   ~MTLD3D12FenceImpl() {
@@ -55,11 +56,11 @@ public:
       if (!(event = device_->GetMTLDevice().newSharedEvent()))
         return E_OUTOFMEMORY;
       event.signalValue(InitialValue);
-      if (!shareEvent(event, mach_port_name_))
+      if (!shareEvent(event, InitialValue, mach_port_name_, completion_->state))
         return E_FAIL;
     }
     // an opened fence has the value of the fence it opens, a created one its initial value
-    completion_->value = event ? event.signaledValue() : InitialValue;
+    completion_->value = event ? completion_->Current() : InitialValue;
     std::lock_guard lock(device_->fences.mutex);
     if (FAILED(device_->RemovedReason()))
       return DXGI_ERROR_DEVICE_REMOVED;
@@ -69,24 +70,18 @@ public:
 
   void
   Signaled(uint64_t Value) override {
-    completion_->Reach([&](uint64_t from) {
-      if (completion_->event) {
-        completion_->event.signalValue(Value);
-        return std::max(from, Value);
-      }
-      // the Signals behind the value are there, and the fence keeps them until the next one: a Wait for one of them
-      // must not follow it once the value has fallen below it
-      if (Value < from) {
-        std::lock_guard<mullion::mutex> lock(following_mutex);
-        std::erase_if(following, [&](auto &signal) { return signal.value <= from; });
-      }
-      return Value;
+    // the Signals behind the value are there, and the fence keeps them until the next one: a Wait for one of them must
+    // not follow it once the value has fallen below it
+    completion_->Signaled(Value, [this](uint64_t from) {
+      std::lock_guard<mullion::mutex> lock(following_mutex);
+      std::erase_if(following, [&](auto &signal) { return signal.value <= from; });
     });
   }
 
   HRESULT
   CreateSharedHandle(const SECURITY_ATTRIBUTES *attributes, const WCHAR *name, HANDLE *handle) override {
-    return mach_port_name_[0] ? shareHandle(completion_->event, mach_port_name_, attributes, name, handle) : E_INVALIDARG;
+    return mach_port_name_[0] ? shareHandle(completion_->event, completion_->state, mach_port_name_, attributes, name, handle)
+                              : E_INVALIDARG;
   }
 
   ULONG STDMETHODCALLTYPE
@@ -110,8 +105,7 @@ public:
   UINT64 STDMETHODCALLTYPE
   GetCompletedValue() {
     // "if the device has been removed, the return value will be UINT64_MAX" (ID3D12Fence::GetCompletedValue)
-    auto &event = completion_->event;
-    return FAILED(device_->RemovedReason()) ? UINT64_MAX : event ? event.signaledValue() : completion->value.load();
+    return FAILED(device_->RemovedReason()) ? UINT64_MAX : completion_->Current();
   }
 
   HRESULT STDMETHODCALLTYPE
@@ -173,12 +167,12 @@ CreateFence(MTLD3D12Device *pDevice, UINT64 InitialValue, D3D12_FENCE_FLAGS Flag
 
 HRESULT
 OpenFence(
-    MTLD3D12Device *pDevice, WMT::Reference<WMT::SharedEvent> &&Event, const char (&MachPortName)[54], REFIID riid,
-    void **ppFence
+    MTLD3D12Device *pDevice, WMT::Reference<WMT::SharedEvent> &&Event, const char (&MachPortName)[54],
+    std::shared_ptr<SharedFenceState> &&State, REFIID riid, void **ppFence
 ) {
   if (!Event)
     return E_INVALIDARG;
-  auto fence = Com(new MTLD3D12FenceImpl(pDevice, D3D12_FENCE_FLAG_SHARED, std::move(Event), MachPortName));
+  auto fence = Com(new MTLD3D12FenceImpl(pDevice, D3D12_FENCE_FLAG_SHARED, std::move(Event), MachPortName, std::move(State)));
   if (HRESULT hr = fence->Initialize(0); FAILED(hr))
     return hr;
   if (!ppFence)

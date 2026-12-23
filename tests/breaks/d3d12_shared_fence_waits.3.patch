@@ -1,13 +1,12 @@
 # a fence that is gone leaves the watcher's list only when a notification comes, which may be never
-diff --git a/src/mullion/mullion_fence.hpp b/src/mullion/mullion_fence.hpp
 --- a/src/mullion/mullion_fence.hpp
 +++ b/src/mullion/mullion_fence.hpp
-@@ -212,8 +212,6 @@ struct FenceCompletion : Reached, std::enable_shared_from_this<FenceCompletion> {
+@@ -321,8 +321,6 @@
    bool watched = false;
-
+ 
    ~FenceCompletion() override {
 -    if (watched)
 -      Watcher::Get().Unwatch(this);
    }
-
-   // the event's value, once it is past this object's
+ 
+   uint64_t

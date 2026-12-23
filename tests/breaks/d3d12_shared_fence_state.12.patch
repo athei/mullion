@@ -1,0 +1,13 @@
+# a D3D11 device's release waits for the value its context waits for on the CPU
+--- a/src/d3d11/d3d11_device.cpp
++++ b/src/d3d11/d3d11_device.cpp
+@@ -1643,7 +1643,8 @@
+   ~MTLD3D11DXGIDevice() {
+     // submitted work can still be consumed through the D3D12 device. what is behind a Wait that the CPU makes goes
+     // when the value does not come
+-    cmd_queue_.Drain();
++    if (on12_)
++      cmd_queue_.Drain();
+     // queued command lists must release their private references before their pool is destroyed
+     cmd_queue_.Shutdown();
+   }

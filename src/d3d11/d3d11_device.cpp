@@ -1579,9 +1579,9 @@ public:
                       *this->device.get()) {}
 
   ~MTLD3D11DXGIDevice() {
-    // submitted work can still be consumed through the D3D12 device
-    if (on12_)
-      cmd_queue_.Drain();
+    // submitted work can still be consumed through the D3D12 device. what is behind a Wait that the CPU makes goes
+    // when the value does not come
+    cmd_queue_.Drain();
     // queued command lists must release their private references before their pool is destroyed
     cmd_queue_.Shutdown();
   }

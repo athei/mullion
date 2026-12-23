@@ -1,8 +1,7 @@
 # every wait on a shared fence makes a watcher of its own, with its event and threadpool wait, which stay
-diff --git a/src/mullion/mullion_fence.hpp b/src/mullion/mullion_fence.hpp
 --- a/src/mullion/mullion_fence.hpp
 +++ b/src/mullion/mullion_fence.hpp
-@@ -36,8 +36,7 @@ public:
+@@ -264,8 +264,7 @@
  
    static Watcher &
    Get() {
@@ -11,4 +10,4 @@ diff --git a/src/mullion/mullion_fence.hpp b/src/mullion/mullion_fence.hpp
 +    return *new Watcher;
    }
  
-   void
+   static std::string

@@ -1,0 +1,12 @@
+# a wait goes by the value its object saw, not the one it was set back to
+--- a/src/mullion/mullion_fence.hpp
++++ b/src/mullion/mullion_fence.hpp
+@@ -199,7 +199,7 @@
+   Expect(uint64_t expected, std::function<void()> &&reached) {
+     std::lock_guard<mullion::mutex> lock(mutex_);
+     uint64_t floor = Floor();
+-    if (terminal_ || expected <= Known() || Has(expected))
++    if (terminal_ || expected <= value || Has(expected))
+       return reached();
+     waiting_.push_back({expected, floor, std::move(reached)});
+     Waiting(expected);

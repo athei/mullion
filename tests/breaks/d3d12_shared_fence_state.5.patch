@@ -1,0 +1,12 @@
+# a fence without its state is not made
+--- a/src/mullion/mullion_fence.cpp
++++ b/src/mullion/mullion_fence.cpp
+@@ -281,7 +281,7 @@
+     makeUniqueName(name);
+     state = SharedFenceState::Make(name, value, taken);
+   }
+-  if (!WMTBootstrapRegister(name, event.handle, mach_port)) {
++  if (!state || !WMTBootstrapRegister(name, event.handle, mach_port)) {
+     ERR("shareEvent: Failed to register mach port for shared fence");
+     return false;
+   }

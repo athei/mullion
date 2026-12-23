@@ -162,6 +162,7 @@ CommandQueue::~CommandQueue() {
 void
 CommandQueue::Drain() {
   drain_last_seq_ = CurrentSeqId() - 1;
+  drain_until_ = GetTickCount64() + 5000;
   draining_.store(true, std::memory_order_release);
   ready_for_encode.advance();
   encodeThread.join();

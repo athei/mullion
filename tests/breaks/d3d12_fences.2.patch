@@ -1,13 +1,12 @@
 # a fence's reached check overflows at UINT64_MAX, so a wait for it is never delivered
-diff --git a/src/mullion/mullion_fence.hpp b/src/mullion/mullion_fence.hpp
 --- a/src/mullion/mullion_fence.hpp
 +++ b/src/mullion/mullion_fence.hpp
-@@ -389,7 +389,7 @@ struct Reached {
-     terminal_ = terminal;
-     value = reached;
+@@ -190,7 +190,7 @@
+     // a floor that has moved since is a value the fence had meanwhile
+     uint64_t floor = Floor();
      std::erase_if(waiting_, [&](auto &wait) {
--      return wait.first <= reached && (wait.second(), done.push_back(std::move(wait)), true);
-+      return wait.first < reached + 1 && (wait.second(), done.push_back(std::move(wait)), true);
+-      return (wait.expected <= reached || (floor != wait.floor && wait.expected <= floor)) &&
++      return (wait.expected < reached + 1 || (floor != wait.floor && wait.expected <= floor)) &&
+              (wait.reached(), done.push_back(std::move(wait)), true);
      });
    }
- 

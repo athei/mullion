@@ -1,0 +1,12 @@
+# a D3D11 fence's events and blocking waits go by the Metal event alone
+--- a/src/d3d11/d3d11_fence.cpp
++++ b/src/d3d11/d3d11_fence.cpp
+@@ -52,7 +52,7 @@
+ 
+   HRESULT STDMETHODCALLTYPE SetEventOnCompletion(UINT64 Value,
+                                                  HANDLE Event) final {
+-    if (SetBackFrom(Value)) {
++    if (false) {
+       HANDLE own, process = GetCurrentProcess();
+       if (!Event)
+         completion->Expect(Value)->wait(false);

@@ -1,12 +1,12 @@
 # each notification of a shared fence sets an event of its own, which nothing closes
-diff --git a/src/mullion/mullion_fence.hpp b/src/mullion/mullion_fence.hpp
 --- a/src/mullion/mullion_fence.hpp
 +++ b/src/mullion/mullion_fence.hpp
-@@ -243,6 +243,6 @@ struct FenceCompletion : Reached, std::enable_shared_from_this<FenceCompletion> {
-     auto &watcher = Watcher::Get();
-     if (!std::exchange(watched, true))
-       watcher.Watch(this, weak_from_this());
--    listener->setEventOnValue(event, watcher.reached, expected);
-+    listener->setEventOnValue(event, CreateEventW(nullptr, FALSE, FALSE, nullptr), expected);
+@@ -388,7 +388,7 @@
+     std::erase_if(notified, [&](uint64_t notifying) { return notifying <= signaled; });
+     if (!notified.insert(expected).second)
+       return;
+-    listener().setEventOnValue(event, watcher.reached, expected);
++    listener().setEventOnValue(event, CreateEventW(nullptr, FALSE, FALSE, nullptr), expected);
    }
  };
+ 

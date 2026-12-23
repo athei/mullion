@@ -1,13 +1,12 @@
 # a fence object waits for a notification of a value its shared event already has, as it did before
-diff --git a/src/mullion/mullion_fence.hpp b/src/mullion/mullion_fence.hpp
 --- a/src/mullion/mullion_fence.hpp
 +++ b/src/mullion/mullion_fence.hpp
-@@ -321,7 +321,7 @@ struct Reached {
-   void
+@@ -199,7 +199,7 @@
    Expect(uint64_t expected, std::function<void()> &&reached) {
      std::lock_guard<mullion::mutex> lock(mutex_);
--    if (expected <= value || Has(expected))
-+    if (expected <= value)
+     uint64_t floor = Floor();
+-    if (terminal_ || expected <= Known() || Has(expected))
++    if (terminal_ || expected <= Known())
        return reached();
-     waiting_.emplace_back(expected, std::move(reached));
+     waiting_.push_back({expected, floor, std::move(reached)});
      Waiting(expected);

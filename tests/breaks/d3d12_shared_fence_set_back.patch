@@ -1,0 +1,12 @@
+# a lower value is written without the floor that makes it the fence's
+--- a/src/mullion/mullion_fence.cpp
++++ b/src/mullion/mullion_fence.cpp
+@@ -189,8 +189,6 @@
+     event.signalValue(value);
+   } else {
+     data_->value.store(value, std::memory_order_release);
+-    if (signaled > floor)
+-      data_->floor.store(signaled, std::memory_order_release);
+     for (auto &watcher : data_->watchers) {
+       uint64_t id = watcher;
+       if (!id)

@@ -1,9 +1,9 @@
 # returns from a Direct3D 11 fence wait without an event at once
 --- a/src/d3d11/d3d11_fence.cpp
 +++ b/src/d3d11/d3d11_fence.cpp
-@@ -54,8 +54,6 @@ public:
-   HRESULT STDMETHODCALLTYPE SetEventOnCompletion(UINT64 Value,
-                                                  HANDLE Event) final {
+@@ -65,8 +65,6 @@
+       return S_OK;
+     }
      // a null event blocks until the value, as ID3D12Fence's does
 -    if (!Event)
 -      return event.waitUntilSignaledValue(Value, ~0ull) ? S_OK : E_FAIL;

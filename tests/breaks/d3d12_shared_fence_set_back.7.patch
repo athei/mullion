@@ -1,0 +1,12 @@
+# a value the fence was set back from before anything looked ends no wait
+--- a/src/mullion/mullion_fence.hpp
++++ b/src/mullion/mullion_fence.hpp
+@@ -190,7 +190,7 @@
+     // a floor that has moved since is a value the fence had meanwhile
+     uint64_t floor = Floor();
+     std::erase_if(waiting_, [&](auto &wait) {
+-      return (wait.expected <= reached || (floor != wait.floor && wait.expected <= floor)) &&
++      return wait.expected <= reached &&
+              (wait.reached(), done.push_back(std::move(wait)), true);
+     });
+   }

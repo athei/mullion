@@ -1,9 +1,12 @@
 # a fence object takes its shared event to have a value only once the event is past it
-diff --git a/src/mullion/mullion_fence.hpp b/src/mullion/mullion_fence.hpp
 --- a/src/mullion/mullion_fence.hpp
 +++ b/src/mullion/mullion_fence.hpp
-@@ -35,3 +35,3 @@ struct FenceCompletion : Reached, std::enable_shared_from_this<FenceCompletion> {
+@@ -364,7 +364,7 @@
+   // value the event has is reached at once, as Windows does, not when a notification of it comes back
+   bool
    Has(uint64_t expected) override {
--    return event && expected <= event.signaledValue();
-+    return event && expected < event.signaledValue();
+-    return event && expected <= Current();
++    return event && expected < Current();
    }
+ 
+   // one notification for each value something waits for, which raises the watcher's event once the event has it

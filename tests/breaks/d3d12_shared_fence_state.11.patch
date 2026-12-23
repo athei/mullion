@@ -1,0 +1,12 @@
+# a D3D11 context's Wait keeps the fence until its value comes, which may be never
+--- a/src/d3d11/d3d11_context_imm.cpp
++++ b/src/d3d11/d3d11_context_imm.cpp
+@@ -843,7 +843,7 @@
+       std::shared_ptr<void> reached(CreateEventW(nullptr, TRUE, FALSE, nullptr), CloseHandle);
+       if (!reached)
+         return E_OUTOFMEMORY;
+-      fence->completion->Expect(Value, [reached] { SetEvent(reached.get()); });
++      fence->completion->Expect(Value, [reached, kept = fence->completion] { SetEvent(reached.get()); });
+       EmitOP([reached, held = fence->completion](ArgumentEncodingContext &enc) {
+         enc.queue().WaitReached(reached.get());
+       });

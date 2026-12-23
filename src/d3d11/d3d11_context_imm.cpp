@@ -752,7 +752,13 @@ public:
   };
 
   HRESULT STDMETHODCALLTYPE Signal(ID3D11Fence *pFence, UINT64 Value) override {
-    return SignalEvent(static_cast<MTLD3D11Fence *>(pFence)->event, Value);
+    auto fence = static_cast<MTLD3D11Fence *>(pFence);
+    if (!fence->completion || fence->completion->state->SignalsOnGPU(Value))
+      return SignalEvent(fence->event, Value);
+    // the GPU cannot set the fence back: the CPU does once the work before has completed
+    // it is under way until this is gone, which a device released behind a Wait never runs
+    std::shared_ptr<void> under_way(nullptr, [state = fence->completion->state](void *) { state->Landed(); });
+    return SignalCompleted([completion = fence->completion, under_way, Value] { completion->Signaled(Value); });
   }
 
   // the fence calls record into the context as a draw does, under its lock (which a caller may hold already)
@@ -768,13 +774,17 @@ public:
   }
 
   HRESULT SignalFence(ID3D12Fence *Fence, UINT64 Value) override {
+    return SignalCompleted([fence = Com<ID3D12Fence>(Fence), Value] { fence->Signal(Value); });
+  }
+
+  HRESULT SignalCompleted(std::function<void()> &&Signal) {
     std::lock_guard<d3d11_device_mutex> lock(mutex);
     PrepareFlush();
     auto &chunk = *cmd_queue.CurrentChunk();
-    chunk.completed = [completed = std::move(chunk.completed), fence = Com<ID3D12Fence>(Fence), Value] {
+    chunk.completed = [completed = std::move(chunk.completed), signal = std::move(Signal)] {
       if (completed)
         completed();
-      fence->Signal(Value);
+      signal();
     };
     Commit();
     return S_OK;
@@ -804,6 +814,16 @@ public:
     auto fence = static_cast<MTLD3D11Fence *>(pFence);
     std::lock_guard<d3d11_device_mutex> lock(mutex);
     Flush();
+    if (fence->SetBackFrom(Value)) {
+      std::shared_ptr<void> reached(CreateEventW(nullptr, TRUE, FALSE, nullptr), CloseHandle);
+      if (!reached)
+        return E_OUTOFMEMORY;
+      fence->completion->Expect(Value, [reached] { SetEvent(reached.get()); });
+      EmitOP([reached, held = fence->completion](ArgumentEncodingContext &enc) {
+        enc.queue().WaitReached(reached.get());
+      });
+      return S_OK;
+    }
     EmitOP([event = fence->event, Value](ArgumentEncodingContext &enc) mutable {
       enc.waitEvent(std::move(event), Value);
     });
