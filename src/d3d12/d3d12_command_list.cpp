@@ -1102,6 +1102,9 @@ public:
     markers_.clear();
     marked_placed_ = marked_mapped_ = false;
     plain_pass_ = nullptr;
+    // the allocator may give a pass of this recording the memory of one of the last
+    uav_draw_pass_ = nullptr;
+    targets_pass_ = nullptr;
     order_serial_ = 0;
     overlap_targets_.clear();
     named_.clear();
