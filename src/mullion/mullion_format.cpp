@@ -1,6 +1,7 @@
 #include "ftl.hpp"
 #include "mullion_format.hpp"
 #include "mullion_swizzled_format.h"
+#include "util_env.hpp"
 #include "util_error.hpp"
 #include "dxgi.h"
 #include "d3d11.h"
@@ -1630,6 +1631,20 @@ CastsAcrossLayouts(WMT::Device device, uint32_t format, bool fully_typed) {
         layout(other) != layout(own))
       return true;
   return false;
+}
+
+bool
+ValidatesFormatViews() {
+  static const bool validates = [] {
+    auto value = env::getEnvVar("MTL_DEBUG_LAYER");
+    return !value.empty() && value != "0";
+  }();
+  return validates;
+}
+
+bool
+FamilyCastsNeedFormatView(WMT::Device device) {
+  return !device.supportsFamily(WMTGPUFamilyApple10) || ValidatesFormatViews();
 }
 
 double

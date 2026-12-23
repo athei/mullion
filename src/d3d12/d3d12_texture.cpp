@@ -169,6 +169,8 @@ PopulateWMTTextureInfo(
   HRESULT hr = MTLQueryDXGIFormat(Device->GetMTLDevice(), Desc.Format, Format);
   if (FAILED(hr))
     return hr;
+  // the format of one of its planes, which `Format` becomes below, has no such flag
+  const bool video = Format.Flag & MTL_DXGI_FORMAT_VIDEO_PLANAR;
   bool CastableLayouts;
   if (FAILED(hr = CheckCastableFormats(Device->GetMTLDevice(), Desc.Format, Castable, CastableLayouts)))
     return hr;
@@ -314,10 +316,15 @@ PopulateWMTTextureInfo(
                               ? WMTTextureUsagePixelFormatView : WMTTextureUsageUnknown;
   // a shader can write either view of a declared format list, or the first view can follow a recorded upload.
   // both must address the same storage. linear/sRGB pairs alone need no extra usage.
-  if ((Format.Flag & MTL_DXGI_FORMAT_EMULATED_RGB32) || CastableLayouts ||
-      (!Device->GetMTLDevice().supportsFamily(WMTGPUFamilyApple10) && (Format.Flag & MTL_DXGI_FORMAT_TYPELESS) &&
+  // Apple10's GPUs read and write a view of the texture's type family right without the usage, of typeless and fully
+  // typed textures, and of a video format's planes. Metal's API validation refuses each of these views, so under it
+  // every texture that may have one is made with the usage: a validated run does not test the views without it
+  const bool typeless = Format.Flag & MTL_DXGI_FORMAT_TYPELESS;
+  const bool typed_casts = ValidatesFormatViews() && Device->GetMTLDevice().supportsFamily(WMTGPUFamilyApple10);
+  if ((Format.Flag & MTL_DXGI_FORMAT_EMULATED_RGB32) || CastableLayouts || (video && ValidatesFormatViews()) ||
+      (FamilyCastsNeedFormatView(Device->GetMTLDevice()) && (typeless || typed_casts) &&
        !DepthStencilPlanarFlags(WMTPixelFormat(ORIGINAL_FORMAT(InfoOut.pixel_format))) &&
-       CastsAcrossLayouts(Device->GetMTLDevice(), Desc.Format, false)))
+       CastsAcrossLayouts(Device->GetMTLDevice(), Desc.Format, !typeless)))
     Usage |= WMTTextureUsagePixelFormatView;
   if (Desc.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL))
     Usage |= WMTTextureUsageRenderTarget;
