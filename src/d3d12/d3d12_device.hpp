@@ -678,13 +678,20 @@ public:
   };
   // of a specialized pipeline: what it is specialized on
   std::shared_ptr<const RootConstants> specialized_on;
-  // of a pipeline that may be specialized: its root signature, the watch, and the pipeline once made
+  // a specialized pipeline and what it is specialized on, written once, before `ready`. The generic pipeline shares it
+  // with the job that makes it, which refers to nothing else of the pipeline's: a release does not wait for the job
+  struct Specialization {
+    std::atomic<bool> ready{false};
+    Com<ID3D12PipelineState> pipeline;
+    std::shared_ptr<const RootConstants> values;
+  };
+  // of a pipeline that may be specialized: its root signature, the watch, the job, and what it makes
   MTLD3D12RootSignature *specialize_signature = nullptr;
   std::atomic<uint64_t> specialize_hash{0};
   std::atomic<uint32_t> specialize_streak{0};
-  std::atomic<bool> specialize_started{false}, specialize_ready{false};
-  Com<ID3D12PipelineState> specialized;
-  std::shared_ptr<const RootConstants> specialized_values;
+  std::atomic<bool> specialize_started{false};
+  std::shared_ptr<DeferredPipeline> specialize_job;
+  std::shared_ptr<Specialization> specialization;
   // the specialized pipeline for these root constants, if it is made and they are its; otherwise watches them
   ID3D12PipelineState *Specialized(MTLD3D12Device *Device, uint32_t Parameter, const uint32_t *Values, uint32_t Count);
   virtual void AddRefPrivate() = 0;

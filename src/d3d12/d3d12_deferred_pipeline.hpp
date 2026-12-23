@@ -38,6 +38,14 @@ public:
     Finish(state_.load(std::memory_order_acquire), true);
   }
 
+  // gives up a queued job that has not begun and does not wait for one that has, which then holds all it uses
+  void
+  Drop() {
+    auto state = State::Queued;
+    if (state_.compare_exchange_strong(state, State::Running))
+      Make(true);
+  }
+
   void
   Run() {
     auto state = State::Queued;

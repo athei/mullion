@@ -31,22 +31,26 @@ namespace mullion {
 class MTLD3D12Device;
 class MTLD3D12PipelineState;
 
+// whether this thread makes a specialized pipeline (MTLD3D12PipelineState::Specialized)
+bool Specializing();
+
 // what others keep past the application's last reference, which is what retains the device for it: a pipeline, by its
 // library (test_pipeline_library), and a root signature, by its pipelines
 template <typename Base> class MTLD3D12PipelineObject : public MTLD3D12Object<ComObject<Base, ID3DDestructionNotifier>> {
 protected:
   MTLD3D12Device *device_;
-  // made by the pipeline replay, which no application reference reaches: it holds the device privately
-  const bool replayed_;
+  // made by the pipeline replay or a specialization, which no application reference reaches: it holds the device
+  // privately
+  const bool internal_;
 
 public:
-  MTLD3D12PipelineObject(MTLD3D12Device *device) : device_(device), replayed_(replay::Replaying()) {}
+  MTLD3D12PipelineObject(MTLD3D12Device *device) : device_(device), internal_(replay::Replaying() || Specializing()) {}
 
   ULONG STDMETHODCALLTYPE
   AddRef() override {
     auto count = ComObject<Base, ID3DDestructionNotifier>::AddRef();
     if (count == 1) {
-      if (replayed_)
+      if (internal_)
         device_->AddRefPrivate();
       else
         device_->AddRef();
@@ -57,10 +61,10 @@ public:
   ULONG STDMETHODCALLTYPE
   Release() override {
     auto device = device_;
-    bool replayed = replayed_;
+    bool internal = internal_;
     auto count = ComObject<Base, ID3DDestructionNotifier>::Release();
     if (!count) {
-      if (replayed)
+      if (internal)
         device->ReleasePrivate();
       else
         device->Release();

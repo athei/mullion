@@ -1298,10 +1298,13 @@ public:
   }
 
   // a compile of its Metal pipeline that has not begun is dropped, and one under way finished, before what it makes
-  // the pipeline of goes
+  // the pipeline of goes. a specialization that has not begun is dropped too, to be made once a pipeline made
+  // again is drawn as often, and one under way ends by itself
   ~MTLD3D12GraphicsPipelineStateImpl() {
     if (deferred)
       deferred->Cancel();
+    if (specialize_job)
+      specialize_job->Drop();
   }
 
   // made when first drawn
@@ -2710,6 +2713,11 @@ public:
 // the root constants of the specialized pipeline being made on this thread (MTLD3D12PipelineState::Specialized)
 thread_local const std::shared_ptr<const MTLD3D12PipelineState::RootConstants> *creating_specialized = nullptr;
 
+bool
+Specializing() {
+  return creating_specialized;
+}
+
 HRESULT
 CreateGraphicsPipelineState(
     MTLD3D12Device *pDevice, const D3D12_GRAPHICS_PIPELINE_STATE_DESC *pDesc, REFIID riid, void **ppPipelineState,
@@ -2811,8 +2819,10 @@ Lean(MTLD3D12PipelineState &pso, MTLD3D12Device *device, const PipelineStateStre
     pso.specialized_on = *creating_specialized;
   // a graphics pipeline whose pixel shader can read root constants may be specialized on them
   if (!creating_specialized && !stream.desc_cs.CS.pShaderBytecode && stream.desc_graphics.PS.pShaderBytecode &&
-      signature.PixelConstantsSlot != ~0u)
+      signature.PixelConstantsSlot != ~0u) {
     pso.specialize_signature = const_cast<MTLD3D12RootSignature *>(&signature);
+    pso.specialization = std::make_shared<MTLD3D12PipelineState::Specialization>();
+  }
   if (!pso.left_out && !pso.specialize_signature)
     return;
   pso.archive_key = SamplerVariantKey(pso.library_key, pso.left_out);
@@ -2899,14 +2909,14 @@ MTLD3D12PipelineState::Fuller(MTLD3D12Device *Device, ID3D12PipelineState *&resu
 
 ID3D12PipelineState *
 MTLD3D12PipelineState::Specialized(MTLD3D12Device *Device, uint32_t Parameter, const uint32_t *Values, uint32_t Count) {
-  if (specialize_ready.load(std::memory_order_acquire)) {
-    auto &made = *specialized_values;
+  if (specialize_started.load(std::memory_order_relaxed)) {
+    if (!specialization->ready.load(std::memory_order_acquire))
+      return nullptr;
+    auto &made = *specialization->values;
     if (made.parameter == Parameter && made.values.size() == Count && !memcmp(made.values.data(), Values, Count * 4))
-      return specialized.ptr();
+      return specialization->pipeline.ptr();
     return nullptr;
   }
-  if (specialize_started.load(std::memory_order_relaxed))
-    return nullptr;
   // FNV-1a of the values: draws in a row with the same hash count toward the specialization
   uint64_t h = 1469598103934665603ull ^ Parameter;
   for (uint32_t i = 0; i < Count; i++)
@@ -2924,26 +2934,28 @@ MTLD3D12PipelineState::Specialized(MTLD3D12Device *Device, uint32_t Parameter, c
   auto values = std::make_shared<RootConstants>();
   values->parameter = Parameter;
   values->values.assign(Values, Values + Count);
-  // the job can outlive the last draw. its public reference keeps the device alive too.
-  auto specialize = [self = Com(this), Device, values = std::shared_ptr<const RootConstants>(values)] {
+  // the job can outlive the pipeline and the application's last reference to the device
+  auto specialize = [device = Com<MTLD3D12Device, false>(Device), lean = lean, name = name, slot = specialization,
+                     values = std::shared_ptr<const RootConstants>(values)] {
     Com<ID3D12PipelineState> made;
     creating_specialized = &values;
-    HRESULT hr = self->lean->Create(Device, __uuidof(ID3D12PipelineState), (void **)&made);
+    HRESULT hr = lean->Create(device.ptr(), __uuidof(ID3D12PipelineState), (void **)&made);
     creating_specialized = nullptr;
     if (SUCCEEDED(hr) && made && static_cast<MTLD3D12GraphicsPipelineState *>(made.ptr())->WaitForPrebuiltPipelines()) {
-      self->specialized = std::move(made);
-      self->specialized_values = values;
-      self->specialize_ready.store(true, std::memory_order_release);
+      slot->pipeline = std::move(made);
+      slot->values = values;
+      slot->ready.store(true, std::memory_order_release);
       static std::atomic<uint32_t> made_count{0};
       // the first, then every 64th: how many the A/B run made
       if (auto n = ++made_count; n == 1 || n % 64 == 0)
-        WARN("specialization: ", n, " pipelines specialized on their root constants; the last ", self->name, ", on ",
+        WARN("specialization: ", n, " pipelines specialized on their root constants; the last ", name, ", on ",
              values->values.size());
     } else {
-      WARN("pipeline ", self->name, ": the specialization on its root constants failed");
+      WARN("pipeline ", name, ": the specialization on its root constants failed");
     }
   };
-  DeferredPipeline::Queue(std::make_shared<DeferredPipeline>(std::move(specialize)), DeferredPipeline::Priority::Background);
+  specialize_job = std::make_shared<DeferredPipeline>(std::move(specialize));
+  DeferredPipeline::Queue(specialize_job, DeferredPipeline::Priority::Background);
   return nullptr;
 }
 

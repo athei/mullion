@@ -1,0 +1,11 @@
+# no pipeline is specialized: the jobs are dropped before they begin.
+--- a/src/d3d12/d3d12_pipeline_graphics.cpp
++++ b/src/d3d12/d3d12_pipeline_graphics.cpp
+@@ -2883,6 +2883,7 @@
+   };
+   specialize_job = std::make_shared<DeferredPipeline>(std::move(specialize));
+   DeferredPipeline::Queue(specialize_job, DeferredPipeline::Priority::Background);
++  specialize_job->Drop();
+   return nullptr;
+ }
+ 
