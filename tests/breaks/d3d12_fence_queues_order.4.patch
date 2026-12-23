@@ -1,0 +1,12 @@
+# a Wait right after another drops what that one followed
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -2973,8 +2973,6 @@
+           return;
+         if constexpr (Metal4)
+           gate->Install([this](auto &signal, uint64_t number) { queue_.waitForEvent(signal, number); });
+-        if (waited_)
+-          gate->Inherit(*gate_);
+         gate_ = gate;
+         waited_ = true;
+         held_changed_.notify_all();

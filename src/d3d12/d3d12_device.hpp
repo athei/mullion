@@ -42,11 +42,13 @@
 #include "com/com_pointer.hpp"
 #include "log/log.hpp"
 #include "sha1/sha1_util.hpp"
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <deque>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -55,6 +57,8 @@
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
+#include <vector>
 
 #define IMPLEMENT_ME                                                                                                   \
   do {                                                                                                                 \
@@ -467,6 +471,115 @@ private:
   std::vector<std::pair<uint64_t, std::function<void()>>> waiting_;
 };
 
+// a queue's landings: what the CPU does once a command buffer of it has completed, the values of its Signals first of
+// all. each queue's completion thread has them in the queue's order, and across queues a landing comes after another
+// queue's only behind a Wait that followed a Signal on the GPU (Following): that one ends before the CPU has given the
+// fence its value, and a later Signal that landed first would leave the fence at the older value. so what is behind
+// such a Wait lands after the Signal it followed. a Wait that ended by a value the fence has, from a queue or the CPU,
+// has nothing to come after, nor has one that followed its own queue's Signal.
+// no thread waits for this. a queue that is not to land yet leaves it to the thread that lands what it is behind, so
+// its landings can outlast it. they end: a Signal is followed only once it is committed, so what it is behind was
+// committed before it, and what is committed or dropped with its device is retired
+class Landings : public std::enable_shared_from_this<Landings> {
+public:
+  // the command buffers that have completed. its value is there before what waits for it has run: `landed_` after
+  Reached retired;
+
+  // a landing that a gate's buffers come after
+  struct Behind {
+    std::shared_ptr<Landings> queue;
+    uint64_t seq = 0;
+  };
+
+  // before a command buffer that follows one of this queue's is committed
+  void
+  Followed() {
+    ordered_ = true;
+  }
+
+  // the completion thread's, for each command buffer in turn. a queue that never followed another nor was followed
+  // lands here, at the cost of these comparisons
+  void
+  Retire(uint64_t seq, std::vector<Behind> &&behind) {
+    std::erase_if(behind, [&](auto &after) { return after.queue.get() == this || after.queue->Has(after.seq); });
+    if (!behind.empty())
+      ordered_ = true;
+    if (!ordered_) {
+      Land(seq);
+      // one that followed since may have looked before this landed
+      if (!ordered_)
+        return;
+    } else {
+      std::lock_guard<mullion::mutex> lock(mutex_);
+      pending_.push_back({seq, std::move(behind)});
+    }
+    std::vector<std::shared_ptr<Landings>> due{shared_from_this()};
+    while (!due.empty()) {
+      auto next = std::move(due.back());
+      due.pop_back();
+      next->LandPending(due);
+    }
+  }
+
+  bool
+  Has(uint64_t seq) const {
+    return landed_ >= seq;
+  }
+
+private:
+  mullion::mutex mutex_;
+  std::deque<std::pair<uint64_t, std::vector<Behind>>> pending_;
+  // the queues whose next landing is behind one of this queue's
+  std::vector<std::shared_ptr<Landings>> waiting_;
+  bool landing_ = false, again_ = false;
+  std::atomic<bool> ordered_ = false;
+  std::atomic<uint64_t> landed_ = 0;
+
+  void
+  Land(uint64_t seq) {
+    retired.Reach(seq);
+    landed_ = seq;
+  }
+
+  // lands what it can, on one thread at a time, and leaves the queues to look at next in `due`. nothing lands under the
+  // lock
+  void
+  LandPending(std::vector<std::shared_ptr<Landings>> &due) {
+    std::unique_lock<mullion::mutex> lock(mutex_);
+    again_ = true;
+    if (std::exchange(landing_, true))
+      return;
+    while (std::exchange(again_, false)) {
+      while (!pending_.empty()) {
+        auto [seq, behind] = pending_.front();
+        lock.unlock();
+        // the first it still waits for has it looked at again
+        bool lands = std::ranges::all_of(behind, [&](auto &after) {
+          return after.queue->Landed(after.seq, shared_from_this());
+        });
+        if (lands)
+          Land(seq);
+        lock.lock();
+        if (!lands)
+          break;
+        pending_.pop_front();
+      }
+      std::ranges::move(std::exchange(waiting_, {}), std::back_inserter(due));
+    }
+    landing_ = false;
+  }
+
+  // if not, `queue` is looked at again when more has landed
+  bool
+  Landed(uint64_t seq, std::shared_ptr<Landings> &&queue) {
+    std::lock_guard<mullion::mutex> lock(mutex_);
+    if (landed_ >= seq)
+      return true;
+    waiting_.push_back(std::move(queue));
+    return false;
+  }
+};
+
 class MTLD3D12Fence : public ID3D12Fence1 {
 public:
   std::shared_ptr<Reached> completion = std::make_shared<Reached>();
@@ -482,6 +595,7 @@ public:
     // a GPU event precedes the CPU's timestamp writes, GDI draw and latency release. a Wait that needs any of
     // those follows the fence value the completion thread publishes
     bool cpu = false;
+    std::shared_ptr<Landings> landings;
   };
   // a Wait whose queue holds its work behind a gate until the fence is at `value`: the first Signal to that value
   // opens it once the Signal's command buffer is committed, and the queue waits for it on the GPU
@@ -489,7 +603,7 @@ public:
     uint64_t value;
     const void *device;
     std::shared_ptr<std::atomic<bool>> closed;
-    std::function<void(const WMT::Reference<WMT::SharedEvent> &, uint64_t)> open;
+    std::function<void(const Following &)> open;
   };
   mullion::mutex following_mutex;
   // the Signals of Metal 4 queues not yet seen reached, in the order of their values, each from when its queue comes

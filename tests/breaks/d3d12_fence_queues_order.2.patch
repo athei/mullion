@@ -1,0 +1,11 @@
+# a queue that has to land after another is not looked at again when that one has
+--- a/src/d3d12/d3d12_device.hpp
++++ b/src/d3d12/d3d12_device.hpp
+@@ -573,7 +573,6 @@
+     std::lock_guard<mullion::mutex> lock(mutex_);
+     if (landed_ >= seq)
+       return true;
+-    waiting_.push_back(std::move(queue));
+     return false;
+   }
+ };

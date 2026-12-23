@@ -1,0 +1,25 @@
+# a Wait can follow a Signal whose landing the queue has yet to register
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -2893,6 +2893,10 @@
+           followed.pop_front();
+         }
+       }
++      if constexpr (Metal4)
++        gate_->After([queue = this, device = device_, event = completion_event_, fence, Value, seq] {
++          Follow(queue, device, event, fence.ptr(), Value, seq);
++        });
+       // before a Wait can follow the Signal: what is behind that Wait can land as soon as the buffer has retired. it may
+       // run on another queue's thread, once this queue is gone (Landings): `queue` only names it
+       retired_.Expect(seq, [queue = static_cast<const void *>(this), fence, Value] {
+@@ -2902,10 +2906,6 @@
+         FLIGHT_HEAVY(Sync, "fence %p reaches %llu", fence.ptr(), Value);
+         fence->Signaled(Value);
+       });
+-      if constexpr (Metal4)
+-        gate_->After([queue = this, device = device_, event = completion_event_, fence, Value, seq] {
+-          Follow(queue, device, event, fence.ptr(), Value, seq);
+-        });
+     };
+     Trace("Signal of fence ", pFence, " to ", Value);
+     FLIGHT_HEAVY(Sync, "queue %p: Signal of fence %p to %llu", this, pFence, Value);
