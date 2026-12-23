@@ -1,0 +1,12 @@
+# a queue's Signals land without the Signals its Waits followed on the GPU
+--- a/src/d3d12/d3d12_device.hpp
++++ b/src/d3d12/d3d12_device.hpp
+@@ -499,7 +499,7 @@
+   // lands here, at the cost of these comparisons
+   void
+   Retire(uint64_t seq, std::vector<Behind> &&behind) {
+-    std::erase_if(behind, [&](auto &after) { return after.queue.get() == this || after.queue->Has(after.seq); });
++    behind.clear();
+     if (!behind.empty())
+       ordered_ = true;
+     if (!ordered_) {
