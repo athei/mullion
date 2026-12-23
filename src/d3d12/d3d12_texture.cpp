@@ -87,7 +87,7 @@ CheckCastableFormats(
       return FAIL(E_INVALIDARG);
     }
     Layouts |= colors && Forget_sRGB(pixel(other)) != Forget_sRGB(pixel(own)) &&
-               (DXGIFormatType(format) != DXGIFormatType(Format) || !Device.supportsFamily(WMTGPUFamilyApple10));
+               (DXGIFormatType(format) != DXGIFormatType(Format) || FamilyCastsNeedFormatView(Device));
   }
   return S_OK;
 }
@@ -315,10 +315,15 @@ PopulateWMTTextureInfo(
                               ? WMTTextureUsagePixelFormatView : WMTTextureUsageUnknown;
   // a shader can write either view of a declared format list, or the first view can follow a recorded upload.
   // both must address the same storage. each NV12 plane also takes UNORM and UINT views.
+  // Apple10's GPUs read and write a view of the texture's type family right without the usage, of typeless and fully
+  // typed textures. Metal's API validation refuses each of these views, so under it every texture that may have one is
+  // made with the usage: a validated run does not test the views without it
+  const bool typeless = Format.Flag & MTL_DXGI_FORMAT_TYPELESS;
+  const bool typed_casts = ValidatesFormatViews() && Device->GetMTLDevice().supportsFamily(WMTGPUFamilyApple10);
   if ((Format.Flag & MTL_DXGI_FORMAT_EMULATED_RGB32) || CastableLayouts || video_planar ||
-      (!Device->GetMTLDevice().supportsFamily(WMTGPUFamilyApple10) && (Format.Flag & MTL_DXGI_FORMAT_TYPELESS) &&
+      (FamilyCastsNeedFormatView(Device->GetMTLDevice()) && (typeless || typed_casts) &&
        !DepthStencilPlanarFlags(WMTPixelFormat(ORIGINAL_FORMAT(InfoOut.pixel_format))) &&
-       CastsAcrossLayouts(Device->GetMTLDevice(), Desc.Format, false)))
+       CastsAcrossLayouts(Device->GetMTLDevice(), Desc.Format, !typeless)))
     Usage |= WMTTextureUsagePixelFormatView;
   if (Desc.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL))
     Usage |= WMTTextureUsageRenderTarget;

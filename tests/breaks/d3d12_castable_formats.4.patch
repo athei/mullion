@@ -3,6 +3,6 @@
 +++ b/src/d3d12/d3d12_texture.cpp
 @@ -79,3 +79,3 @@
      Layouts |= colors && Forget_sRGB(pixel(other)) != Forget_sRGB(pixel(own)) &&
--               (DXGIFormatType(format) != DXGIFormatType(Format) || !Device.supportsFamily(WMTGPUFamilyApple10));
+-               (DXGIFormatType(format) != DXGIFormatType(Format) || FamilyCastsNeedFormatView(Device));
 +               !Device.supportsFamily(WMTGPUFamilyApple10);
    }

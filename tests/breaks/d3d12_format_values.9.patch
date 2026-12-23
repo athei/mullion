@@ -1,0 +1,14 @@
+# under Metal's validation a fully typed texture has no format view usage: the validation refuses the casts the device
+# reports for it (CastingFullyTypedFormatSupported)
+# validate-api
+--- a/src/d3d12/d3d12_texture.cpp
++++ b/src/d3d12/d3d12_texture.cpp
+@@ -319,7 +319,7 @@
+   // typed textures. Metal's API validation refuses each of these views, so under it every texture that may have one is
+   // made with the usage: a validated run does not test the views without it
+   const bool typeless = Format.Flag & MTL_DXGI_FORMAT_TYPELESS;
+-  const bool typed_casts = ValidatesFormatViews() && Device->GetMTLDevice().supportsFamily(WMTGPUFamilyApple10);
++  const bool typed_casts = false;
+   if ((Format.Flag & MTL_DXGI_FORMAT_EMULATED_RGB32) || CastableLayouts || video_planar ||
+       (FamilyCastsNeedFormatView(Device->GetMTLDevice()) && (typeless || typed_casts) &&
+        !DepthStencilPlanarFlags(WMTPixelFormat(ORIGINAL_FORMAT(InfoOut.pixel_format))) &&
