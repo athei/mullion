@@ -1,0 +1,11 @@
+# no pipeline is specialized: the jobs are dropped before they begin.
+--- a/src/d3d12/d3d12_pipeline_graphics.cpp
++++ b/src/d3d12/d3d12_pipeline_graphics.cpp
+@@ -2911,6 +2911,7 @@
+     specialize_job = std::make_shared<DeferredPipeline>(std::move(specialize));
+     if (!DeferredPipeline::Queue(specialize_job, DeferredPipeline::Priority::Background))
+       budget.fetch_add(1, std::memory_order_relaxed);
++    specialize_job->Drop();
+   } catch (const std::bad_alloc &) {
+     // the generic pipeline remains usable. try again only after another stable run.
+     budget.fetch_add(1, std::memory_order_relaxed);

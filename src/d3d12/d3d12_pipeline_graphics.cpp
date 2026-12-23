@@ -865,6 +865,14 @@ CompileFunction(
 // the root constants of the specialized pipeline being made on this thread (ObserveConstants)
 thread_local const std::shared_ptr<const MTLD3D12PipelineState::RootConstants> *creating_specialized = nullptr;
 
+bool
+Specializing() {
+  return creating_specialized;
+}
+
+// how many more pipelines are specialized. a pending compile reserves one, and only a published pipeline keeps it
+static std::atomic<unsigned> specialize_budget = 512;
+
 class MTLD3D12GraphicsPipelineStateImpl : public MTLD3D12PipelineObject<MTLD3D12GraphicsPipelineState> {
 protected:
   MTL_SHADER_REFLECTION ref_vs;
@@ -1354,10 +1362,13 @@ public:
   }
 
   // a compile of its Metal pipeline that has not begun is dropped, and one under way finished, before what it makes
-  // the pipeline of goes
+  // the pipeline of goes. a specialization that has not begun is dropped too, to be made once a pipeline made
+  // again is drawn as often, and one under way ends by itself
   ~MTLD3D12GraphicsPipelineStateImpl() {
     if (deferred)
       deferred->Cancel();
+    if (specialize_job && specialize_job->Drop())
+      specialize_budget.fetch_add(1, std::memory_order_relaxed);
   }
 
   // made when first drawn
@@ -1870,8 +1881,10 @@ public:
     // a root constant is a constant buffer in the shader. only a supplied signature can be bound again.
     if (creating_specialized)
       specialized_on = *creating_specialized;
-    else if (ref_ps.NumConstantBuffers && stream.desc_graphics.pRootSignature && root->PixelConstantsSlot != ~0u)
+    else if (ref_ps.NumConstantBuffers && stream.desc_graphics.pRootSignature && root->PixelConstantsSlot != ~0u) {
       specialize_signature = root;
+      specialization = std::make_shared<SpecializationSlot>();
+    }
     Lean(*this, ids.pipeline, device_, stream, *root);
     common.flags = SM50_SHADER_FLAG(device_->GetShaderFlags() | left_out | (view_count ? SM50_SHADER_FLAG_VIEW_INSTANCING : 0));
     common.type = SM50_SHADER_COMMON;
@@ -2847,10 +2860,9 @@ MTLD3D12PipelineState::ObserveConstants(MTLD3D12Device *device, const uint32_t *
       return;
   }
   auto watching = Specialization::Watching;
-  if (!specialization.compare_exchange_strong(watching, Specialization::Claimed))
+  if (!specialization->state.compare_exchange_strong(watching, Specialization::Claimed))
     return;
-  // reserve a slot for a pending compile. only a published pipeline keeps it.
-  static std::atomic<unsigned> budget = 512;
+  auto &budget = specialize_budget;
   auto remaining = budget.load(std::memory_order_relaxed);
   while (remaining && !budget.compare_exchange_weak(remaining, remaining - 1, std::memory_order_relaxed)) {
   }
@@ -2860,34 +2872,35 @@ MTLD3D12PipelineState::ObserveConstants(MTLD3D12Device *device, const uint32_t *
     auto values = std::make_shared<RootConstants>();
     values->parameter = slot;
     values->values.assign(data, data + count);
-    // the job can outlive the last draw. its public reference keeps the device alive too.
-    auto specialize = [self = Com(this), device, values = std::shared_ptr<const RootConstants>(std::move(values))] {
+    // the job can outlive the pipeline and the application's last reference to the device
+    auto specialize = [device = Com<MTLD3D12Device, false>(device), lean = lean, name = name, made_in = specialization,
+                       values = std::shared_ptr<const RootConstants>(std::move(values))] {
       Com<ID3D12PipelineState> made;
       creating_specialized = &values;
-      HRESULT hr = self->lean->Create(device, __uuidof(ID3D12PipelineState), (void **)&made);
+      HRESULT hr = lean->Create(device.ptr(), __uuidof(ID3D12PipelineState), (void **)&made);
       creating_specialized = nullptr;
       auto pipeline = static_cast<MTLD3D12GraphicsPipelineState *>(made.ptr());
       if (SUCCEEDED(hr) && pipeline && !pipeline->failed && pipeline->WaitForPrebuiltPipelines()) {
-        self->specialized = std::move(made);
-        self->specialization.store(Specialization::Ready, std::memory_order_release);
+        made_in->pipeline = std::move(made);
+        made_in->state.store(Specialization::Ready, std::memory_order_release);
         static std::atomic<uint32_t> made_count{0};
         // the first, then every 64th: how many the A/B run made
         if (auto n = ++made_count; n == 1 || n % 64 == 0)
-          WARN("specialization: ", n, " pipelines specialized on their root constants; the last ", self->name, ", on ",
+          WARN("specialization: ", n, " pipelines specialized on their root constants; the last ", name, ", on ",
                values->values.size());
       } else {
-        budget.fetch_add(1, std::memory_order_relaxed);
-        WARN("pipeline ", self->name, ": the specialization on its root constants failed");
+        specialize_budget.fetch_add(1, std::memory_order_relaxed);
+        WARN("pipeline ", name, ": the specialization on its root constants failed");
       }
     };
-    auto job = std::make_shared<DeferredPipeline>(std::move(specialize));
-    if (!DeferredPipeline::Queue(std::move(job), DeferredPipeline::Priority::Background))
+    specialize_job = std::make_shared<DeferredPipeline>(std::move(specialize));
+    if (!DeferredPipeline::Queue(specialize_job, DeferredPipeline::Priority::Background))
       budget.fetch_add(1, std::memory_order_relaxed);
   } catch (const std::bad_alloc &) {
     // the generic pipeline remains usable. try again only after another stable run.
     budget.fetch_add(1, std::memory_order_relaxed);
     specialize_streak.store(0, std::memory_order_relaxed);
-    specialization.store(Specialization::Watching, std::memory_order_release);
+    specialization->state.store(Specialization::Watching, std::memory_order_release);
   }
 }
 

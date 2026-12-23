@@ -800,14 +800,21 @@ public:
   };
   // of a specialized pipeline: what it is specialized on
   std::shared_ptr<const RootConstants> specialized_on;
-  // of a pipeline that may be specialized: its root signature, the watch, and the pipeline once made
   static constexpr uint32_t kStableRepeats = 256;
   enum class Specialization : uint8_t { Watching, Claimed, Ready };
+  // how far a pipeline's specialization is and the specialized pipeline, written once, before Ready. The generic
+  // pipeline shares it with the job that makes it, which refers to nothing else of the pipeline's: a release does not
+  // wait for the job
+  struct SpecializationSlot {
+    std::atomic<Specialization> state{Specialization::Watching};
+    Com<ID3D12PipelineState> pipeline;
+  };
+  // of a pipeline that may be specialized: its root signature, the watch, the job, and what it makes
   MTLD3D12RootSignature *specialize_signature = nullptr;
   std::atomic<uint64_t> specialize_hash{0};
   std::atomic<uint32_t> specialize_streak{0};
-  std::atomic<Specialization> specialization{Specialization::Watching};
-  Com<ID3D12PipelineState> specialized;
+  std::shared_ptr<DeferredPipeline> specialize_job;
+  std::shared_ptr<SpecializationSlot> specialization;
   void ObserveConstants(MTLD3D12Device *device, const uint32_t *data, uint32_t draws, bool restart);
   virtual void AddRefPrivate() = 0;
   virtual void ReleasePrivate() = 0;
