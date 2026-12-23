@@ -423,8 +423,17 @@ struct Reached {
   // test_cpu_signal_fence and test_fence_signal_availability have both from Windows)
   void
   Reach(uint64_t reached, bool terminal = false) {
+    Reach([=](uint64_t) { return reached; }, terminal);
+  }
+
+  // `reach` gives the value, from the one before. it runs under the lock: where others read the value they have it
+  // before what waits goes on, and no other value of this object comes in between. a removed device's fence still gives
+  // its values to the others
+  void
+  Reach(const std::function<uint64_t(uint64_t)> &reach, bool terminal = false) {
     decltype(waiting_) done; // ends after the lock: what a waiter kept alive may come back in here as it goes
     std::lock_guard<mullion::mutex> lock(mutex_);
+    uint64_t reached = reach(value);
     if (terminal_)
       return;
     terminal_ = terminal;

@@ -88,9 +88,7 @@ struct Completion : Reached, std::enable_shared_from_this<Completion> {
   // the event's value, once it is past this object's
   void
   Look() {
-    uint64_t signaled = event.signaledValue();
-    if (signaled > value)
-      Reach(signaled);
+    Reach([&](uint64_t from) { return std::max(from, event.signaledValue()); });
   }
 
   // the devices it is shared with, and a fence object it was opened as, raise the event without this completion: a
@@ -183,9 +181,12 @@ public:
 
   void
   Signaled(uint64_t Value) override {
-    completion_->Reach(Value);
-    if (completion_->event)
+    completion_->Reach([&](uint64_t from) {
+      if (!completion_->event)
+        return Value;
       completion_->event.signalValue(Value);
+      return std::max(from, Value);
+    });
   }
 
   HRESULT
