@@ -20,116 +20,12 @@
 #include "d3d12_device_child.hpp"
 #include "com/com_pointer.hpp"
 #include "log/log.hpp"
-#include <list>
-#include <optional>
-#include <set>
 
 namespace mullion {
 
-struct Completion;
-
-// the shared fences something has waited on. a notification of any of their events raises one event, which makes
-// each fence that is still there take its event's value. the event and its wait last as long as the process: a
-// notification Metal keeps for a value a fence never gets, or for a fence that is gone, costs no handle or wait, and
-// sets nothing else
-class Watcher {
-public:
-  HANDLE reached = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-
-  static Watcher &
-  Get() {
-    static Watcher *watcher = new Watcher;
-    return *watcher;
-  }
-
-  using Watches = std::list<std::weak_ptr<Completion>>;
-
-  Watches::iterator
-  Watch(std::weak_ptr<Completion> completion) {
-    std::lock_guard lock(mutex_);
-    return watched_.emplace(watched_.end(), std::move(completion));
-  }
-
-  void
-  Unwatch(Watches::iterator position) {
-    std::lock_guard lock(mutex_);
-    watched_.erase(position);
-  }
-
-private:
-  mullion::mutex mutex_;
-  Watches watched_;
-
-  Watcher() {
-    auto wait = CreateThreadpoolWait(
-        [](PTP_CALLBACK_INSTANCE, void *context, PTP_WAIT wait, TP_WAIT_RESULT) {
-          static_cast<Watcher *>(context)->Look(wait);
-        },
-        this, nullptr
-    );
-    SetThreadpoolWait(wait, reached, nullptr);
-  }
-
-  void Look(PTP_WAIT wait);
-};
-
-// a shared fence's value is its event's, which the devices it is shared with signal too. Metal's events only rise, so
-// a shared fence is not set back
-struct Completion : Reached, std::enable_shared_from_this<Completion> {
-  WMT::Reference<WMT::SharedEvent> event;
-  EventListener *listener;
-  // the values Metal notifies the watcher of, of those the event did not have when last asked; under Reached's lock,
-  // which CheckOrWatch runs under
-  std::set<uint64_t> notified;
-  std::optional<Watcher::Watches::iterator> watch;
-
-  ~Completion() override {
-    if (watch)
-      Watcher::Get().Unwatch(*watch);
-  }
-
-  // the event's value, once it is past this object's
-  void
-  Look() {
-    Reach([&](uint64_t from) { return std::max(from, event.signaledValue()); });
-  }
-
-  bool
-  CheckOrWatch(uint64_t expected) override {
-    auto signaled = event.signaledValue();
-    if (expected <= signaled)
-      return true;
-    std::erase_if(notified, [&](uint64_t notifying) { return notifying <= signaled; });
-    if (!notified.insert(expected).second)
-      return false;
-    auto &watcher = Watcher::Get();
-    if (!watch)
-      watch = watcher.Watch(weak_from_this());
-    listener->setEventOnValue(event, watcher.reached, expected);
-    return false;
-  }
-};
-
-void
-Watcher::Look(PTP_WAIT wait) {
-  // set again first: a notification that comes while the fences are looked at has them looked at again
-  SetThreadpoolWait(wait, reached, nullptr);
-  std::vector<std::shared_ptr<Completion>> live;
-  {
-    std::lock_guard<mullion::mutex> lock(mutex_);
-    // only the completion removes its entry. the last reference can go while this lock is held.
-    live.reserve(watched_.size());
-    for (auto &watched : watched_)
-      if (auto completion = watched.lock())
-        live.push_back(std::move(completion));
-  }
-  for (auto &completion : live)
-    completion->Look();
-}
-
 class MTLD3D12FenceImpl : public MTLD3D12DeviceChild<MTLD3D12Fence> {
   D3D12_FENCE_FLAGS flags_;
-  Completion *shared_ = nullptr; // owned by completion
+  FenceCompletion *shared_ = nullptr; // owned by completion
   // the registered name of a shared fence's mach port, which its handles carry; empty for a fence that is not shared
   char mach_port_name_[54] = {};
 
@@ -142,7 +38,7 @@ public:
       flags_(flags) {
     memcpy(mach_port_name_, mach_port_name, sizeof(mach_port_name_));
     if (event || (flags & (D3D12_FENCE_FLAG_SHARED | D3D12_FENCE_FLAG_SHARED_CROSS_ADAPTER))) {
-      auto shared = std::make_shared<Completion>();
+      auto shared = std::make_shared<FenceCompletion>();
       shared->event = std::move(event);
       shared->listener = &device_->GetEventListener();
       shared_ = shared.get();
