@@ -1857,6 +1857,15 @@ public:
                               : emitter && emitter->ConservativeFits &&
                                     emitter->OutputTopology == D3D10_SB_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
     depth_bias_unit = DepthBiasUnit(pDesc->DSVFormat);
+    // D24's constant bias with depth clip off (ToMetalDepthBias), but where the mesh stage clamps depth itself. the
+    // command list may give one to a pipeline with D3D12_PIPELINE_STATE_FLAG_DYNAMIC_DEPTH_BIAS (DirectX-Headers,
+    // d3d12.idl), past the installed SDK's enumeration
+    constexpr uint32_t dynamic_depth_bias = 4;
+    depth_shift = !unbiased && !conservative && !diamond_lines && !pDesc->RasterizerState.DepthClipEnable &&
+                  DepthBiasFormatOf(pDesc->DSVFormat) == DepthBiasFormat::Unorm24 &&
+                  (pDesc->RasterizerState.DepthBias || (uint32_t(pDesc->Flags) & dynamic_depth_bias));
+    if (depth_shift)
+      common.flags = SM50_SHADER_FLAG(common.flags | SM50_SHADER_FLAG_DEPTH_SHIFT);
     bias_units = pDesc->RasterizerState.DepthBias, bias_clamp = pDesc->RasterizerState.DepthBiasClamp,
     bias_slope = pDesc->RasterizerState.SlopeScaledDepthBias;
     // stages without a position run for what they write and draw nothing
