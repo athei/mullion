@@ -3,7 +3,7 @@
 # family native-metal3
 --- a/src/airconv/transforms/drop_texture_fences.cpp
 +++ b/src/airconv/transforms/drop_texture_fences.cpp
-@@ -33,6 +33,7 @@
+@@ -40,6 +40,7 @@
  // after which other shaders run on the thread, or a dispatcher of them
  static bool
  StartsThread(const Function &F) {

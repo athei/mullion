@@ -4,6 +4,7 @@
 #include "nt/air_builder.hpp"
 #include "nt/dxbc_converter_base.hpp"
 #include "tessellation_limits.hpp"
+#include "transforms/drop_texture_fences.hpp"
 #include <bit>
 #include <cmath>
 #include <cstdlib>
@@ -1474,7 +1475,7 @@ convert_dxbc_tesselator_domain_shader(
 
   builder.SetInsertPoint(vertex_end);
   phi_thread_index_base->addIncoming(builder.CreateAdd(phi_thread_index_base, air.getInt(32)), vertex_end);
-  builder.CreateCondBr(iterate, vertex_start, generate_primitive_pre);
+  llvm::air::MarkInvocationLoop(builder.CreateCondBr(iterate, vertex_start, generate_primitive_pre));
 
   builder.SetInsertPoint(generate_primitive_pre);
   if (conservative) {

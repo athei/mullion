@@ -58,9 +58,9 @@ struct UnorderedAccessViewInfo {
   bool with_counter = false;
   // a texture one thread may store to more than once. Metal can keep the first of two stores to a texel unless a
   // texture fence is between them (AIRBuilder::CreateWrite), which only a read_write texture has. the texels of a
-  // typed buffer keep the last one without a fence. for a texture with a store in a loop only set in compute, pixel and
-  // ray tracing shaders: the others become vertex, object and mesh functions, in which long loops of fenced stores
-  // hang the GPU (docs/workarounds.md)
+  // typed buffer keep the last one without a fence. two stores in one loop count only in compute, pixel and ray tracing
+  // shaders: the others become vertex, object and mesh functions, in which long loops of fenced stores hang the GPU
+  // (docs/workarounds.md)
   bool stores_again = false;
 
   uint32_t structure_stride = 0;

@@ -1,0 +1,14 @@
+# no fence is put behind a loop
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -471,7 +471,7 @@
+       if (!Needed || Left)
+         Dropped.push_back(Fence);
+       SmallPtrSet<const Value *, 8> Seen;
+-      if (!Needed || !Left || !SameInLoop(Handle, *Left, Seen))
++      if (true || !Needed || !Left || !SameInLoop(Handle, *Left, Seen))
+         continue;
+       auto *Same = find_if(Moved, [&](auto &Other) {
+         return Other.Left == Left && SamePointer(Other.Fence->getArgOperand(0), Handle, DL);

@@ -1117,17 +1117,22 @@ if (auto resources = M.getNamedMetadata("dx.resources")) {
       }
     }
   }
-  // whether one thread can run `to` after `from`; what a function that is called does, each of its calls does again, so
-  // a store in one also follows itself
-  auto follows = [](CallInst *from, CallInst *to) {
+  // the blocks a thread can run after a block, which is one of them if it is in a loop. LLVM's query answers yes when
+  // it gives up, after 32 blocks, which would make two stores in a row share a loop
+  std::map<llvm::BasicBlock *, df_iterator_default_set<llvm::BasicBlock *>> after;
+  // whether one thread can run `to` after `from`; what a function that is called does, each of its calls does again
+  auto follows = [&](CallInst *from, CallInst *to) {
     if (from->getFunction() != to->getFunction() || !from->getFunction()->use_empty())
       return true;
-    if (from != to)
-      return isPotentiallyReachable(from, to);
-    // LLVM's query gives up after 32 blocks
-    return llvm::any_of(successors(from->getParent()), [&](auto next) {
-      return llvm::is_contained(depth_first(next), from->getParent());
-    });
+    auto block = from->getParent();
+    if (from != to && block == to->getParent() && from->comesBefore(to))
+      return true;
+    auto [reached, added] = after.try_emplace(block);
+    if (added)
+      for (auto next : successors(block))
+        for (auto seen : depth_first_ext(next, reached->second))
+          (void)seen;
+    return reached->second.count(to->getParent()) != 0;
   };
   // the ray generation shaders of a library, each of which a thread runs once
   auto model = M.getNamedMetadata("dx.shaderModel");
@@ -1155,13 +1160,12 @@ if (auto resources = M.getNamedMetadata("dx.resources")) {
       return isPotentiallyReachable(store, call);
     });
   };
-  // without `loops`, a store in a function that is called counts as one in a loop
+  // two stores that follow each other share a loop, or a function that is called
   for (auto &[id, calls] : stores)
-    info.uavMap[id].stores_again =
-        (loops || llvm::none_of(calls, [&](auto call) { return follows(call, call); })) &&
-        llvm::any_of(calls, [&](auto from) {
-          return shader_follows(from) || llvm::any_of(calls, [&](auto to) { return follows(from, to); });
-        });
+    info.uavMap[id].stores_again = llvm::any_of(calls, [&](auto from) {
+      return shader_follows(from) ||
+             llvm::any_of(calls, [&](auto to) { return follows(from, to) && (loops || !follows(to, from)); });
+    });
 }
 
 // links into a library's module the functions it calls that another library of its state object defines, with their

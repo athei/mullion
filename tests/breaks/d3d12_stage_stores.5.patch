@@ -1,0 +1,14 @@
+# two stores before more blocks than LLVM looks through share a loop
+# family native
+# family native-metal3
+--- a/src/airconv/dxil_converter.cpp
++++ b/src/airconv/dxil_converter.cpp
+@@ -1132,6 +1132,8 @@
+     auto block = from->getParent();
+     if (from != to && block == to->getParent() && from->comesBefore(to))
+       return true;
++    if (from != to)
++      return isPotentiallyReachable(from, to);
+     auto [reached, added] = after.try_emplace(block);
+     if (added)
+       for (auto next : successors(block))

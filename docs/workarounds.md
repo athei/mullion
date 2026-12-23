@@ -35,14 +35,24 @@ not allow. On an M5 Max, macOS 27.3, plain Metal kept it in 6 to 12% of the texe
 converter fences a store that another can follow, except where it can tell that the other is to another texel
 ([`drop_texture_fences.cpp`](../src/airconv/transforms/drop_texture_fences.cpp)).
 
-It adds no fence for a texture with a store in a loop in a vertex, hull, domain, geometry, amplification or mesh
-shader, unless the shader also reads the texture or changes it with an atomic. These become Metal vertex, object and
-mesh functions, and there a loop of fenced stores hangs the GPU: on an M5 Max, 256 invocations of a vertex shader or 255
-of a domain shader that each store to 128x128 texels did in 9 of 12 runs, and in none without the fences. So the order
-Direct3D asks for is not kept for the stores of such a texture.
+Vertex, hull, domain, geometry, amplification and mesh shaders become Metal vertex, object and mesh functions, and
+there a loop of fenced stores hangs the GPU: on an M5 Max, 256 invocations of a vertex shader or 255 of a domain shader
+that each store to 128x128 texels did in 9 of 12 runs, and in none without the fences. So no fence is in a loop of these
+shaders. One behind the outermost loop keeps the order of a store in it and a later one, and runs only if a store in the
+loop did. Without it, with 65536 invocations that store to 8 texels each in two loops, an M5 Max kept the first store in
+4 to 5424 of 524288 texels in some draws of vertex shaders, alone and before a geometry or hull shader, and of hull and
+domain shaders. A texture the shader also reads or changes with an atomic has its fences in loops too. Not ordered in
+these stages are
 
-`MULLION_AIRCONV_SKIP=drop-texture-fences` leaves out `drop_texture_fences.cpp`, not the fences. The tests are
-[`d3d12_store_order`](../tests/d3d12/d3d12_store_order.cpp),
+- two stores to a texel within one loop, which only a fence in each turn would order
+- two stores in a row in a function that is called and not inlined, or one in it and one in its caller
+- a store in a loop and a later one, if the loop picks the texture with an index the pass cannot tell is the same in
+  every turn: one that changes, or one read from a buffer, chosen by a branch or returned by a call in the loop
+- a store in a loop and a later one in a shader that calls a function with stores, or whose control flow has a cycle
+  that is no loop to LLVM
+
+`MULLION_AIRCONV_SKIP=drop-texture-fences` leaves out `drop_texture_fences.cpp`, not the fences: with it, the loops of
+these stages can have fences too. The tests are [`d3d12_store_order`](../tests/d3d12/d3d12_store_order.cpp),
 [`d3d12_ray_store_order`](../tests/d3d12/d3d12_ray_store_order.cpp) and, for each stage but amplification and mesh
 shaders and a hull shader's control point phase, [`d3d12_stage_stores`](../tests/d3d12/d3d12_stage_stores.cpp).
 

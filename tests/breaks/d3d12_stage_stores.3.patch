@@ -1,0 +1,13 @@
+# the loop over a mesh function's domain shader vertices is taken for one of the shader
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -68,6 +68,7 @@
+ 
+ static bool
+ IsMarked(const BasicBlock &Latch) {
++  return false;
+   auto *Id = Latch.getTerminator()->getMetadata(LLVMContext::MD_loop);
+   return Id && any_of(drop_begin(Id->operands()), [](auto &Operand) {
+            auto *Mark = dyn_cast<MDNode>(Operand);
