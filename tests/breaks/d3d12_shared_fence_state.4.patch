@@ -1,0 +1,12 @@
+# the log says of every fence that it cannot be set back
+--- a/src/mullion/mullion_fence.cpp
++++ b/src/mullion/mullion_fence.cpp
+@@ -89,7 +89,7 @@
+ warnNoState(const char *what) {
+   static std::atomic<bool> warned;
+   DWORD error = GetLastError();
+-  if (!warned.exchange(true))
++  if (!warned)
+     WARN("a shared fence cannot be set back: ", what, " failed, error ", error);
+ }
+ 

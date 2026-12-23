@@ -1,0 +1,11 @@
+# one D3D11 Signal out of order sends all later ones of the fence through the CPU
+--- a/src/mullion/mullion_fence.hpp
++++ b/src/mullion/mullion_fence.hpp
+@@ -133,7 +133,6 @@
+ 
+   void
+   Landed() {
+-    data_->lowered--;
+   }
+ 
+   // has this module's watcher look at its fences each time a value is given that the event does not get

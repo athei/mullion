@@ -1,0 +1,12 @@
+# an opened fence does not know what the event cannot say
+--- a/src/mullion/mullion_fence.cpp
++++ b/src/mullion/mullion_fence.cpp
+@@ -441,8 +441,6 @@
+   WMT::SharedNameHold hold(event_name);
+   auto event = mtl.newSharedEventWithMachPort(mach_port);
+   hold.keep(event.handle);
+-  if (event)
+-    state = SharedFenceState::Open(event_name);
+   return event;
+ }
+ 

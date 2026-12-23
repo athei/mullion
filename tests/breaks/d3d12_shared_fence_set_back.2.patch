@@ -1,0 +1,11 @@
+# a value the event does not get is not told to the watchers
+--- a/src/mullion/mullion_fence.cpp
++++ b/src/mullion/mullion_fence.cpp
+@@ -196,7 +196,6 @@
+       if (!id)
+         continue;
+       if (HANDLE reached = OpenEventA(EVENT_MODIFY_STATE, FALSE, Watcher::Name(id).c_str())) {
+-        SetEvent(reached);
+         CloseHandle(reached);
+       } else if (GetLastError() == ERROR_FILE_NOT_FOUND) {
+         watcher = 0; // its process has ended

@@ -1,0 +1,12 @@
+# a wait goes by the value its object saw, not the one it was set back to
+--- a/src/mullion/mullion_fence.hpp
++++ b/src/mullion/mullion_fence.hpp
+@@ -247,7 +247,7 @@
+ private:
+   bool
+   Ready(uint64_t expected) {
+-    return terminal_ || expected <= Known() || CheckOrWatch(expected);
++    return terminal_ || expected <= value || CheckOrWatch(expected);
+   }
+ 
+   mullion::mutex mutex_;

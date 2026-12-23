@@ -1,0 +1,12 @@
+# a D3D11 context's Signal goes to the GPU whatever its value
+--- a/src/d3d11/d3d11_context_imm.cpp
++++ b/src/d3d11/d3d11_context_imm.cpp
+@@ -777,7 +777,7 @@
+ 
+   HRESULT STDMETHODCALLTYPE Signal(ID3D11Fence *pFence, UINT64 Value) override {
+     auto fence = static_cast<MTLD3D11Fence *>(pFence);
+-    if (!fence->completion || fence->completion->state->SignalsOnGPU(Value))
++    if (true)
+       return SignalEvent(fence->event, Value);
+     // the GPU cannot set the fence back: the CPU does once the work before has completed
+     // it is under way until this is gone, which a device released behind a Wait never runs

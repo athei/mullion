@@ -1,0 +1,11 @@
+# a D3D11 context's Wait goes by the Metal event alone
+--- a/src/d3d11/d3d11_context_imm.cpp
++++ b/src/d3d11/d3d11_context_imm.cpp
+@@ -815,6 +815,6 @@
+     std::lock_guard<d3d11_device_mutex> lock(mutex);
+     Flush();
+-    if (fence->SetBackFrom(Value)) {
++    if (false) {
+       std::shared_ptr<void> reached(CreateEventW(nullptr, TRUE, FALSE, nullptr), CloseHandle);
+       if (!reached)
+         return E_OUTOFMEMORY;
