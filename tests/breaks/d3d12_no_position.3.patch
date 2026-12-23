@@ -1,0 +1,12 @@
+# a vertex function that returns nothing stores its clip distances into what it returns
+--- a/src/airconv/dxbc_converter.cpp
++++ b/src/airconv/dxbc_converter.cpp
+@@ -1642,7 +1642,7 @@
+   builder.SetInsertPoint(epilogue_bb);
+   auto value = run_epilogue(ctx, epilogue);
+ 
+-  if (value && pShaderInternal->clip_distance_scalars.size()) {
++  if (pShaderInternal->clip_distance_scalars.size()) {
+     auto clip_distance_ty = llvm::ArrayType::get(
+       types._float, pShaderInternal->clip_distance_scalars.size()
+     );
