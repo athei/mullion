@@ -234,6 +234,23 @@ VertexShaderVaryings(const D3D12_SHADER_BYTECODE &VS) {
   return 4 * std::popcount(registers);
 }
 
+// whether the last stage before the rasterizer gives the stream it rasterizes a position. one that gives none
+// rasterizes nothing without a pixel shader and depth and stencil tests (D3D11.3 15.2) and is undefined with one of
+// them (13.5), and Metal refuses such a pipeline with its rasterizer on. a signature the parser cannot read is taken to
+// have one
+static bool
+OutputsPosition(const D3D12_SHADER_BYTECODE &code, uint32_t stream) {
+  using namespace microsoft;
+  CSignatureParser5 outputs;
+  if (FAILED(DXBCGetOutputSignature(code.pShaderBytecode, code.BytecodeLength, &outputs)))
+    return true;
+  const D3D11_SIGNATURE_PARAMETER *parameters;
+  uint32_t count = outputs.Signature(stream)->GetParameters(&parameters);
+  return std::any_of(parameters, parameters + count, [](auto &out) {
+    return out.SystemValue == D3D10_SB_NAME_POSITION;
+  });
+}
+
 // the stages of a pipeline whose signatures link, in the pipeline's order
 enum class LinkedStage { Mesh, Vertex, Hull, Domain, Geometry, Pixel };
 
@@ -910,7 +927,6 @@ protected:
     uint32_t primitive; // D3D10_SB_PRIMITIVE of the geometry shader's input, or of the topology type
     // without a geometry shader, the mesh stage passes the vertex shader's primitives on to the rasterizer
     bool pass_through;
-    bool positionless; // no stage gives the rasterizer a position
     SM50_SHADER_GS_PASS_THROUGH_DATA clip;
     bool quad_lines, diamond_lines, depth_bias, barycentrics;
     // conservative rasterization, of the hull of a triangle's pixels where it can, and how the pixel shader
@@ -1114,8 +1130,7 @@ protected:
     auto info = std::get<WMTMeshRenderPipelineInfo>(in.info);
     info.object_function = mesh_only ? obj_handle_t{} : vs_func.handle;
     info.mesh_function = gs_func.handle;
-    bool rasterized = (GS.pShaderBytecode || pass_through) && !counting && !in.positionless &&
-                      (!in.stream_output || so.rasterized_stream != ~0u);
+    bool rasterized = (GS.pShaderBytecode || pass_through) && !counting && !rasterless;
     info.fragment_function = rasterized ? in.ps.handle : obj_handle_t{};
     info.rasterization_enabled = rasterized;
     info.payload_memory_length = mesh_only ? 0
@@ -1292,7 +1307,9 @@ public:
       else if (!cuts)
         primitive = in.primitive == D3D_PRIMITIVE_LINE ? D3D_PRIMITIVE_LINE_ADJ : D3D_PRIMITIVE_TRIANGLE_ADJ;
       // patches only stream out: nothing rasterizes them without a tessellator
-      variant = GeometryVariant(topology_inputs_, shader_vs, no_gs, {}, strip, counting, primitive, !patch, hr);
+      variant = GeometryVariant(
+          topology_inputs_, shader_vs, no_gs, {}, strip, counting, primitive, !patch && !rasterless, hr
+      );
       device_->RetainShaderParse(Bytecode(in.vs), shader_vs);
       if (variant && device_->NamesPasses())
         device_->PipelineMade(name, "graphics", start);
@@ -1773,6 +1790,11 @@ public:
                                       : pDesc->StreamOutput.RasterizedStream;
       so_data.next = &common;
     }
+    uint32_t raster_stream = stream_output && so_data.rasterized_stream < 4 ? so_data.rasterized_stream : 0;
+    rasterless = (stream_output && so_data.rasterized_stream == ~0u) ||
+                 !OutputsPosition(raster_stage.code, raster_stream);
+    if (rasterless)
+      so_data.rasterized_stream = ~0u;
     // the alpha-to-coverage state and the cull distances read the pixel shader's reflection
     if (pDesc->PS.pShaderBytecode && FAILED(hr = InitializeShader(device_, ids.ps, &shader_ps, &ref_ps)))
       return hr;
@@ -1803,7 +1825,8 @@ public:
     bool plain = !mesh_shader && !tessellation && !pDesc->GS.pShaderBytecode;
     // conservative rasterization dilates a vertex shader's triangles in the mesh stage, which passes them on
     // (D3D12_CONSERVATIVE_RASTERIZATION_TIER_1); it does not apply to points and lines (D3D11.3 15.17)
-    bool requested = pDesc->RasterizerState.ConservativeRaster == D3D12_CONSERVATIVE_RASTERIZATION_MODE_ON;
+    bool requested =
+        !rasterless && pDesc->RasterizerState.ConservativeRaster == D3D12_CONSERVATIVE_RASTERIZATION_MODE_ON;
     // a target-independent rasterizer (TargetIndependent) is one too, at one raster sample, in whose pixels the pixel
     // shader tests the forced samples (SM50_SHADER_PSO_PIXEL_SHADER_DATA's forced_samples)
     conservative =
@@ -1868,14 +1891,9 @@ public:
       common.flags = SM50_SHADER_FLAG(common.flags | SM50_SHADER_FLAG_DEPTH_SHIFT);
     bias_units = pDesc->RasterizerState.DepthBias, bias_clamp = pDesc->RasterizerState.DepthBiasClamp,
     bias_slope = pDesc->RasterizerState.SlopeScaledDepthBias;
-    // stages without a position run for what they write and draw nothing
-    const auto &last = *raster_stage.reflection;
-    const bool positionless = !pDesc->PS.pShaderBytecode && !last.PositionOutput;
-    // a plain vertex function returns void then (RasterizationDisabled). clip distances keep the old path
-    const bool unrasterized = plain && positionless && !stream_output && !ref_vs.ClipDistances;
-    bool pass_through = plain && !unrasterized && pDesc->PrimitiveTopologyType != D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH &&
-                        ((ref_vs.CullDistances && !culls) || (stream_output && so_data.rasterized_stream == 0) || quad_lines ||
-                         diamond_lines || biased_triangles || conservative);
+    bool pass_through = plain && !rasterless && pDesc->PrimitiveTopologyType != D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH &&
+                        ((ref_vs.CullDistances && !culls) || (stream_output && so_data.rasterized_stream == 0) ||
+                         quad_lines || diamond_lines || biased_triangles || conservative);
     geometry_shader |= pass_through;
     // a mesh stage that runs a shader of the pipeline's reads its root arguments; the vertex shader's primitives passed
     // on alone read none (mesh_only below runs the vertex shader there too)
@@ -1910,21 +1928,21 @@ public:
     // geometry shader after tessellation still clips in Metal, and so does a conservative rasterizer's grown triangle, whose varyings are
     // linear in the window, and a diamond line clipped in the mesh stage. a forced rasterizer's shader clips the forced
     // samples. a geometry shader's are those of the stream it rasterizes, stream 0's without stream output
-    uint32_t raster_stream = stream_output && so_data.rasterized_stream < 4 ? so_data.rasterized_stream : 0;
     uint32_t clips = pDesc->PS.pShaderBytecode && !mesh_shader && !(tessellation && pDesc->GS.pShaderBytecode) &&
                              (forced || (!conservative && !diamond_lines &&
                                          std::max(pDesc->SampleDesc.Count, pDesc->RasterizerState.ForcedSampleCount) > 1 &&
                                          (ref_ps.UAVSlotMask || ref_ps.PixelShader.HasCoverageInput)))
                          ? pDesc->GS.pShaderBytecode ? ref_gs.GeometryShader.StreamClipDistances[raster_stream]
-                                                     : last.ClipDistances
+                                                     : raster_stage.reflection->ClipDistances
                          : 0;
     // what the stage before the rasterizer takes of it
     SM50_SHADER_GS_PASS_THROUGH_DATA clip_data{};
     clip_data.type = SM50_SHADER_GS_PASS_THROUGH;
     clip_data.DataEncoded = ~0u;
+    // Metal takes only a vertex function that returns nothing with the rasterizer off, and mesh functions with outputs
+    clip_data.RasterizationDisabled = plain && rasterless;
     clip_data.ClipDistanceVaryings = clips;
     clip_data.CullDistanceVaryings = culls;
-    clip_data.RasterizationDisabled = unrasterized;
     bind_vertex_base = !mesh && ref_vs.VertexID;
     auto vertex_common = common;
     if (bind_vertex_base)
@@ -2035,7 +2053,7 @@ public:
       data_ps.coarse_shading = false;
       // D24's depth, which Metal keeps as 32-bit float, is the shader's rounded to 24 bits (D3D11.3 17.11)
       data_ps.unorm24_depth = pDesc->DSVFormat == DXGI_FORMAT_D24_UNORM_S8_UINT && ref_ps.PixelShader.DepthOutput;
-      data_ps.shading_rate_varying = last.ShadingRateOutput;
+      data_ps.shading_rate_varying = raster_stage.reflection->ShadingRateOutput;
       coarse_shading = !ref_ps.PixelShader.FineShading;
 
       auto outputs = PixelShaderOutputFormats(ref_ps.PixelShader, {color_formats_, pDesc->NumRenderTargets},
@@ -2059,7 +2077,7 @@ public:
       sample_mask = ~0u;
     // a hull's that tests the depth bounds or keeps a sample mask discards, so it writes the depth as a conservative
     // pixel shader that discards does
-    if (!unrasterized && !ps_func &&
+    if (!rasterless && !ps_func &&
         ((conservative && !conservative_hull) || depth_bounds_emulated || sample_mask != ~0u || culls) &&
         !(ps_func = TestFragment(conservative && !conservative_hull, conservative, depth_bounds_emulated, sample_mask, culls,
                                  culls && !pDesc->RasterizerState.DepthClipEnable &&
@@ -2090,7 +2108,6 @@ public:
       in->strip_cut = pDesc->IBStripCutValue;
       in->primitive = input_primitive;
       in->pass_through = pass_through;
-      in->positionless = positionless;
       in->conservative = conservative;
       in->conservative_hull = conservative_hull;
       in->conservative_inner = ps_func && (forced || ref_ps.PixelShader.InnerCoverage);
@@ -2132,8 +2149,8 @@ public:
       auto mesh_info = MeshInfo(info, *root);
       mesh_info.object_function = as_func.handle;
       mesh_info.mesh_function = ms_func.handle;
-      mesh_info.fragment_function = positionless ? obj_handle_t{} : ps_func.handle;
-      mesh_info.rasterization_enabled = !positionless;
+      mesh_info.fragment_function = rasterless ? obj_handle_t{} : ps_func.handle;
+      mesh_info.rasterization_enabled = !rasterless;
       uint64_t ms_threads = uint64_t(ref_ms.ThreadgroupSize[0]) * ref_ms.ThreadgroupSize[1] * ref_ms.ThreadgroupSize[2];
       mesh_info.mesh_tgsize_is_multiple_of_sgwidth = ms_threads > 0 && (ms_threads % device_->GetSIMDWidth()) == 0;
       if (AS.pShaderBytecode) {
@@ -2177,7 +2194,6 @@ public:
       auto inputs = geometry_inputs();
       // stream output in one pass where each object threadgroup's primitives follow from its place: no index cuts
       // a strip, and a geometry shader, if any, emits the same each time
-      rasterless = stream_output && so_data.rasterized_stream == ~0u;
       bool fixed = stream_output && !patches && (!bool(pDesc->GS.pShaderBytecode) || ref_gs.GeometryShader.FixedEmits);
       so_single = SM50StreamOutputSinglePass(inputs->primitive, false, false, fixed);
       so_single_strip = SM50StreamOutputSinglePass(
@@ -2232,8 +2248,8 @@ public:
       if (!replay::expected)
         topology_inputs_ = geometry_inputs();
       info.vertex_function = vs_func.handle;
-      info.fragment_function = ps_func.handle;
-      info.rasterization_enabled = !unrasterized;
+      info.fragment_function = rasterless ? obj_handle_t{} : ps_func.handle;
+      info.rasterization_enabled = !rasterless;
       if (DeferredPipeline::Enabled()) {
         // the application can release its bytecode after creation. the job owns the functions,
         // and the pipeline's destructor cancels or finishes the job before releasing its target.
@@ -2264,10 +2280,9 @@ public:
         so_data.next = &clip_data;
         pso_tess.next = &so_data;
       }
-      bool rasterized = !positionless && (!stream_output || so_data.rasterized_stream != ~0u);
       auto mesh_info = MeshInfo(info, *root);
-      mesh_info.fragment_function = rasterized ? ps_func.handle : obj_handle_t{};
-      mesh_info.rasterization_enabled = rasterized;
+      mesh_info.fragment_function = rasterless ? obj_handle_t{} : ps_func.handle;
+      mesh_info.rasterization_enabled = !rasterless;
       // the vertex and hull stages run 32 threads per object threadgroup, the domain stage 32 per mesh threadgroup
       mesh_info.mesh_tgsize_is_multiple_of_sgwidth = true;
       mesh_info.object_tgsize_is_multiple_of_sgwidth = true;
@@ -2526,7 +2541,7 @@ public:
           bool bare = !(DSVPlanar & 1) && info.depth_pixel_format != WMTPixelFormatInvalid &&
                       ref_ps.PixelShader.DepthOutput;
           if (auto blends = blend_mask_ & Mask;
-              pixel_shader && (Statistics || late || Coarse || blends != blend_mask_ || depth || bare)) {
+              pixel_shader && !rasterless && (Statistics || late || Coarse || blends != blend_mask_ || depth || bare)) {
             auto ps = PixelVariant(Statistics, late, Coarse, blends, depth, bare);
             if (!ps)
               return WMT::Reference<WMT::RenderPipelineState>{};
