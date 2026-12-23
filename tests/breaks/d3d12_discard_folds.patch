@@ -1,0 +1,12 @@
+# a clear that joins an earlier clear's pass leaves its target discarded, and the next pass drops it
+# family native
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -4540,7 +4540,6 @@
+   RenderEncoderData *
+   ClearPass(RenderEncoderData *joined, const MTL_RENDER_TARGET_DESC &Desc) {
+     if (joined) {
+-      JoinLast(joined, Desc.Texture);
+       return joined;
+     }
+     allocator_->InvalidateCurrentPass();
