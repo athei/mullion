@@ -723,7 +723,7 @@ void i() { if (use([](int x) { return x + 1; })) { restore(); } }
             (source / "other.txt").write_text("a\n")
             value = lambda said: f'--- a/value.c\n+++ b/value.c\n@@ -3 +3 @@\n-{original}\n+{said}\n'
             (breaks / "t.1.patch").write_text("# family native-metal3\n" + value(original.replace("value 1", "value 2")))
-            (breaks / "t.2.patch").write_text("# a change the test does not see\n--- a/other.txt\n+++ b/other.txt\n@@ -1 +1 @@\n-a\n+b\n")
+            (breaks / "t.2.patch").write_text("# a change the test does not see\n# validate-api\n--- a/other.txt\n+++ b/other.txt\n@@ -1 +1 @@\n-a\n+b\n")
             (breaks / "t.3.patch").write_text("# made for another source\n" + value("x").replace("value 1", "value 3"))
             (breaks / "t.4.patch").write_text(value('int main(void) { puts("skipped: unsupported"); return 77; }'))
             (breaks / "t.5.patch").write_text(value('int main(void) { puts("failed: HLSL did not compile"); return 1; }'))
@@ -758,7 +758,7 @@ void i() { if (use([](int x) { return x + 1; })) { restore(); } }
                 self.assertIn(reason, line)
             self.assertEqual(lines[8:], ["u.patch: does not build", "v.patch: did not run: no such test: v"])
             ran = calls.read_text().splitlines()
-            self.assertEqual(len(ran), 10, ran)
+            self.assertEqual(len(ran), 11, ran)
             self.assertTrue(all("--fresh" in call and "--validate-shaders" in call and "--record" in call for call in ran), ran)
             self.assertTrue(ran[0].startswith("--build " + str(root / "lib") + " ") and "--record" in ran[0], ran[0])
             self.assertTrue(ran[1].startswith("--build " + str(root / "lib-fault") + " "), ran[1])
@@ -766,6 +766,8 @@ void i() { if (use([](int x) { return x + 1; })) { restore(); } }
             self.assertIn("--family native-metal3", ran[1])
             self.assertTrue(ran[1].endswith("--exact t t_dxil"), ran[1])
             self.assertIn("--family native ", ran[2])
+            # a fault runs in its own mode, and the unfaulted build with it
+            self.assertEqual(["--validate-api" in line for line in ran], [n in (2, 3) for n in range(11)], ran)
             with patch.object(faults, "SOURCE", source), self.assertRaisesRegex(SystemExit, "no such fault: typo"):
                 faults.patches(["t", "typo"])
             with self.assertRaises(SystemExit), redirect_stderr(StringIO()) as errors:
