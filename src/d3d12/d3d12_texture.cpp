@@ -174,6 +174,8 @@ PopulateWMTTextureInfo(
   HRESULT hr = MTLQueryDXGIFormat(Device->GetMTLDevice(), Desc.Format, Format);
   if (FAILED(hr))
     return hr;
+  // the format of one of its planes, which `Format` becomes below, has no such flag
+  const bool video = Format.Flag & MTL_DXGI_FORMAT_VIDEO_PLANAR;
   bool CastableLayouts, CastableFamilies;
   if (FAILED(hr = CheckCastableFormats(Device->GetMTLDevice(), Desc.Format, Castable, CastableLayouts, CastableFamilies)))
     return hr;
@@ -327,16 +329,22 @@ PopulateWMTTextureInfo(
   // it, its typeless family's, and never a depth texture, which every view reads as itself: a fully typed format's
   // casts are CastingFullyTypedFormatSupported's, which the device reports only where the usage is not needed
   // (CheckFeatureSupport, D3D12_FEATURE_D3D12_OPTIONS3). a view that casts a texture without the usage is made as
-  // asked, as a video format's plane views always were
+  // asked, as a video format's plane views always were. Metal's API validation refuses each of these views, so under it
+  // every texture that may have one is made with the usage: a validated run does not test the views without it
   // a texture only shaders sample keeps its compression too: one of smooth images samples 3.9 times as fast so, one of
   // noise (hashed texels, which compress not at all) 3.9 times as slowly (tex_sample_smooth, heap_switch)
-  const bool cast_pfv =
-      (CastableLayouts && !Device->GetMTLDevice().supportsFamily(WMTGPUFamilyApple10)) || CastableFamilies;
+  const bool family_pfv = FamilyCastsNeedFormatView(Device->GetMTLDevice());
+  const bool cast_pfv = (CastableLayouts && family_pfv) || CastableFamilies;
+  const bool typeless = Format.Flag & MTL_DXGI_FORMAT_TYPELESS;
+  // a texture whose casts are a twin's (ResolveCastTwin) needs no usage for them, validated or not
+  const bool typed_casts = ValidatesFormatViews() && !(DeferredFormatView && cast_pfv) &&
+                           Device->GetMTLDevice().supportsFamily(WMTGPUFamilyApple10);
   if ((Format.Flag & MTL_DXGI_FORMAT_EMULATED_RGB32) ||
       (!DeferredFormatView && cast_pfv) ||
-      (!Device->GetMTLDevice().supportsFamily(WMTGPUFamilyApple10) && (Format.Flag & MTL_DXGI_FORMAT_TYPELESS) &&
+      (video && ValidatesFormatViews()) ||
+      (family_pfv && (typeless || typed_casts) &&
        !DepthStencilPlanarFlags(WMTPixelFormat(ORIGINAL_FORMAT(InfoOut.pixel_format))) &&
-       CastsAcrossLayouts(Device->GetMTLDevice(), Desc.Format, false)))
+       CastsAcrossLayouts(Device->GetMTLDevice(), Desc.Format, !typeless)))
     Usage |= WMTTextureUsagePixelFormatView;
   if (Desc.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL))
     Usage |= WMTTextureUsageRenderTarget;
@@ -1201,7 +1209,7 @@ public:
     const bool layout = Forget_sRGB(WMTPixelFormat(ORIGINAL_FORMAT(MetalFormat))) !=
                         Forget_sRGB(WMTPixelFormat(ORIGINAL_FORMAT(tex->pixelFormat())));
     const bool cross_family = DXGIFormatType(ViewFormat) != DXGIFormatType(desc_.Format);
-    const bool needs_twin = layout && (cross_family || !device_->GetMTLDevice().supportsFamily(WMTGPUFamilyApple10));
+    const bool needs_twin = layout && (cross_family || FamilyCastsNeedFormatView(device_->GetMTLDevice()));
     if (!needs_twin) {
       if (writable)
         tex->main_writable.store(true, std::memory_order_release);

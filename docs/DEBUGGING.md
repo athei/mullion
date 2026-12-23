@@ -95,6 +95,16 @@ Validation of the test suite is described in [TESTING.md 6.1](TESTING.md#6-runni
 in each test's log. `--validate-api` runs API validation alone, and `--validate-shaders` shader validation alone, which
 costs a fraction of the API validation, for the tests of the shader path a change touches.
 
+API validation refuses a view in another layout of a texture made without `MTLTextureUsagePixelFormatView`, which
+Apple10's GPUs read and write right. With `MTL_DEBUG_LAYER` set, Mullion makes every texture that may get such a view
+with the usage. A validated run on these GPUs therefore does not test, for typeless, fully typed and video textures:
+
+- a view in another layout of a losslessly compressed texture
+- the copies and clears Mullion chooses for a texture without the usage
+- the size and alignment such a texture has in a heap
+
+Only a run without validation tests these.
+
 `MULLION_SHADER_LOG=1` gives every Metal 3 command queue a log state (macOS 15 and later), so what the GPU logs while it
 runs shaders, such as shader validation's reports under `MTL_SHADER_VALIDATION=1`, goes to stderr as
 `mullion: shader log: <message>` as it happens, in a game as in a test. Metal 4 command buffers do not log this way yet.

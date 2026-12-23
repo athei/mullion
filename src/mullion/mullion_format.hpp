@@ -133,6 +133,14 @@ WMTPixelFormat MotionVectorFormat(WMTPixelFormat format);
 // keep _FLOAT and other formats apart (DirectX-Specs, D3D12 Relaxed Format Casting Rules)
 bool CastsAcrossLayouts(WMT::Device device, uint32_t format, bool fully_typed);
 
+// whether Metal's API validation is on (MTL_DEBUG_LAYER). it ends the process at a view in another layout of a texture
+// made without Metal's format view, also where the GPU reads and writes such a view right
+bool ValidatesFormatViews();
+
+// whether a view in another layout of a texture's type family needs the texture made with Metal's format view, which
+// takes its lossless compression. Apple10's GPUs read and write one right without it, so there only validation does
+bool FamilyCastsNeedFormatView(WMT::Device device);
+
 // whether a texture of the format takes an R32_UINT, R32_SINT or R32_FLOAT unordered access view, though R32 is not
 // of its type group: "D3D allows Texture1D/2D/3D resources created with any of the following small set of 32-bit per
 // element formats to have UAVs created from them with R32_UINT/_SINT/_FLOAT as the type" (D3D11.3 5.3.9.5, which

@@ -1,0 +1,14 @@
+# under Metal's validation a fully typed texture has no format view usage: the validation refuses the casts the device
+# reports for it (CastingFullyTypedFormatSupported)
+# validate-api
+--- a/src/d3d12/d3d12_texture.cpp
++++ b/src/d3d12/d3d12_texture.cpp
+@@ -335,7 +335,7 @@
+   const bool cast_pfv = (CastableLayouts && family_pfv) || CastableFamilies;
+   const bool typeless = Format.Flag & MTL_DXGI_FORMAT_TYPELESS;
+   // a texture whose casts are a twin's (ResolveCastTwin) needs no usage for them, validated or not
+-  const bool typed_casts = ValidatesFormatViews() && !(DeferredFormatView && cast_pfv) &&
++  const bool typed_casts = false && ValidatesFormatViews() && !(DeferredFormatView && cast_pfv) &&
+                            Device->GetMTLDevice().supportsFamily(WMTGPUFamilyApple10);
+   if ((Format.Flag & MTL_DXGI_FORMAT_EMULATED_RGB32) ||
+       (!DeferredFormatView && cast_pfv) ||

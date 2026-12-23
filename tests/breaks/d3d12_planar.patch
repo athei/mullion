@@ -1,0 +1,13 @@
+# under Metal's validation a video texture's chroma plane has no format view usage: the validation refuses its UINT view
+# validate-api
+--- a/src/d3d12/d3d12_texture.cpp
++++ b/src/d3d12/d3d12_texture.cpp
+@@ -341,7 +341,7 @@
+                            Device->GetMTLDevice().supportsFamily(WMTGPUFamilyApple10);
+   if ((Format.Flag & MTL_DXGI_FORMAT_EMULATED_RGB32) ||
+       (!DeferredFormatView && cast_pfv) ||
+-      (video && ValidatesFormatViews()) ||
++      ((Format.Flag & MTL_DXGI_FORMAT_VIDEO_PLANAR) && ValidatesFormatViews()) ||
+       (family_pfv && (typeless || typed_casts) &&
+        !DepthStencilPlanarFlags(WMTPixelFormat(ORIGINAL_FORMAT(InfoOut.pixel_format))) &&
+        CastsAcrossLayouts(Device->GetMTLDevice(), Desc.Format, !typeless)))

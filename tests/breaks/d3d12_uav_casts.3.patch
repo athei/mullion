@@ -1,0 +1,14 @@
+# under Metal's validation a typeless texture of Apple10's GPUs has no format view usage: the validation refuses its
+# R32_SINT view
+# validate-api
+--- a/src/mullion/mullion_format.cpp
++++ b/src/mullion/mullion_format.cpp
+@@ -1606,7 +1606,7 @@
+
+ bool
+ FamilyCastsNeedFormatView(WMT::Device device) {
+-  return !device.supportsFamily(WMTGPUFamilyApple10) || ValidatesFormatViews();
++  return !device.supportsFamily(WMTGPUFamilyApple10);
+ }
+
+ double
