@@ -2386,7 +2386,7 @@ public:
     if (!IndirectRootArguments && rootsig == generic->specialize_signature &&
         !(generic->left_out & device_->sampler_emulations)) {
       using State = MTLD3D12PipelineState::Specialization;
-      switch (generic->specialization.load(std::memory_order_acquire)) {
+      switch (generic->specialization->state.load(std::memory_order_acquire)) {
       case State::Watching:
         if (++pixel_constants_.draws > MTLD3D12PipelineState::kStableRepeats)
           FinishConstantRun();
@@ -2394,7 +2394,7 @@ public:
       case State::Claimed:
         break;
       case State::Ready: {
-        auto specialized = static_cast<MTLD3D12GraphicsPipelineState *>(generic->specialized.ptr());
+        auto specialized = static_cast<MTLD3D12GraphicsPipelineState *>(generic->specialization->pipeline.ptr());
         auto &values = specialized->specialized_on->values;
         if (!memcmp(values.data(), PixelConstants(), values.size() * sizeof(uint32_t)))
           want = specialized;
