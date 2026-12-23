@@ -1,0 +1,13 @@
+# an enhanced barrier with NO_ACCESS before loses the blocks' writes of an earlier submission
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -6758,7 +6758,8 @@
+           recording_error_ = E_INVALIDARG;
+           continue;
+         }
+-        if (barrier.SyncAfter == D3D12_BARRIER_SYNC_SPLIT || !writes_blocks(barrier.LayoutBefore) ||
++        if (barrier.SyncAfter == D3D12_BARRIER_SYNC_SPLIT || (barrier.AccessBefore & D3D12_BARRIER_ACCESS_NO_ACCESS) ||
++            !writes_blocks(barrier.LayoutBefore) ||
+             writes_blocks(barrier.LayoutAfter))
+           continue;
+         auto &range = barrier.Subresources;

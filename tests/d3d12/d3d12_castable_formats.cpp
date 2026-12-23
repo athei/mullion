@@ -3,7 +3,8 @@
 // shaders", and the list "MAY contain uncompressed formats whose unit size matches the resource's format's unit size",
 // "MAY NOT contain planar formats", and for an uncompressed texture "may ONLY contain non-compressed formats"
 // (VulkanOn12, Format List Casting). a texture writes its bits through an R32_UINT unordered access view, each view of
-// the list reads them as its format lays them out (DXGI's channel order, from the lowest byte), a clear through an
+// the list reads them as its format lays them out (DXGI's channel order, from the lowest byte), also one made after a
+// copy into the texture was recorded, a clear through an
 // R32_UINT render target view writes its value as those bits, and a placed texture fits the size
 // GetResourceAllocationInfo3 gives the list. where the device reports RelaxedFormatCastingSupported, a block-compressed
 // texture also takes a view of the uncompressed format of its block's size. a render target or depth texture needs a
@@ -477,6 +478,75 @@ RWStructuredBuffer<uint> result : register(u2);
              wrong ? o[first] : 0);
       cast_back->Unmap(0, nullptr);
     }
+
+  // an upload and its transition are recorded first, as a loader does, and the view of another family made then. the cast
+  // is read with no barrier after that, and once more after the texture's own view was written over a part of it
+  for (bool written : {false, true}) {
+    step("an RGBA8_UNORM texture viewed as R32_UINT after the copy into it was recorded%s",
+         written ? ", then written as itself" : "");
+    D3D12_RESOURCE_DESC1 late_desc{D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, side, side, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM,
+                                   {1, 0}, D3D12_TEXTURE_LAYOUT_UNKNOWN, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS};
+    DXGI_FORMAT late_cast = DXGI_FORMAT_R32_UINT;
+    ComPtr<ID3D12Resource> late_tex;
+    device->CreateCommittedResource3(&heap_props, D3D12_HEAP_FLAG_NONE, &late_desc, D3D12_BARRIER_LAYOUT_COMMON, nullptr,
+                                     nullptr, 1, &late_cast, IID_PPV_ARGS(&late_tex));
+    constexpr UINT pitch = (side * 4 + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1) / D3D12_TEXTURE_DATA_PITCH_ALIGNMENT *
+                           D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;
+    auto late_up = buffer(device.Get(), D3D12_HEAP_TYPE_UPLOAD, UINT64(pitch) * side, D3D12_RESOURCE_STATE_GENERIC_READ);
+    if (expect(own_write && cast_read && cast_out && cast_back && late_tex && late_up, "the late cast's setup failed")) {
+      auto uploaded = [](UINT x, UINT y) { return (y << 16 | x) * 0x9e3779b1u ^ 0x5bd1e995u; };
+      char *texels;
+      CHECK(late_up->Map(0, nullptr, reinterpret_cast<void **>(&texels)));
+      for (UINT y = 0; y < side; y++)
+        for (UINT x = 0; x < side; x++) {
+          UINT value = uploaded(x, y);
+          memcpy(texels + y * pitch + x * 4, &value, 4);
+        }
+      late_up->Unmap(0, nullptr);
+      CHECK(forget(cast_back.Get()));
+      CHECK(allocator->Reset());
+      CHECK(list->Reset(allocator.Get(), written ? own_write.Get() : cast_read.Get()));
+      transition(list.Get(), late_tex.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
+      D3D12_TEXTURE_COPY_LOCATION to{late_tex.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX},
+          from{late_up.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
+      from.PlacedFootprint = {0, {DXGI_FORMAT_R8G8B8A8_UNORM, side, side, 1, pitch}};
+      list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+      transition(list.Get(), late_tex.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+      D3D12_UNORDERED_ACCESS_VIEW_DESC own_uav{DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_UAV_DIMENSION_TEXTURE2D};
+      D3D12_UNORDERED_ACCESS_VIEW_DESC cast_uav{late_cast, D3D12_UAV_DIMENSION_TEXTURE2D};
+      device->CreateUnorderedAccessView(late_tex.Get(), nullptr, &own_uav, cpu(0));
+      device->CreateUnorderedAccessView(late_tex.Get(), nullptr, &cast_uav, cpu(1));
+      ID3D12DescriptorHeap *heaps[] = {views_heap.Get()};
+      list->SetDescriptorHeaps(1, heaps);
+      list->SetComputeRootSignature(pair_rs.Get());
+      list->SetComputeRootDescriptorTable(0, gpu(0));
+      list->SetComputeRootUnorderedAccessView(1, cast_out->GetGPUVirtualAddress());
+      if (written) {
+        // the first 8 rows
+        list->Dispatch(side / 8, 1, 1);
+        D3D12_RESOURCE_BARRIER uav_barrier{D3D12_RESOURCE_BARRIER_TYPE_UAV};
+        uav_barrier.UAV.pResource = late_tex.Get();
+        list->ResourceBarrier(1, &uav_barrier);
+        list->SetPipelineState(cast_read.Get());
+      }
+      list->Dispatch(side / 8, side / 8, 1);
+      transition(list.Get(), cast_out.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+      list->CopyBufferRegion(cast_back.Get(), 0, cast_out.Get(), 0, words);
+      transition(list.Get(), cast_out.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+      CHECK(submit(device.Get(), queue.Get(), list.Get()));
+      UINT *o, wrong = 0, first = ~0u;
+      CHECK(cast_back->Map(0, nullptr, reinterpret_cast<void **>(&o)));
+      for (UINT y = 0; y < side; y++)
+        for (UINT x = 0; x < side; x++) {
+          UINT want = written && y < 8 ? x | y << 8 | (x ^ y) << 16 | (255 - x) << 24 : uploaded(x, y);
+          if (o[y * side + x] != want && !wrong++)
+            first = y * side + x;
+        }
+      expect(!wrong, "%u of %u texels wrong, the first (%u,%u): %#x", wrong, side * side, first % side, first / side,
+             wrong ? o[first] : 0);
+      cast_back->Unmap(0, nullptr);
+    }
+  }
 
   step("a block-compressed texture castable to its block's format, RelaxedFormatCastingSupported=%u",
        options12.RelaxedFormatCastingSupported);
