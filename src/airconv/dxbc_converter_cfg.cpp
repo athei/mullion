@@ -88,38 +88,47 @@ successors(const BasicBlock &bb) {
   );
 }
 
-// marks the textures of which a store can be followed by another (UnorderedAccessViewInfo::stores_again), those with a
-// store in a loop only if `loops`
+// the blocks one thread can run after the block, which is one of them itself if it is in a loop
+static std::set<const BasicBlock *>
+reachable(const BasicBlock &bb) {
+  std::set<const BasicBlock *> seen;
+  auto next = successors(bb);
+  while (!next.empty()) {
+    auto to = next.back();
+    next.pop_back();
+    if (!seen.insert(to).second)
+      continue;
+    auto after = successors(*to);
+    next.insert(next.end(), after.begin(), after.end());
+  }
+  return seen;
+}
+
+// marks the textures of which a store can be followed by another (UnorderedAccessViewInfo::stores_again), by one that
+// shares a loop with it only if `loops`
 static void
 find_repeated_stores(const std::vector<std::unique_ptr<BasicBlock>> &all_bb, ShaderInfo &shader_info, bool loops) {
-  std::map<uint32_t, std::set<const BasicBlock *>> stores;
+  std::map<uint32_t, std::map<const BasicBlock *, uint32_t>> stores;
   for (auto &bb : all_bb)
     bb->instructions.for_each(patterns{
         [&](const InstStoreUAVTyped &store) {
-          auto &uav = shader_info.uavMap[store.dst.range_id];
-          if (uav.resource_type != ResourceType::TextureBuffer && !stores[store.dst.range_id].insert(bb.get()).second)
-            uav.stores_again = true;
+          if (shader_info.uavMap[store.dst.range_id].resource_type != ResourceType::TextureBuffer)
+            stores[store.dst.range_id][bb.get()]++;
         },
         [](const auto &) {},
     });
   for (auto &[range_id, blocks] : stores) {
-    auto &uav = shader_info.uavMap[range_id];
-    bool in_loop = false;
-    for (auto from = blocks.begin(); from != blocks.end() && !(uav.stores_again && loops); from++) {
-      std::set<const BasicBlock *> seen;
-      auto next = successors(**from);
-      while (!next.empty() && !(uav.stores_again && loops)) {
-        auto bb = next.back();
-        next.pop_back();
-        if (!seen.insert(bb).second)
-          continue;
-        uav.stores_again |= blocks.contains(bb);
-        in_loop |= bb == *from;
-        auto after = successors(*bb);
-        next.insert(next.end(), after.begin(), after.end());
-      }
-    }
-    uav.stores_again &= loops || !in_loop;
+    std::map<const BasicBlock *, std::set<const BasicBlock *>> after;
+    for (auto &[bb, _] : blocks)
+      after[bb] = reachable(*bb);
+    shader_info.uavMap[range_id].stores_again = std::any_of(blocks.begin(), blocks.end(), [&](auto &block) {
+      auto from = block.first;
+      if (block.second > 1 && (loops || !after[from].contains(from)))
+        return true;
+      return std::any_of(blocks.begin(), blocks.end(), [&](auto &to) {
+        return after[from].contains(to.first) && (loops || !after[to.first].contains(from));
+      });
+    });
   }
 }
 

@@ -1,0 +1,15 @@
+# a fence behind a loop also runs if no store in the loop did, on a texture that need not be there
+# family native
+# family native-metal3
+# validate
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -200,7 +200,7 @@
+   for (auto *Exit : Exits) {
+     auto *Ran = Stored.GetValueInMiddleOfBlock(Exit);
+     auto *Before = &*Exit->getFirstInsertionPt();
+-    if (!match(Ran, m_One()))
++    if (false && !match(Ran, m_One()))
+       Before = SplitBlockAndInsertIfThen(Ran, Before->getIterator(), false, nullptr, &Updater, &LI);
+     SmallDenseMap<Value *, Value *> Copies;
+     auto *After = cast<CallInst>(Moved.Fence->clone());

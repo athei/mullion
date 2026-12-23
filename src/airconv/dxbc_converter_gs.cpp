@@ -5,6 +5,7 @@
 #include "nt/air_builder.hpp"
 #include "nt/dxbc_converter_base.hpp"
 #include "tessellation_limits.hpp"
+#include "transforms/drop_texture_fences.hpp"
 #include "llvm/IR/Constants.h"
 #include "llvm/Support/Alignment.h"
 #include "llvm/Support/AtomicOrdering.h"
@@ -2230,7 +2231,9 @@ convert_dxbc_geometry_shader(
       );
     auto following = builder.CreateAdd(corner, one_const);
     corner->addIncoming(following, builder.GetInsertBlock());
-    builder.CreateCondBr(builder.CreateICmpULT(following, builder.getInt32(vertex_per_primitive)), next_corner, assembled);
+    llvm::air::MarkInvocationLoop(
+        builder.CreateCondBr(builder.CreateICmpULT(following, builder.getInt32(vertex_per_primitive)), next_corner, assembled)
+    );
     builder.SetInsertPoint(assembled);
   } else if (restarts && pShaderInternal->gs_input_primitive == D3D10_SB_PRIMITIVE_TRIANGLE) {
     /*
