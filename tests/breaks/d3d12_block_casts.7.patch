@@ -1,0 +1,12 @@
+# an enhanced barrier with NO_ACCESS before loses the blocks' writes of an earlier submission
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -7108,7 +7108,7 @@
+         // it left (Enhanced Barriers, D3D12_BARRIER_ACCESS_NO_ACCESS). ACCESS_COMMON is any access the layout allows,
+         // which is none that writes blocks in a layout for copies or reads
+         const bool written =
+-            access & D3D12_BARRIER_ACCESS_NO_ACCESS ? writes
++            access & D3D12_BARRIER_ACCESS_NO_ACCESS ? false
+             : access == D3D12_BARRIER_ACCESS_COMMON
+                 ? writes || common
+                 : bool(access & (D3D12_BARRIER_ACCESS_UNORDERED_ACCESS | D3D12_BARRIER_ACCESS_RENDER_TARGET));
