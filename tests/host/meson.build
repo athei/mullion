@@ -178,6 +178,8 @@ test('host_kept', find_program('python3', native : true),
      args : files('kept.py') + [meson.project_source_root() / 'tests/run.py'], suite : 'host')
 test('host_admission', find_program('python3', native : true),
      args : files('admission.py') + [meson.project_source_root() / 'tests/run.py'], suite : 'host')
+test('host_test_log', find_program('python3', native : true),
+     args : files('test_log.py') + [meson.project_source_root() / 'tests/run.py'], suite : 'host')
 test('host_conformance_compiler', find_program('python3', native : true),
      args : files('conformance_compiler.py') + [meson.project_source_root() / 'tests/conformance.py'], suite : 'host')
 test('host_frames', find_program('python3', native : true),

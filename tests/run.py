@@ -427,17 +427,15 @@ def finish(command, env, seconds, log, cwd=None):
                 if start:
                     ADMITTED.lone -= peak is None
                     out = open(log, "wb")
-                    # Wine can trace between two writes of a single printf, even inside the test's verdict.
-                    trace = tempfile.TemporaryFile(dir=log.parent)
                     end = time.monotonic() + seconds
                     # the test runs on this lock: one that runs tests itself must not wait for it
                     process = subprocess.Popen(
                         command, env={k: v for k, v in env.items() if k != "MULLION_TEST_LOCK"}, cwd=cwd, stdin=subprocess.DEVNULL,
-                        stdout=out, stderr=trace, start_new_session=True
+                        stdout=out, stderr=subprocess.STDOUT, start_new_session=True
                     )
                     ADMITTED.reserved[process.pid] = peak
             if start:
-                with out, trace:
+                with out:
                     RUNNING.add(process.pid)
                     taken = 0
                     # the test and what it started, which nothing else is in the session of, do not outlive their time
@@ -462,10 +460,8 @@ def finish(command, env, seconds, log, cwd=None):
                                                 note.write(f"failed: ended at the kernel's memory pressure level {level}, "
                                                            "holding the most memory of the tests running\n")
                                             return process.wait()
-                                info = os.fstat(trace.fileno())
-                                if time.time() - max(log.stat().st_mtime, info.st_mtime) > QUIET:
+                                if time.time() - log.stat().st_mtime > QUIET:
                                     lines = log.read_text(errors="replace").splitlines()
-                                    lines += os.pread(trace.fileno(), info.st_size, 0).decode(errors="replace").splitlines()
                                     if faults(lines) or any(line.startswith("wrong: ") for line in lines):
                                         break
                         where(command, env, process, log)
@@ -484,11 +480,6 @@ def finish(command, env, seconds, log, cwd=None):
                             PEAKS.with_suffix(f".{os.getpid()}").write_text(json.dumps(known, indent=0, sort_keys=True))
                             PEAKS.with_suffix(f".{os.getpid()}").replace(PEAKS)
                             ADMITTED.notify_all()
-                        if trace.seek(0, os.SEEK_END):
-                            trace.seek(0)
-                            if out.seek(0, os.SEEK_END):
-                                out.write(b"\n")
-                            shutil.copyfileobj(trace, out)
         pressed += 10 * (not calm)
         if pressed > PATIENCE:
             with ADMITTED:
