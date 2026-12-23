@@ -1,0 +1,12 @@
+# a clear that joins an earlier clear's pass leaves its target discarded, and the next pass drops it
+# family native
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -4534,7 +4534,6 @@
+   ClearPass(RenderEncoderData *joined, const MTL_RENDER_TARGET_DESC &Desc) {
+     const Texture *tex = Desc.Texture;
+     if (joined) {
+-      JoinLast(joined, Desc.Texture);
+       if (joined->overlap == PassOverlap::Independent &&
+           std::ranges::find(overlap_targets_, tex) != overlap_targets_.end())
+         joined->overlap = PassOverlap::Shared;
