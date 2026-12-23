@@ -4,12 +4,16 @@
 // access (VulkanOn12, Format List Casting; D3D12_FEATURE_DATA_D3D12_OPTIONS12). a resource holds one set of bytes:
 // what a copy puts in, every view reads, and what an uncompressed view writes, every view reads and a copy takes out
 // after a barrier, legacy or enhanced, in each mip, including one smaller than a block's grid halves to, and slice.
+// that holds for a view made after the copy was recorded, and for writes of an earlier ExecuteCommandLists, which an
+// enhanced barrier orders with SYNC_NONE and NO_ACCESS before and the layout they left (Enhanced Barriers,
+// D3D12_BARRIER_ACCESS_NO_ACCESS).
 // a BC1 block whose indices are 0 is its color_0 in every texel, and a BC4 block's its red_0 (D3D11.3 19.5.2, 19.5.5)
 // https://microsoft.github.io/DirectX-Specs/d3d/VulkanOn12.html#format-list-casting
 #include "d3d12_test.hpp"
 #include <array>
 #include <bit>
 #include <cmath>
+#include <utility>
 
 constexpr UINT W = 12, H = 12, MIPS = 2, SLICES = 2, REGION = 1024;
 
@@ -165,30 +169,35 @@ main(int argc, char **argv) {
     return true;
   };
 
-  for (bool enhanced : {false, true}) {
-    step("%s barriers", enhanced ? "enhanced" : "legacy");
+  // `late`: the views are made once the copy in is recorded, and the writes are read by the next submission
+  for (auto [enhanced, late] : {std::pair{false, false}, {true, false}, {false, true}, {true, true}}) {
+    step("%s barriers, views made %s the copy in", enhanced ? "enhanced" : "legacy", late ? "after" : "before");
     tex = nullptr;
     hr = device->CreateCommittedResource3(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_BARRIER_LAYOUT_COPY_DEST, nullptr,
                                           nullptr, 2, castable, IID_PPV_ARGS(&tex));
     if (!expect(hr == S_OK && tex, "a BC1 texture castable to R32G32_UINT and BC4_UNORM returned %#lx", hr))
       return verdict();
-    for (UINT mip = 0; mip < MIPS; mip++)
-      for (UINT slice = 0; slice < SLICES; slice++) {
-        UINT i = mip * SLICES + slice;
-        D3D12_SHADER_RESOURCE_VIEW_DESC srv{DXGI_FORMAT_R32G32_UINT, D3D12_SRV_DIMENSION_TEXTURE2DARRAY,
-                                            D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING};
-        srv.Texture2DArray = {mip, 1, slice, 1};
-        device->CreateShaderResourceView(tex.Get(), &srv, cpu(i));
-        D3D12_UNORDERED_ACCESS_VIEW_DESC uav{DXGI_FORMAT_R32G32_UINT, D3D12_UAV_DIMENSION_TEXTURE2DARRAY};
-        uav.Texture2DArray = {mip, slice, 1};
-        device->CreateUnorderedAccessView(tex.Get(), nullptr, &uav, cpu(MIPS * SLICES + i));
-      }
-    D3D12_SHADER_RESOURCE_VIEW_DESC srv{DXGI_FORMAT_BC1_UNORM, D3D12_SRV_DIMENSION_TEXTURE2DARRAY,
-                                        D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING};
-    srv.Texture2DArray = {0, MIPS, 0, SLICES};
-    device->CreateShaderResourceView(tex.Get(), &srv, cpu(3 * MIPS * SLICES));
-    srv.Format = DXGI_FORMAT_BC4_UNORM;
-    device->CreateShaderResourceView(tex.Get(), &srv, cpu(3 * MIPS * SLICES + 1));
+    auto make_views = [&] {
+      for (UINT mip = 0; mip < MIPS; mip++)
+        for (UINT slice = 0; slice < SLICES; slice++) {
+          UINT i = mip * SLICES + slice;
+          D3D12_SHADER_RESOURCE_VIEW_DESC srv{DXGI_FORMAT_R32G32_UINT, D3D12_SRV_DIMENSION_TEXTURE2DARRAY,
+                                              D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING};
+          srv.Texture2DArray = {mip, 1, slice, 1};
+          device->CreateShaderResourceView(tex.Get(), &srv, cpu(i));
+          D3D12_UNORDERED_ACCESS_VIEW_DESC uav{DXGI_FORMAT_R32G32_UINT, D3D12_UAV_DIMENSION_TEXTURE2DARRAY};
+          uav.Texture2DArray = {mip, slice, 1};
+          device->CreateUnorderedAccessView(tex.Get(), nullptr, &uav, cpu(MIPS * SLICES + i));
+        }
+      D3D12_SHADER_RESOURCE_VIEW_DESC srv{DXGI_FORMAT_BC1_UNORM, D3D12_SRV_DIMENSION_TEXTURE2DARRAY,
+                                          D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING};
+      srv.Texture2DArray = {0, MIPS, 0, SLICES};
+      device->CreateShaderResourceView(tex.Get(), &srv, cpu(3 * MIPS * SLICES));
+      srv.Format = DXGI_FORMAT_BC4_UNORM;
+      device->CreateShaderResourceView(tex.Get(), &srv, cpu(3 * MIPS * SLICES + 1));
+    };
+    if (!late)
+      make_views();
 
     struct Use {
       D3D12_RESOURCE_STATES state;
@@ -273,6 +282,8 @@ main(int argc, char **argv) {
       src.PlacedFootprint = layouts[i];
       list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
     }
+    if (late)
+      make_views();
     move(to_use, srv_use);
     read();
     check("blocks copied in", 1);
@@ -287,7 +298,12 @@ main(int argc, char **argv) {
         constants(mip, slice, 2);
         list->Dispatch(1, 1, 1);
       }
-    move(uav_use, srv_use);
+    if (late) {
+      CHECK(submit(device.Get(), queue.Get(), list.Get()));
+      CHECK(begin());
+      move({uav_use.state, uav_use.layout, D3D12_BARRIER_ACCESS_NO_ACCESS, D3D12_BARRIER_SYNC_NONE}, srv_use);
+    } else
+      move(uav_use, srv_use);
     read();
     check("blocks written through R32G32_UINT", 2);
 

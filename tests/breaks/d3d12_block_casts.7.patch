@@ -1,0 +1,12 @@
+# an enhanced barrier with NO_ACCESS before loses the blocks' writes of an earlier submission
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -7124,7 +7124,7 @@
+           continue;
+         }
+         // a texture of simultaneous access takes writes in the common layout too
+-        const bool written = writes_blocks(barrier.LayoutBefore) ||
++        const bool written = (writes_blocks(barrier.LayoutBefore) && !(barrier.AccessBefore & D3D12_BARRIER_ACCESS_NO_ACCESS)) ||
+                              (barrier.LayoutBefore == D3D12_BARRIER_LAYOUT_COMMON &&
+                               barrier.AccessBefore &
+                                   (D3D12_BARRIER_ACCESS_UNORDERED_ACCESS | D3D12_BARRIER_ACCESS_RENDER_TARGET));
