@@ -1,18 +1,21 @@
 # a shared fence's waits end before its event has the value
---- a/src/d3d12/d3d12_fence.cpp
-+++ b/src/d3d12/d3d12_fence.cpp
-@@ -181,12 +181,9 @@
+--- a/src/mullion/mullion_fence.hpp
++++ b/src/mullion/mullion_fence.hpp
+@@ -354,12 +354,13 @@
  
    void
-   Signaled(uint64_t Value) override {
--    completion_->Reach([&](uint64_t from) {
--      if (!completion_->event)
--        return Value;
-+    completion_->Reach(Value);
-+    if (completion_->event)
-       completion_->event.signalValue(Value);
--      return std::max(from, Value);
+   Signaled(uint64_t signaled) {
++    bool given = false;
+     Reach([&](uint64_t from) {
+-      if (state && state->Signal(event, signaled))
+-        return signaled;
++      given = state && state->Signal(event, signaled);
++      return given ? signaled : std::max(from, signaled);
++    });
++    if (!given)
+       event.signalValue(signaled);
+-      return std::max(from, signaled);
 -    });
    }
  
-   HRESULT
+   // the fence's value, once it is past this object's or may have been set back

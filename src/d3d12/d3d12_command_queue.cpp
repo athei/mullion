@@ -3011,6 +3011,9 @@ public:
   // the same device. under the fence's following_mutex
   static const MTLD3D12Fence::Following *
   FirstReaching(MTLD3D12Fence *fence, uint64_t value, const void *device) {
+    // others may set a shared fence back, below a Signal that is there
+    if (fence->completion->Floor())
+      return nullptr;
     auto &followed = fence->following;
     auto first = std::find_if(followed.begin(), followed.end(), [&](auto &signal) { return signal.value >= value; });
     return first != followed.end() && first->committed && !first->cpu && first->device == device ? &*first : nullptr;
@@ -3113,7 +3116,7 @@ private:
   std::shared_ptr<Gate>
   WaitGate(MTLD3D12Fence *fence, uint64_t value) {
     // a wait stays satisfied even if another thread rewinds the fence
-    if (value <= fence->completion->value.load())
+    if (value <= fence->completion->Known())
       return {};
 
     auto gate = std::make_shared<Gate>();
@@ -3128,7 +3131,7 @@ private:
         gate->OpenOnGPU(first, [&](auto &signal, uint64_t number) { queue.waitForEvent(signal, number); });
       };
       std::unique_lock<mullion::mutex> lock(fence->following_mutex);
-      if (fence->completion->value < value) {
+      if (fence->completion->Known() < value) {
         if (auto found = FirstReaching(fence, value, device_)) {
           auto first = *found;
           lock.unlock();

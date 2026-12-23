@@ -1,0 +1,12 @@
+# a D3D11 device's release drops the work behind a Wait whose value is about to come
+--- a/src/mullion/mullion_command_queue.hpp
++++ b/src/mullion/mullion_command_queue.hpp
+@@ -242,7 +242,7 @@
+   void WaitReached(HANDLE reached) {
+     while (WaitForSingleObject(reached, 100) == WAIT_TIMEOUT) {
+       if (stopped.load(std::memory_order_acquire) ||
+-          (draining_.load(std::memory_order_acquire) && GetTickCount64() >= drain_until_)) {
++          draining_.load(std::memory_order_acquire)) {
+         encoding_cancelled_ = true;
+         return;
+       }

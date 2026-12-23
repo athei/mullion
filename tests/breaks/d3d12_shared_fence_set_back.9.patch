@@ -1,0 +1,12 @@
+# a queue's Wait goes by the value its object saw, not the one it was set back to
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -2921,7 +2921,7 @@
+   std::shared_ptr<Gate>
+   WaitGate(MTLD3D12Fence *fence, uint64_t value) {
+     // a wait stays satisfied even if another thread rewinds the fence
+-    if (value <= fence->completion->Known())
++    if (value <= fence->completion->value.load())
+       return {};
+ 
+     auto gate = std::make_shared<Gate>();

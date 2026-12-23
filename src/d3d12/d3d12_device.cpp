@@ -2144,8 +2144,9 @@ public:
     if (texture != S_FALSE)
       return texture;
     char mach_port_name[54];
-    auto event = openSharedEvent(GetMTLDevice(), handle, mach_port_name);
-    return OpenFence(this, std::move(event), mach_port_name, riid, object);
+    std::shared_ptr<SharedFenceState> state;
+    auto event = openSharedEvent(GetMTLDevice(), handle, mach_port_name, state);
+    return OpenFence(this, std::move(event), mach_port_name, std::move(state), riid, object);
   };
 
   HRESULT STDMETHODCALLTYPE

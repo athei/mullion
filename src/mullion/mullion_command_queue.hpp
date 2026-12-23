@@ -184,6 +184,7 @@ private:
   std::atomic_bool stopped;
   std::atomic_bool draining_ = false;
   uint64_t drain_last_seq_ = 0;
+  uint64_t drain_until_ = 0;
   bool encoding_cancelled_ = false;
 
   SubmissionRing<CommandChunk, kCommandChunkCount> chunks;
@@ -277,6 +278,17 @@ public:
         return;
       }
       event.waitUntilSignaledValue(value, 100);
+    }
+  }
+
+  // StopEncoding leaves the value the time after which Metal fails a command buffer that waits for an event
+  void WaitReached(HANDLE reached) {
+    while (WaitForSingleObject(reached, 100) == WAIT_TIMEOUT) {
+      if (stopped.load(std::memory_order_acquire) ||
+          (draining_.load(std::memory_order_acquire) && GetTickCount64() >= drain_until_)) {
+        encoding_cancelled_ = true;
+        return;
+      }
     }
   }
 
