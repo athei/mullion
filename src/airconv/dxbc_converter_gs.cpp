@@ -2606,9 +2606,12 @@ convert_pass_through_geometry_shader(
   if (!own.count || primitive >= D3D11_SB_PRIMITIVE_1_CONTROL_POINT_PATCH)
     return llvm::make_error<UnsupportedFeature>("a primitive that only a geometry shader can take");
   SM50_SHADER_METAL_VERSION metal_version = SM50_SHADER_METAL_310;
+  SM50_SHADER_FLAG shader_flags = {};
   SM50_SHADER_COMMON_DATA *sm50_common = nullptr;
-  if (args_get_data<SM50_SHADER_COMMON, SM50_SHADER_COMMON_DATA>(pArgs, &sm50_common))
+  if (args_get_data<SM50_SHADER_COMMON, SM50_SHADER_COMMON_DATA>(pArgs, &sm50_common)) {
     metal_version = sm50_common->metal_version;
+    shader_flags = SM50_SHADER_FLAG(sm50_common->flags & SM50_SHADER_FLAG_DEPTH_SHIFT);
+  }
 
   air::AirType types(context);
   air::FunctionSignatureBuilder func_signature;
@@ -2748,7 +2751,7 @@ convert_pass_through_geometry_shader(
   auto done = llvm::BasicBlock::Create(context, "done", function);
   llvm::IRBuilder<> builder(entry);
   llvm::raw_null_ostream nulldbg{};
-  llvm::air::AIRBuilder air({}, builder, nulldbg);
+  llvm::air::AIRBuilder air(shader_flags, builder, nulldbg);
   air.RasterScale = function->getArg(raster_scale);
   LoadViewInstance(air, function, view_idx, true);
   setup_metal_version(module, metal_version);

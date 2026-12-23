@@ -1,0 +1,13 @@
+# D24's constant bias with depth clip off is not scaled by the viewport's depth range
+diff --git a/src/mullion/mullion_command.hpp b/src/mullion/mullion_command.hpp
+--- a/src/mullion/mullion_command.hpp
++++ b/src/mullion/mullion_command.hpp
+@@ -245,7 +245,7 @@
+       return {bias, slope, none(clamp)};
+     auto placed = [&](float slope, float clamp, float offset) -> MetalDepthBias {
+       if (clamped)
+-        return {0, slope, clamp, 0, offset / range};
++        return {0, slope, clamp, 0, offset};
+       return {0, slope, clamp, offset};
+     };
+     // r: "the minimum representable value > 0 in the depth buffer format, converted to float32", the product in
