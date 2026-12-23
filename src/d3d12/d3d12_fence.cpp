@@ -91,9 +91,7 @@ struct Completion : Reached, std::enable_shared_from_this<Completion> {
   // the event's value, once it is past this object's
   void
   Look() {
-    uint64_t signaled = event.signaledValue();
-    if (signaled > value)
-      Reach(signaled);
+    Reach([&](uint64_t from) { return std::max(from, event.signaledValue()); });
   }
 
   bool
@@ -181,10 +179,12 @@ public:
 
   void
   Signaled(uint64_t Value) override {
-    // first the event, which GetCompletedValue reads: a thread Reach wakes may ask at once
-    if (shared_)
+    if (!shared_)
+      return completion->Reach(Value);
+    completion->Reach([&](uint64_t from) {
       shared_->event.signalValue(Value);
-    completion->Reach(Value);
+      return std::max(from, Value);
+    });
   }
 
   HRESULT
