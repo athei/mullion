@@ -31,7 +31,8 @@ namespace mullion {
 class MTLD3D12Device;
 class MTLD3D12PipelineState;
 
-// library references must survive the last public reference without retaining the device (test_pipeline_library)
+// what others keep past the application's last reference, which is what retains the device for it: a pipeline, by its
+// library (test_pipeline_library), and a root signature, by its pipelines
 template <typename Base> class MTLD3D12PipelineObject : public MTLD3D12Object<ComObject<Base, ID3DDestructionNotifier>> {
 protected:
   MTLD3D12Device *device_;

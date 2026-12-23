@@ -114,19 +114,12 @@ template <typename... Base> class MTLD3D12DeviceChild : public MTLD3D12Object<Co
 public:
   MTLD3D12DeviceChild(MTLD3D12Device *pDevice) :
       MTLD3D12Object<ComObject<Base..., ID3DDestructionNotifier>>(),
-      device_(pDevice),
-      replayed_(replay::Replaying()) {
-    if (replayed_)
-      device_->AddRefPrivate();
-    else
-      device_->AddRef();
+      device_(pDevice) {
+    device_->AddRef();
   }
 
   virtual ~MTLD3D12DeviceChild() {
-    if (replayed_)
-      device_->ReleasePrivate();
-    else
-      device_->Release();
+    device_->Release();
     device_ = nullptr;
   };
 
@@ -137,10 +130,6 @@ public:
 
 protected:
   MTLD3D12Device *device_;
-
-private:
-  // made by the pipeline replay, which no application reference reaches: it holds the device privately
-  const bool replayed_;
 };
 
 // a D3D12 object's QueryInterface: IUnknown, ID3D12Object, ID3D12DeviceChild and its own interfaces answer the object,

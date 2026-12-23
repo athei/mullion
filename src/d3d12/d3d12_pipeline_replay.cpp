@@ -421,7 +421,7 @@ Body(Com<MTLD3D12Device, false> &held, Replay &replay, Threads &threads) {
 }
 
 // the replay's threads on `device`, a quarter of the CPUs at background QoS. they hold it by private references, as
-// what they make does (MTLD3D12DeviceChild), and take no more pipelines once the application has released it: the
+// what they make does (MTLD3D12PipelineObject), and take no more pipelines once the application has released it: the
 // count the application sees is its own, and its next D3D12CreateDevice makes a new device, which goes on with the
 // rest. its last release waits for them (MTLD3D12Device::replay_threads, Wait)
 void
