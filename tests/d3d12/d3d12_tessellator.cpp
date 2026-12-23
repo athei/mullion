@@ -175,6 +175,7 @@ main(int argc, char **argv) {
       fill = filled;
       std::string name = std::string(domain_names[domain]) + ", " + partitioning_names[partitioning] +
                          (instances ? ", geometry shader" : "") + (fill ? ", wide outputs" : "");
+      step("%s", name.c_str());
       // points
       auto pso = pipeline(domain, partitioning, "point", true);
       if (!pso) {
@@ -344,6 +345,7 @@ main(int argc, char **argv) {
       for (Partitioning partitioning :
            {reference::integer, reference::pow2, reference::fractional_odd, reference::fractional_even}) {
         std::string name = std::string(domain_names[domain]) + ", " + partitioning_names[partitioning] + ", layers";
+        step("%s", name.c_str());
         auto pso = pipeline(domain, partitioning, "triangle_cw", false, true);
         if (!pso) {
           printf("failed: %s: no pipeline\n", name.c_str());
