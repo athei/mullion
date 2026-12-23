@@ -1623,7 +1623,7 @@ llvm::Error convert_dxbc_vertex_shader(
   builder.SetInsertPoint(epilogue_bb);
   auto value = run_epilogue(ctx, epilogue);
 
-  if (pShaderInternal->clip_distance_scalars.size()) {
+  if (value && pShaderInternal->clip_distance_scalars.size()) {
     auto clip_distance_ty = llvm::ArrayType::get(
       types._float, pShaderInternal->clip_distance_scalars.size()
     );

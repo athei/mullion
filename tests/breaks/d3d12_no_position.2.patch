@@ -1,0 +1,11 @@
+# the vertex function of a pipeline that rasterizes nothing keeps its outputs, which Metal refuses
+--- a/src/d3d12/d3d12_pipeline_graphics.cpp
++++ b/src/d3d12/d3d12_pipeline_graphics.cpp
+@@ -1929,7 +1929,6 @@ public:
+     clip_data.type = SM50_SHADER_GS_PASS_THROUGH;
+     clip_data.DataEncoded = ~0u;
+     // Metal takes only a vertex function that returns nothing with the rasterizer off, and mesh functions with outputs
+-    clip_data.RasterizationDisabled = plain && rasterless;
+     clip_data.ClipDistanceVaryings = clips;
+     clip_data.CullDistanceVaryings = culls;
+     clip_data.next = &common;

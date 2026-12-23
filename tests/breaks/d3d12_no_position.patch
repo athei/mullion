@@ -1,0 +1,13 @@
+# a pipeline whose last stage gives no position rasterizes as others do
+--- a/src/d3d12/d3d12_pipeline_graphics.cpp
++++ b/src/d3d12/d3d12_pipeline_graphics.cpp
+@@ -1771,8 +1771,7 @@ public:
+       so_data.next = &common;
+     }
+     uint32_t raster_stream = stream_output && so_data.rasterized_stream < 4 ? so_data.rasterized_stream : 0;
+-    rasterless = (stream_output && so_data.rasterized_stream == ~0u) ||
+-                 !OutputsPosition(mesh_shader ? MS : last_stage, raster_stream);
++    rasterless = stream_output && so_data.rasterized_stream == ~0u;
+     if (rasterless)
+       so_data.rasterized_stream = ~0u;
+     // the alpha-to-coverage state and the cull distances read the pixel shader's reflection

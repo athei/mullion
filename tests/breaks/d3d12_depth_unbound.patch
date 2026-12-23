@@ -9,5 +9,5 @@
 -                      ref_ps.PixelShader.DepthOutput;
 +          bool bare = false;
            if (auto blends = blend_mask_ & Mask;
-               pixel_shader && (Statistics || late || Coarse || blends != blend_mask_ || depth || bare)) {
+               pixel_shader && !rasterless && (Statistics || late || Coarse || blends != blend_mask_ || depth || bare)) {
              auto &ps = pixel_shaders_[blends | Statistics << 8 | late << 9 | Coarse << 10 | depth << 11 | bare << 12];

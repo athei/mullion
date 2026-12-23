@@ -2,8 +2,8 @@
 # family native
 --- a/src/d3d12/d3d12_pipeline_graphics.cpp
 +++ b/src/d3d12/d3d12_pipeline_graphics.cpp
-@@ -1895,7 +1895,6 @@
-     uint32_t raster_stream = stream_output && so_data.rasterized_stream < 4 ? so_data.rasterized_stream : 0;
+@@ -1919,7 +1919,6 @@
+     // samples. a geometry shader's are those of the stream it rasterizes, stream 0's without stream output
      uint32_t clips = pDesc->PS.pShaderBytecode && !mesh_shader && !(tessellation && pDesc->GS.pShaderBytecode) &&
                               (forced || (!conservative && !diamond_lines &&
 -                                         std::max(pDesc->SampleDesc.Count, pDesc->RasterizerState.ForcedSampleCount) > 1 &&
