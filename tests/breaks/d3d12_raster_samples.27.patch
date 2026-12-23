@@ -1,0 +1,12 @@
+# a cut triangle's forced clip distances are divided by the sum of its weights, whose rounding moves their line
+--- a/src/airconv/dxbc_converter_gs.cpp
++++ b/src/airconv/dxbc_converter_gs.cpp
+@@ -758,7 +758,7 @@
+   );
+   auto value = builder.CreateFAdd(over_w[0], builder.CreateFDiv(rise, cross(a, b)));
+   // not divided by the weights' sum, which is 1 but for rounding that would scale the whole distance and move its line
+-  return builder.CreateSelect(uncut, value, cut);
++  return builder.CreateSelect(uncut, value, builder.CreateFDiv(cut, triangle.sum[u]));
+ }
+ 
+ // what is added to a forced_clip_distance, of `triangle` with all its points weighed. D3D rasterizes where the

@@ -570,6 +570,7 @@ conservative_triangle(
       out.row[j][c] = row[j][c];
   }
   out.det = det, out.degenerate = degenerate, out.first_depth = first_depth, out.viewport = viewport;
+  out.clips_depth = clips_depth;
   out.hull_points = points;
   out.points = 0;
   if (!hull || weigh)
@@ -706,6 +707,105 @@ conservative_point(
       value = builder.CreateInsertElement(value, component, c);
     }
     builder.CreateStore(value, builder.CreateGEP(registers_type, output, {builder.getInt32(0), builder.getInt32(reg)}));
+  }
+}
+
+// whether the polygon in the window is the triangle's own three corners: before the eye, no depth plane cutting it, and
+// of some area
+static pvalue
+conservative_uncut(llvm::IRBuilder<> &builder, llvm::air::AIRBuilder &air, const ConservativeTriangle &triangle) {
+  auto uncut = builder.CreateNot(triangle.degenerate);
+  for (auto corner : triangle.corners) {
+    auto z = builder.CreateExtractElement(corner, uint64_t(2)), w = builder.CreateExtractElement(corner, uint64_t(3));
+    auto in_depth = builder.CreateAnd(builder.CreateFCmpOGE(z, air.getFloat(0)), builder.CreateFCmpOLE(z, w));
+    uncut = builder.CreateAnd(uncut, builder.CreateFCmpOGT(w, air.getFloat(1e-6)));
+    uncut = builder.CreateAnd(uncut, builder.CreateOr(builder.CreateNot(triangle.clips_depth), in_depth));
+  }
+  return uncut;
+}
+
+// a clip distance over w, from the corners' `distances`, at a triangle's point `u`, whose place in the window is
+// `point`, for a target-independent rasterizer's pixel shader to test its forced samples by. conservative_weigh's
+// weights lose a small triangle's place on a large target, as they subtract products nearly equal, so an `uncut`
+// triangle's are taken in the window instead, from its snapped corners relative to the first. a triangle a depth plane
+// cuts, or with a corner behind the eye, keeps conservative_weigh's, and with them that error. where depth does not
+// clip and a corner is behind the eye, points are so far out that the line is many pixels off
+static pvalue
+forced_clip_distance(
+    llvm::IRBuilder<> &builder, llvm::air::AIRBuilder &air, const ConservativeTriangle &triangle, pvalue uncut,
+    uint32_t u, const std::array<pvalue, 2> &point, const std::array<pvalue, 3> &distances
+) {
+  // rounded about once (Kahan's difference of products): a sliver's area is small against its products
+  auto cross = [&](const std::array<pvalue, 2> &a, const std::array<pvalue, 2> &b) {
+    auto product = builder.CreateFMul(a[1], b[0]);
+    auto lost = air.CreateFMA(builder.CreateFNeg(a[1]), b[0], product);
+    return builder.CreateFAdd(air.CreateFMA(a[0], b[1], builder.CreateFNeg(product)), lost);
+  };
+  auto from_first = [&](pvalue x, pvalue y) -> std::array<pvalue, 2> {
+    return {builder.CreateFSub(x, triangle.window[0][0]), builder.CreateFSub(y, triangle.window[0][1])};
+  };
+  pvalue cut = nullptr, over_w[3];
+  for (uint32_t k = 0; k < 3; k++) {
+    auto part = builder.CreateFMul(triangle.over_w[u][k], distances[k]);
+    cut = cut ? builder.CreateFAdd(cut, part) : part;
+    over_w[k] = builder.CreateFDiv(distances[k], builder.CreateExtractElement(triangle.corners[k], uint64_t(3)));
+  }
+  auto a = from_first(triangle.window[1][0], triangle.window[1][1]);
+  auto b = from_first(triangle.window[2][0], triangle.window[2][1]), p = from_first(point[0], point[1]);
+  // the slopes' parts too: outside a thin triangle they are large and nearly cancel
+  auto rise = cross(
+      {cross(p, b), cross(p, a)}, {builder.CreateFSub(over_w[2], over_w[0]), builder.CreateFSub(over_w[1], over_w[0])}
+  );
+  auto value = builder.CreateFAdd(over_w[0], builder.CreateFDiv(rise, cross(a, b)));
+  // not divided by the weights' sum, which is 1 but for rounding that would scale the whole distance and move its line
+  return builder.CreateSelect(uncut, value, cut);
+}
+
+// what is added to a forced_clip_distance, of `triangle` with all its points weighed. D3D rasterizes where the
+// interpolated distance is >= 0 (D3D11.3 15.4.1), so a sample on the zero line too, but Metal interpolates in floats: a
+// distance of exactly 0 comes out a little to either side of it. this is not exact: a sample outside the line by up to
+// 2^-20 of the way to the point farthest from it is kept as well, 1/1024 of a pixel for a point 1024 pixels away. where
+// a corner near or behind the eye puts a point so far out that this would pass the 1/256 of a pixel positions snap to
+// (15.16), it is that, and Metal's error may be larger
+static pvalue
+clip_tolerance(
+    llvm::IRBuilder<> &builder, llvm::air::AIRBuilder &air, const ConservativeTriangle &triangle, pvalue uncut,
+    const std::array<pvalue, 3> &distances
+) {
+  using llvm::air::AIRBuilder;
+  pvalue largest = air.getFloat(0);
+  for (uint32_t u = 0; u < triangle.points; u++) {
+    auto value = forced_clip_distance(builder, air, triangle, uncut, u, triangle.hull_points[u], distances);
+    largest = air.CreateFPBinOp(AIRBuilder::fmax, largest, air.CreateFPUnOp(AIRBuilder::fabs, value, false), false);
+  }
+  // the most the distance over w, linear in the window whether or not the triangle is cut, changes over a pixel's side
+  pvalue slope = air.getFloat(0);
+  for (uint32_t axis = 0; axis < 2; axis++) {
+    pvalue sum = air.getFloat(0);
+    for (uint32_t k = 0; k < 3; k++)
+      sum = builder.CreateFAdd(sum, builder.CreateFMul(triangle.row[k][axis], distances[k]));
+    auto size =
+        builder.CreateFMul(builder.CreateExtractElement(triangle.viewport, uint64_t(2 + axis)), air.getFloat(0.5));
+    sum = builder.CreateFDiv(sum, builder.CreateFMul(triangle.det, size));
+    slope = air.CreateFPBinOp(AIRBuilder::fmax, slope, air.CreateFPUnOp(AIRBuilder::fabs, sum, false), false);
+  }
+  return air.CreateFPBinOp(
+      AIRBuilder::fmin, builder.CreateFMul(largest, air.getFloat(0x1p-20)),
+      builder.CreateFMul(slope, air.getFloat(0x1p-8)), false
+  );
+}
+
+// moves a grown triangle's points to where Metal has them: snapped, by up to 1/512 of a pixel (15.16), which would move
+// the lines of forced_clip_distance by more than their tolerance
+static void
+snap_grown_points(llvm::IRBuilder<> &builder, llvm::air::AIRBuilder &air, ConservativeTriangle &triangle) {
+  triangle.points = 0;
+  for (auto &point : triangle.hull_points) {
+    for (auto &c : point) {
+      auto scaled = air.CreateFPUnOp(llvm::air::AIRBuilder::rint, builder.CreateFMul(c, air.getFloat(256)), false);
+      c = builder.CreateFDiv(scaled, air.getFloat(256));
+    }
+    conservative_weigh(builder, air, triangle, point);
   }
 }
 
@@ -2724,15 +2824,36 @@ convert_pass_through_geometry_shader(
     for (uint32_t k = 0; k < 3; k++)
       over_w[u][k] = window_linear[u][k] = air.getFloat(u == k ? 1.0 : 0.0);
   std::optional<ConservativeTriangle> triangle;
+  bool forced_distances = conservative && own.count == 3 && clip_varyings && pVertexStage->clip_distance_scalars.size();
   if (conservative && clip[0]) {
     triangle = own.count == 1
                    ? conservative_square(builder, air, types, clip[0], function->getArg(viewports_idx), viewport())
                    : conservative_triangle(builder, air, types, clip, function->getArg(viewports_idx), viewport(), hull, !hull);
+    if (forced_distances && !hull)
+      snap_grown_points(builder, air, *triangle);
     for (uint32_t u = 0; u < triangle->points; u++) {
       for (uint32_t k = 0; k < 3; k++)
         over_w[u][k] = triangle->over_w[u][k], window_linear[u][k] = triangle->linear[u][k];
       grown[u] = triangle->position[u];
     }
+  }
+  // a target-independent rasterizer's clip distances, and what each has added
+  auto corners_of = [&](const ScalarInfo &d) -> std::array<pvalue, 3> {
+    return {
+        real(component(0, d.reg, d.component)), real(component(1, d.reg, d.component)),
+        real(component(2, d.reg, d.component))
+    };
+  };
+  pvalue uncut = nullptr;
+  std::vector<pvalue> tolerances;
+  if (triangle && forced_distances) {
+    uncut = conservative_uncut(builder, air, *triangle);
+    auto weighed = *triangle;
+    if (hull)
+      for (auto &point : weighed.hull_points)
+        conservative_weigh(builder, air, weighed, point);
+    for (auto &d : pVertexStage->clip_distance_scalars)
+      tolerances.push_back(clip_tolerance(builder, air, weighed, uncut, corners_of(d)));
   }
   pvalue bias = biased && clip[0] ? triangle_depth_bias(builder, air, types, clip, function->getArg(viewports_idx), viewport()).first : nullptr;
   std::vector<ConservativeTriangle> lines;
@@ -2810,8 +2931,14 @@ convert_pass_through_geometry_shader(
     }
     for (auto distance : llvm::enumerate(pVertexStage->clip_distance_scalars)) {
       auto &d = distance.value();
-      auto value = triangle && !triangle->point ? blend(over_w, u, triangle->sum[u], [&](uint32_t k) { return component(k, d.reg, d.component); })
-                            : real(component(corner, d.reg, d.component));
+      auto value =
+          uncut ? builder.CreateFAdd(
+                      forced_clip_distance(builder, air, *triangle, uncut, u, triangle->hull_points[u], corners_of(d)),
+                      tolerances[distance.index()]
+                  )
+          : triangle && !triangle->point
+              ? blend(over_w, u, triangle->sum[u], [&](uint32_t k) { return component(k, d.reg, d.component); })
+              : real(component(corner, d.reg, d.component));
       if (clip_varyings)
         air.CreateSetMeshVertexData(vertex, varyings.size() + distance.index(), value);
       else
@@ -2888,6 +3015,7 @@ convert_pass_through_geometry_shader(
     for (uint32_t j = 0; j < 3; j++)
       over_w[0][j] = triangle->over_w[0][j], window_linear[0][j] = triangle->linear[0][j];
     grown[0] = triangle->position[0];
+    triangle->hull_points[0] = point;
     emit(k, 0);
     *triangle = whole;
     builder.CreateCondBr(builder.CreateICmpULT(k, builder.getInt32(primitives)), fan, next);
