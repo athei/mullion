@@ -179,11 +179,18 @@ public:
 
   void
   Signaled(uint64_t Value) override {
-    if (!shared_)
-      return completion->Reach(Value);
     completion->Reach([&](uint64_t from) {
-      shared_->event.signalValue(Value);
-      return std::max(from, Value);
+      if (shared_) {
+        shared_->event.signalValue(Value);
+        return std::max(from, Value);
+      }
+      // the Signals behind the value are there, and the fence keeps them until the next one: a Wait for one of them
+      // must not follow it once the value has fallen below it
+      if (Value < from) {
+        std::lock_guard<mullion::mutex> lock(following_mutex);
+        std::erase_if(following, [&](auto &signal) { return signal.value <= from; });
+      }
+      return Value;
     });
   }
 

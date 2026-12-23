@@ -1,18 +1,24 @@
 # a shared fence's waits end before its event has the value
 --- a/src/d3d12/d3d12_fence.cpp
 +++ b/src/d3d12/d3d12_fence.cpp
-@@ -181,12 +181,9 @@
- 
+@@ -182,10 +182,8 @@
    void
    Signaled(uint64_t Value) override {
--    completion_->Reach([&](uint64_t from) {
--      if (!completion_->event)
--        return Value;
-+    completion_->Reach(Value);
+     completion_->Reach([&](uint64_t from) {
+-      if (completion_->event) {
+-        completion_->event.signalValue(Value);
++      if (completion_->event)
+         return std::max(from, Value);
+-      }
+       // the Signals behind the value are there, and the fence keeps them until the next one: a Wait for one of them
+       // must not follow it once the value has fallen below it
+       if (Value < from) {
+@@ -194,6 +192,8 @@
+       }
+       return Value;
+     });
 +    if (completion_->event)
-       completion_->event.signalValue(Value);
--      return std::max(from, Value);
--    });
++      completion_->event.signalValue(Value);
    }
  
    HRESULT

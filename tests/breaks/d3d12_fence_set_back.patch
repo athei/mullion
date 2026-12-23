@@ -1,0 +1,11 @@
+# a fence keeps the Signals it had when its value falls, so a Wait for one of them follows it and ends at once
+--- a/src/d3d12/d3d12_fence.cpp
++++ b/src/d3d12/d3d12_fence.cpp
+@@ -190,7 +190,6 @@
+       // must not follow it once the value has fallen below it
+       if (Value < from) {
+         std::lock_guard<mullion::mutex> lock(following_mutex);
+-        std::erase_if(following, [&](auto &signal) { return signal.value <= from; });
+       }
+       return Value;
+     });
