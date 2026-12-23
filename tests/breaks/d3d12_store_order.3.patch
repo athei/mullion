@@ -3,7 +3,7 @@
 # family native-metal3
 --- a/src/airconv/transforms/drop_texture_fences.cpp
 +++ b/src/airconv/transforms/drop_texture_fences.cpp
-@@ -322,7 +322,7 @@
+@@ -337,7 +337,7 @@
      auto *Home = Def ? LI.getLoopFor(Def->getParent()) : nullptr;
      for (auto *User : V->users())
        if (match(User, m_ExtractElt(m_Specific(V), m_SpecificInt(I))) &&

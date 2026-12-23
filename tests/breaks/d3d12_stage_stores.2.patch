@@ -3,7 +3,7 @@
 # family native-metal3
 --- a/src/airconv/transforms/drop_texture_fences.cpp
 +++ b/src/airconv/transforms/drop_texture_fences.cpp
-@@ -471,7 +471,7 @@
+@@ -486,7 +486,7 @@
        if (!Needed || Left)
          Dropped.push_back(Fence);
        SmallPtrSet<const Value *, 8> Seen;

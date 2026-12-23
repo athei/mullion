@@ -9,7 +9,9 @@
 // the texels of shape 3 did on an M5 Max. the shader never reads the texture, as one it does read is fenced for that.
 // the converter leaves out the fences between stores it can tell are to different texels, as in shape 5, and must not
 // in the others. without their fences an M5 Max lost none of shape 6's stores and shape 7's only in some runs, so the
-// values do not always show a missing one: the test also looks for them in the converted shader
+// values do not always show a missing one: the test also looks for them in the converted shader. of loops that store to
+// a list of texels, one value through one view needs no fence, and any other does. two views of a texture can make
+// other bits of one value
 #include "converted_library.hpp"
 
 static constexpr UINT size = 256, texels = 8, rounds = 8;
@@ -103,6 +105,172 @@ static const T first = FIRST, second = SECOND;
 }
 )hlsl";
 
+static const struct {
+  const char *name, *body;
+  UINT fences;
+} lists[] = {
+    {"a constant", "LOOP(i) image[list[i]] = 0;", 0},
+    {"a constant buffer's value", "LOOP(i) image[list[i]] = value;", 0},
+    {"a value from before the loop", "uint mine = source[id]; LOOP(i) image[list[i]] = mine;", 0},
+    {"a constant in two loops, to an array", "LOOP(k) LOOP(i) layers[uint3(list[i], k & 1)] = 0;", 0},
+    {"a constant, twice in a turn", "LOOP(i) { image[list[i]] = 0; image[list[i + 1]] = 0; }", 0},
+    {"a constant buffer's four values, to an array", "LOOP(i) layers[uint3(list[i], 0)] = color;", 0},
+    {"another value in each turn", "LOOP(i) image[list[i]] = i;", 1},
+    {"two values", "LOOP(i) { image[list[i]] = 0; image[list[i + 1]] = 1; }", 2},
+    {"a value of the outer loop's turn", "LOOP(k) { uint mine = source[id + k]; LOOP(i) image[list[i]] = mine; }", 1},
+    {"a constant, and another after the loop", "LOOP(i) image[list[i]] = 0; image[id] = 1;", 1},
+    {"a value from memory the loop writes", "LOOP(i) { seen[i] = i; image[list[i]] = seen[value]; }", 1},
+    {"a constant, through one of two views", "LOOP(i) views[value][list[i]] = 1;", 0},
+    {"a constant, through another view in each turn", "LOOP(i) views[i][id] = 1;", 1},
+    {"a constant, through two views", "views[count][id] = 1; views[value][id] = 1;", 1},
+};
+static const char list_hlsl[] = R"hlsl(
+RWTexture2D<uint> image : register(u0);
+RWTexture2DArray<float4> layers : register(u1);
+RWStructuredBuffer<uint> seen : register(u2);
+RWTexture2D<float4> views[2] : register(u3);
+StructuredBuffer<uint2> list : register(t0);
+Texture2D<uint> source : register(t1);
+cbuffer Constants : register(b0) { uint count, value; float4 color; }
+#define LOOP(i) [loop] for (uint i = 0; i < count; i++)
+[numthreads(8, 8, 1)] void write(uint2 id : SV_DispatchThreadID) { BODY }
+)hlsl";
+
+// the fences of the stores in lists. the shaders do not run
+static void
+convert_lists(ID3D12Device *device, Compiler &compiler) {
+  D3D12_DESCRIPTOR_RANGE ranges[] = {{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 5, 0, 0, 0},
+                                     {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 0, 0, 5},
+                                     {D3D12_DESCRIPTOR_RANGE_TYPE_CBV, 1, 0, 0, 7}};
+  D3D12_ROOT_PARAMETER table{D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE};
+  table.DescriptorTable = {3, ranges};
+  auto rs = root_signature(device, {1, &table});
+  if (!expect(rs, "root signature"))
+    return;
+  for (auto &list : lists) {
+    step("a list of texels, %s", list.name);
+    auto code = compiler.compile(list_hlsl, "write", "cs", {"BODY=" + std::string(list.body)});
+    if (!expect(!code.empty(), "shaders compile"))
+      return;
+    converted.clear();
+    ComPtr<ID3D12PipelineState> pipeline;
+    D3D12_COMPUTE_PIPELINE_STATE_DESC desc{rs.Get(), bytecode(code)};
+    if (!expect(SUCCEEDED(device->CreateComputePipelineState(&desc, IID_PPV_ARGS(&pipeline))), "pipeline"))
+      return;
+    auto [stores, fences] = converted_stores();
+    expect(stores && fences == list.fences, "a list of texels, %s: %u fences for %u stores, want %u", list.name, fences,
+           stores, list.fences);
+  }
+}
+
+// 1 through a UNORM view of each texel, then through an SNORM one
+static const char views_hlsl[] = R"hlsl(
+RWTexture2D<float4> views[2] : register(u0);
+RWStructuredBuffer<uint> wrong : register(u2);
+Texture2D<uint4> source : register(t0);
+cbuffer Constants : register(b0) { uint one; }
+[numthreads(8, 8, 1)] void write(uint2 id : SV_DispatchThreadID) {
+#if SHAPE == 0
+  [loop] for (uint i = 0; i < one * 2; i++) views[i][id] = 1;
+#else
+  views[one - 1][id] = 1;
+  views[one][id] = 1;
+#endif
+}
+[numthreads(8, 8, 1)] void count(uint2 id : SV_DispatchThreadID) {
+  if (any(source[id] != 127)) InterlockedAdd(wrong[0], 1);
+}
+)hlsl";
+
+static void
+store_through_views(ID3D12Device *device, ID3D12CommandQueue *queue, Compiler &compiler) {
+  D3D12_DESCRIPTOR_RANGE ranges[] = {{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 2, 0, 0, 0},
+                                     {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 2}};
+  D3D12_ROOT_PARAMETER params[] = {{D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE},
+                                   {D3D12_ROOT_PARAMETER_TYPE_UAV},
+                                   {D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS}};
+  params[0].DescriptorTable = {2, ranges};
+  params[1].Descriptor = {2, 0};
+  params[2].Constants = {0, 0, 1};
+  auto rs = root_signature(device, {3, params});
+  ComPtr<ID3D12DescriptorHeap> heap;
+  D3D12_DESCRIPTOR_HEAP_DESC heap_desc{
+      D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 3, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE
+  };
+  ComPtr<ID3D12Resource> image;
+  D3D12_HEAP_PROPERTIES props{D3D12_HEAP_TYPE_DEFAULT};
+  D3D12_RESOURCE_DESC desc{D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, size, size, 1, 1, DXGI_FORMAT_R8G8B8A8_TYPELESS,
+                           {1, 0}, D3D12_TEXTURE_LAYOUT_UNKNOWN, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS};
+  if (!expect(rs && SUCCEEDED(device->CreateDescriptorHeap(&heap_desc, IID_PPV_ARGS(&heap))) &&
+                  SUCCEEDED(device->CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc,
+                                                            D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr,
+                                                            IID_PPV_ARGS(&image))),
+              "two views: objects are made"))
+    return;
+  auto cpu = heap->GetCPUDescriptorHandleForHeapStart();
+  const UINT step_size = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+  for (auto format : {DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_SNORM}) {
+    D3D12_UNORDERED_ACCESS_VIEW_DESC uav{format, D3D12_UAV_DIMENSION_TEXTURE2D};
+    device->CreateUnorderedAccessView(image.Get(), nullptr, &uav, cpu);
+    cpu.ptr += step_size;
+  }
+  D3D12_SHADER_RESOURCE_VIEW_DESC srv{
+      DXGI_FORMAT_R8G8B8A8_UINT, D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING
+  };
+  srv.Texture2D.MipLevels = 1;
+  device->CreateShaderResourceView(image.Get(), &srv, cpu);
+
+  for (UINT shape = 0; shape < 2; shape++) {
+    step("two views, shape %u", shape);
+    auto write = compiler.compile(views_hlsl, "write", "cs", {"SHAPE=" + std::to_string(shape)});
+    auto count = compiler.compile(views_hlsl, "count", "cs", {"SHAPE=" + std::to_string(shape)});
+    ComPtr<ID3D12PipelineState> write_pso, count_pso;
+    D3D12_COMPUTE_PIPELINE_STATE_DESC write_desc{rs.Get(), bytecode(write)}, count_desc{rs.Get(), bytecode(count)};
+    if (!expect(!write.empty() && !count.empty() &&
+                    SUCCEEDED(device->CreateComputePipelineState(&write_desc, IID_PPV_ARGS(&write_pso))) &&
+                    SUCCEEDED(device->CreateComputePipelineState(&count_desc, IID_PPV_ARGS(&count_pso))),
+                "two views: pipelines are made"))
+      return;
+    auto result = buffer(device, D3D12_HEAP_TYPE_DEFAULT, 4, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                         D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    auto readback = buffer(device, D3D12_HEAP_TYPE_READBACK, 4, D3D12_RESOURCE_STATE_COPY_DEST);
+    ComPtr<ID3D12CommandAllocator> allocator;
+    ComPtr<ID3D12GraphicsCommandList> commands;
+    if (!expect(result && readback && SUCCEEDED(forget(readback.Get())) &&
+                    SUCCEEDED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                                             IID_PPV_ARGS(&allocator))) &&
+                    SUCCEEDED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr,
+                                                        IID_PPV_ARGS(&commands))),
+                "two views: buffers are made"))
+      return;
+    ID3D12DescriptorHeap *heaps[] = {heap.Get()};
+    commands->SetDescriptorHeaps(1, heaps);
+    commands->SetComputeRootSignature(rs.Get());
+    commands->SetComputeRootDescriptorTable(0, heap->GetGPUDescriptorHandleForHeapStart());
+    commands->SetComputeRootUnorderedAccessView(1, result->GetGPUVirtualAddress());
+    commands->SetComputeRoot32BitConstant(2, 1, 0);
+    for (UINT round = 0; round < rounds; round++) {
+      commands->SetPipelineState(write_pso.Get());
+      commands->Dispatch(size / 8, size / 8, 1);
+      transition(commands.Get(), image.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+      commands->SetPipelineState(count_pso.Get());
+      commands->Dispatch(size / 8, size / 8, 1);
+      transition(commands.Get(), image.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    }
+    transition(commands.Get(), result.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    commands->CopyResource(readback.Get(), result.Get());
+    const UINT *got;
+    if (!expect(SUCCEEDED(submit(device, queue, commands.Get())) &&
+                    SUCCEEDED(readback->Map(0, nullptr, (void **)&got)),
+                "two views: the texels are counted"))
+      return;
+    expect(!got[0], "two views, shape %u: %u texels do not hold the last store", shape, got[0]);
+    readback->Unmap(0, nullptr);
+  }
+}
+
 int
 main(int argc, char **argv) {
   Compiler compiler;
@@ -116,6 +284,7 @@ main(int argc, char **argv) {
   CHECK(make_device(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)));
   if (!expect(observe_shaders(), "the converted shaders are observed"))
     return verdict();
+  convert_lists(device.Get(), compiler);
   D3D12_DESCRIPTOR_RANGE ranges[] = {{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 0},
                                      {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 1}};
   D3D12_ROOT_PARAMETER params[] = {{D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE},
@@ -135,6 +304,7 @@ main(int argc, char **argv) {
   ComPtr<ID3D12CommandQueue> queue;
   D3D12_COMMAND_QUEUE_DESC queue_desc{D3D12_COMMAND_LIST_TYPE_DIRECT};
   CHECK(device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(&queue)));
+  store_through_views(device.Get(), queue.Get(), compiler);
 
   // both values are exact in every format. R11G11B10_FLOAT and R16G16_FLOAT are not among the formats every device
   // loads from a UAV, and storing to them twice needs no load

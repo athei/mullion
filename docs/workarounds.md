@@ -32,8 +32,8 @@ Metal, so a macOS release can be checked for it without Mullion.
 A thread's stores to a texture have no order in Metal: it can keep the first of two to one texel, which Direct3D does
 not allow. On an M5 Max, macOS 27.3, plain Metal kept it in 6 to 12% of the texels, on Metal 3 and Metal 4 queues; a
 `texture.fence()` between the two keeps the second, `atomic_thread_fence(mem_flags::mem_texture)` does not. The
-converter fences a store that another can follow, except where it can tell that the other is to another texel
-([`drop_texture_fences.cpp`](../src/airconv/transforms/drop_texture_fences.cpp)).
+converter fences a store that another can follow, except where it can tell that the other is to another texel, or of the
+same value through the same view ([`drop_texture_fences.cpp`](../src/airconv/transforms/drop_texture_fences.cpp)).
 
 Vertex, hull, domain, geometry, amplification and mesh shaders become Metal vertex, object and mesh functions, and
 there a loop of fenced stores hangs the GPU: on an M5 Max, 256 invocations of a vertex shader or 255 of a domain shader

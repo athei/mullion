@@ -144,12 +144,27 @@ SameInLoop(const Value *V, const Loop &L, SmallPtrSetImpl<const Value *> &Seen) 
   return all_of(I->operands(), [&](const Use &Operand) { return SameInLoop(Operand, L, Seen); });
 }
 
+// the four components a store writes, which follow its coordinates, cube face and layer
+static const Value *
+StoredValue(const CallInst &Store) {
+  return *find_if(drop_begin(Store.args(), 2), [](const Use &Operand) { return Operand->getType()->isVectorTy(); });
+}
+
 // whether both stores are through one view, each time they run in the loop, the outermost one A is in, or null
 static bool
 SameView(const CallInst &A, const CallInst &B, const Loop *L, const DataLayout &DL) {
   const Value *View = A.getArgOperand(0);
   SmallPtrSet<const Value *, 8> Seen;
   return SamePointer(View, B.getArgOperand(0), DL) && (!L || SameInLoop(View, *L, Seen));
+}
+
+// whether both stores write one value through one view each time they run in the loop. then it does not matter which of
+// them Metal keeps. two views can have formats that make other bits of the value
+static bool
+SameValue(const CallInst &A, const CallInst &B, const Loop *L, const DataLayout &DL) {
+  const Value *Stored = StoredValue(A);
+  SmallPtrSet<const Value *, 8> Seen;
+  return Stored == StoredValue(B) && SameView(A, B, L, DL) && (!L || SameInLoop(Stored, *L, Seen));
 }
 
 // the value, for which SameInLoop is true, before an instruction after the loop. Copies holds what is there already
@@ -469,7 +484,7 @@ PlaceFences(Function &F, ArrayRef<CallInst *> Fences, FunctionAnalysisManager &A
       };
       bool Needed = any_of(Stores, [&](CallInst *Later) {
         return Follow(Later) && !DifferentSlots(Handle, Later->getArgOperand(0), DL) &&
-               !Texels.Apart(Store, Later, Outermost);
+               !SameValue(*Store, *Later, Outermost, DL) && !Texels.Apart(Store, Later, Outermost);
       });
       if (!Needed || Left)
         Dropped.push_back(Fence);
