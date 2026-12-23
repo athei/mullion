@@ -1,22 +1,30 @@
 #include "drop_texture_fences.hpp"
 #include "../nt/air_builder.hpp"
+#include "llvm/ADT/DepthFirstIterator.h"
 #include "llvm/ADT/PostOrderIterator.h"
 #include "llvm/Analysis/CFG.h"
+#include "llvm/Analysis/DomTreeUpdater.h"
 #include "llvm/Analysis/LoopInfo.h"
 #include "llvm/Analysis/ScalarEvolution.h"
 #include "llvm/Analysis/ScalarEvolutionExpressions.h"
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/IR/Constants.h"
+#include "llvm/IR/Dominators.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/PatternMatch.h"
+#include "llvm/Transforms/Utils/BasicBlockUtils.h"
+#include "llvm/Transforms/Utils/LoopUtils.h"
+#include "llvm/Transforms/Utils/SSAUpdater.h"
 #include <map>
 
 namespace llvm::air {
 
 using namespace PatternMatch;
+
+static constexpr const char *InvocationsMetadata = "mullion.invocations";
 
 static StringRef
 Callee(const CallInst &Call) {
@@ -39,6 +47,35 @@ StartsThread(const Function &F) {
         if (mdconst::dyn_extract_or_null<Function>(Entry->getOperand(0)) == &F)
           return true;
   return false;
+}
+
+// whether long loops of fenced stores hang the GPU in the module's functions
+static bool
+LimitsLoops(const Module &M) {
+  constexpr const char *Stages[] = {"air.vertex", "air.object", "air.mesh"};
+  return any_of(Stages, [&](auto *Stage) {
+    auto *Entries = M.getNamedMetadata(Stage);
+    return Entries && Entries->getNumOperands();
+  });
+}
+
+void
+MarkInvocationLoop(CondBrInst *Back) {
+  auto &Context = Back->getContext();
+  auto *Mark = MDNode::get(Context, MDString::get(Context, InvocationsMetadata));
+  auto *Id = MDNode::getDistinct(Context, {nullptr, Mark});
+  Id->replaceOperandWith(0, Id);
+  Back->setMetadata(LLVMContext::MD_loop, Id);
+}
+
+static bool
+IsMarked(const BasicBlock &Latch) {
+  auto *Id = Latch.getTerminator()->getMetadata(LLVMContext::MD_loop);
+  return Id && any_of(drop_begin(Id->operands()), [](auto &Operand) {
+           auto *Mark = dyn_cast<MDNode>(Operand);
+           return Mark && Mark->getNumOperands() && isa<MDString>(Mark->getOperand(0)) &&
+                  cast<MDString>(Mark->getOperand(0))->getString() == InvocationsMetadata;
+         });
 }
 
 // whether both are the same pointer. one loaded from the constant address space, where the root arguments and most
@@ -76,6 +113,23 @@ Follows(CallInst *A, CallInst *B, LoopInfo &LI) {
   return A == B ? LI.getLoopFor(A->getParent()) != nullptr : isPotentiallyReachable(A, B, nullptr, nullptr, &LI);
 }
 
+// the blocks a shader invocation can run after the block, which is one of them if it can run again. LLVM's query gives
+// up after 32 blocks, and tessellation adds more. Invocations is the loop MarkInvocationLoop marked, or null
+static df_iterator_default_set<BasicBlock *>
+RunAfter(BasicBlock *Block, const Loop *Invocations) {
+  df_iterator_default_set<BasicBlock *> Seen;
+  // the header starts the next invocation
+  const bool Inside = Invocations && Invocations->contains(Block);
+  if (Inside)
+    Seen.insert(Invocations->getHeader());
+  for (auto *To : successors(Block))
+    for (auto *Reached : depth_first_ext(To, Seen))
+      (void)Reached;
+  if (Inside)
+    Seen.erase(Invocations->getHeader());
+  return Seen;
+}
+
 // whether every turn of the loop has the same value: one from before the loop, from memory that does not change, or
 // computed from such. Seen holds the values that are looked at already
 static bool
@@ -98,24 +152,86 @@ SameView(const CallInst &A, const CallInst &B, const Loop *L, const DataLayout &
   return SamePointer(View, B.getArgOperand(0), DL) && (!L || SameInLoop(View, *L, Seen));
 }
 
+// the value, for which SameInLoop is true, before an instruction after the loop. Copies holds what is there already
+static Value *
+ValueAfter(
+    Value *V, const Loop &L, const DominatorTree &DT, Instruction *Before, SmallDenseMap<Value *, Value *> &Copies
+) {
+  auto *I = dyn_cast<Instruction>(V);
+  if (!I || !L.contains(I) || DT.dominates(I, Before))
+    return V;
+  if (auto *Copy = Copies.lookup(V))
+    return Copy;
+  auto *Copy = I->clone();
+  for (auto &Operand : Copy->operands())
+    Operand.set(ValueAfter(Operand, L, DT, Before, Copies));
+  Copy->insertBefore(Before->getIterator());
+  Copies[V] = Copy;
+  return Copy;
+}
+
+namespace {
+struct MovedFence {
+  CallInst *Fence;
+  Loop *Left;
+  // of the stores to the texture in the loop
+  SmallVector<BasicBlock *, 2> Stores;
+};
+} // namespace
+
+// puts the fence behind the loop. it runs only if a store in the loop did: the shader can check an index before it reads
+// the descriptor with it, and the descriptor of a texture it does not use need not be there
+static void
+FenceBehind(const MovedFence &Moved, DominatorTree &DT, LoopInfo &LI) {
+  auto &L = *Moved.Left;
+  // the block after the loop can be one that is reached without it
+  formDedicatedExitBlocks(&L, &DT, &LI, nullptr, false);
+  DomTreeUpdater Updater(DT, DomTreeUpdater::UpdateStrategy::Eager);
+  auto &Context = Moved.Fence->getContext();
+  SSAUpdater Stored;
+  Stored.Initialize(Type::getInt1Ty(Context), "stored");
+  for (auto *Before : predecessors(L.getHeader()))
+    if (!L.contains(Before))
+      Stored.AddAvailableValue(Before, ConstantInt::getFalse(Context));
+  for (auto *Block : Moved.Stores)
+    Stored.AddAvailableValue(Block, ConstantInt::getTrue(Context));
+  SmallVector<BasicBlock *, 4> Exits;
+  L.getUniqueExitBlocks(Exits);
+  for (auto *Exit : Exits) {
+    auto *Ran = Stored.GetValueInMiddleOfBlock(Exit);
+    auto *Before = &*Exit->getFirstInsertionPt();
+    if (!match(Ran, m_One()))
+      Before = SplitBlockAndInsertIfThen(Ran, Before->getIterator(), false, nullptr, &Updater, &LI);
+    SmallDenseMap<Value *, Value *> Copies;
+    auto *After = cast<CallInst>(Moved.Fence->clone());
+    After->setArgOperand(0, ValueAfter(Moved.Fence->getArgOperand(0), L, DT, Before, Copies));
+    After->insertBefore(Before->getIterator());
+  }
+}
+
 namespace {
 class Texels {
 public:
-  Texels(ScalarEvolution &SE, LoopInfo &LI, const DataLayout &DL) : SE(SE), LI(LI), DL(DL) {}
+  // Invocations is the loop MarkInvocationLoop marked, or null
+  Texels(ScalarEvolution &SE, LoopInfo &LI, const Loop *Invocations, const DataLayout &DL) :
+      SE(SE),
+      LI(LI),
+      Invocations(Invocations),
+      DL(DL) {}
 
   ~Texels() {
     for (auto *Element : Elements)
       Element->eraseFromParent();
   }
 
-  // whether B's texel is another than A's each time B runs after A. Outermost is the loop
+  // whether B's texel is another than A's each time B runs after A in the same invocation. Outermost is the loop
   // around all others A is in, or null
   bool
   Apart(CallInst *A, CallInst *B, const Loop *Outermost) {
     SmallVector<Loop *, 4> Common, Other;
-    for (auto *L = LI.getLoopFor(A->getParent()); L; L = L->getParentLoop())
+    for (auto *L = LI.getLoopFor(A->getParent()); L && L != Invocations; L = L->getParentLoop())
       (L->contains(B->getParent()) ? Common : Other).push_back(L);
-    for (auto *L = LI.getLoopFor(B->getParent()); L; L = L->getParentLoop())
+    for (auto *L = LI.getLoopFor(B->getParent()); L && L != Invocations; L = L->getParentLoop())
       if (!L->contains(A->getParent()))
         Other.push_back(L);
     if (A == B && Common.empty())
@@ -155,6 +271,7 @@ public:
 private:
   ScalarEvolution &SE;
   LoopInfo &LI;
+  const Loop *Invocations;
   const DataLayout &DL;
   std::map<std::pair<Value *, unsigned>, const SCEV *> Components;
   SmallVector<Instruction *, 8> Elements;
@@ -284,12 +401,13 @@ private:
 };
 } // namespace
 
-// the fences no store needs
-static SmallVector<CallInst *, 8>
-Needless(Function &F, ArrayRef<CallInst *> Fences, FunctionAnalysisManager &AM) {
+// removes the fences no store needs. where long loops of fences hang the GPU, one behind a loop replaces those in it.
+// true if the blocks of the function changed
+static bool
+PlaceFences(Function &F, ArrayRef<CallInst *> Fences, FunctionAnalysisManager &AM) {
+  const bool Limit = LimitsLoops(*F.getParent()), Entry = StartsThread(F);
   // what the thread stores before and after the function is not seen here
-  if (!StartsThread(F))
-    return {};
+  bool Known = Entry;
   SmallVector<CallInst *, 8> Stores;
   for (auto &I : instructions(F)) {
     auto *Call = dyn_cast<CallInst>(&I);
@@ -301,52 +419,101 @@ Needless(Function &F, ArrayRef<CallInst *> Fences, FunctionAnalysisManager &AM) 
           auto *Next = dyn_cast<CallInst>(&Inner);
           return Next && (!Next->getCalledFunction() || !Next->getCalledFunction()->isDeclaration() || IsStore(*Next));
         })))
-      return {};
+      Known = false;
     if (IsStore(*Call))
       Stores.push_back(Call);
   }
   auto &LI = AM.getResult<LoopAnalysis>(F);
+  Loop *Invocations = nullptr;
+  for (auto *L : LI) {
+    SmallVector<BasicBlock *, 2> Latches;
+    L->getLoopLatches(Latches);
+    if (any_of(Latches, [](auto *Latch) { return IsMarked(*Latch); }))
+      Invocations = L;
+  }
   // an irreducible cycle is no loop to LoopInfo
   ReversePostOrderTraversal<Function *> Order(&F);
-  if (containsIrreducibleCFG<BasicBlock *>(Order, LI))
-    return {};
+  if (!Known || containsIrreducibleCFG<BasicBlock *>(Order, LI)) {
+    // a function that is called can be called in a loop
+    for (auto *Fence : Fences)
+      if (Limit && (!Entry || RunAfter(Fence->getParent(), Invocations).count(Fence->getParent())))
+        Fence->eraseFromParent();
+    return false;
+  }
 
   auto &DL = F.getParent()->getDataLayout();
-  Texels Texels(AM.getResult<ScalarEvolutionAnalysis>(F), LI, DL);
-  SmallVector<CallInst *, 8> Found;
-  for (auto *Fence : Fences) {
-    auto *Store = dyn_cast_or_null<CallInst>(Fence->getPrevNode());
-    if (!Store || !IsStore(*Store) || Store->getArgOperand(0) != Fence->getArgOperand(0))
-      continue;
-    Loop *Outermost = nullptr;
-    for (auto *L = LI.getLoopFor(Store->getParent()); L; L = L->getParentLoop())
-      Outermost = L;
-    if (none_of(Stores, [&](CallInst *Later) {
-          return Follows(Store, Later, LI) && !DifferentSlots(Store->getArgOperand(0), Later->getArgOperand(0), DL) &&
-                 !Texels.Apart(Store, Later, Outermost);
-        }))
-      Found.push_back(Fence);
+  auto &DT = AM.getResult<DominatorTreeAnalysis>(F);
+  SmallVector<CallInst *, 8> Dropped;
+  SmallVector<MovedFence, 8> Moved;
+  {
+    Texels Texels(AM.getResult<ScalarEvolutionAnalysis>(F), LI, Invocations, DL);
+    for (auto *Fence : Fences) {
+      auto *Store = dyn_cast_or_null<CallInst>(Fence->getPrevNode());
+      auto *Handle = Fence->getArgOperand(0);
+      Loop *Outermost = nullptr;
+      for (auto *L = LI.getLoopFor(Fence->getParent()); L && L != Invocations; L = L->getParentLoop())
+        Outermost = L;
+      auto *Left = Limit ? Outermost : nullptr; // which the fence has to leave
+      if (!Store || !IsStore(*Store) || Store->getArgOperand(0) != Handle) {
+        if (Left)
+          Dropped.push_back(Fence);
+        continue;
+      }
+      auto After = Limit ? RunAfter(Store->getParent(), Invocations) : df_iterator_default_set<BasicBlock *>();
+      auto Follow = [&](CallInst *Later) {
+        if (!Limit)
+          return Follows(Store, Later, LI);
+        return !(Left && Left->contains(Later)) &&
+               (After.count(Later->getParent()) ||
+                (Store != Later && Store->getParent() == Later->getParent() && Store->comesBefore(Later)));
+      };
+      bool Needed = any_of(Stores, [&](CallInst *Later) {
+        return Follow(Later) && !DifferentSlots(Handle, Later->getArgOperand(0), DL) &&
+               !Texels.Apart(Store, Later, Outermost);
+      });
+      if (!Needed || Left)
+        Dropped.push_back(Fence);
+      SmallPtrSet<const Value *, 8> Seen;
+      if (!Needed || !Left || !SameInLoop(Handle, *Left, Seen))
+        continue;
+      auto *Same = find_if(Moved, [&](auto &Other) {
+        return Other.Left == Left && SamePointer(Other.Fence->getArgOperand(0), Handle, DL);
+      });
+      if (Same == Moved.end())
+        Same = Moved.insert(Same, {Fence, Left, {}});
+      Same->Stores.push_back(Store->getParent());
+    }
   }
-  return Found;
+
+  for (auto &Each : Moved)
+    FenceBehind(Each, DT, LI);
+  for (auto *Fence : Dropped)
+    Fence->eraseFromParent();
+  return !Moved.empty();
 }
 
 PreservedAnalyses
 DropTextureFencesPass::run(Function &F, FunctionAnalysisManager &AM) {
   auto Kind = F.getContext().getMDKindID(StoreFenceMetadata);
-  SmallVector<CallInst *, 8> Fences;
-  for (auto &I : instructions(F))
-    if (I.getMetadata(Kind))
-      Fences.push_back(cast<CallInst>(&I));
-  if (Fences.empty())
-    return PreservedAnalyses::all();
-  auto Dropped = Drop ? Needless(F, Fences, AM) : SmallVector<CallInst *, 8>{};
-  for (auto *Fence : Fences)
+  auto Marked = [&] {
+    SmallVector<CallInst *, 8> Fences;
+    for (auto &I : instructions(F))
+      if (I.getMetadata(Kind))
+        Fences.push_back(cast<CallInst>(&I));
+    return Fences;
+  };
+  auto Fences = Marked();
+  bool Changed = Drop && !Fences.empty() && PlaceFences(F, Fences, AM);
+  for (auto *Fence : Marked())
     Fence->setMetadata(Kind, nullptr);
-  for (auto *Fence : Dropped)
-    Fence->eraseFromParent();
+  for (auto &Block : F)
+    if (IsMarked(Block))
+      Block.getTerminator()->setMetadata(LLVMContext::MD_loop, nullptr);
+  if (Changed)
+    return PreservedAnalyses::none();
   PreservedAnalyses Kept;
   Kept.preserveSet<CFGAnalyses>();
-  return Kept;
+  return Fences.empty() ? PreservedAnalyses::all() : Kept;
 }
 
 } // namespace llvm::air

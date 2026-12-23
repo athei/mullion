@@ -1,0 +1,16 @@
+# a geometry shader's loop over the domain shader's corners is taken for one of the shader
+# family native
+# family native-metal3
+--- a/src/airconv/dxbc_converter_gs.cpp
++++ b/src/airconv/dxbc_converter_gs.cpp
+@@ -2257,9 +2257,7 @@
+       );
+     auto following = builder.CreateAdd(corner, one_const);
+     corner->addIncoming(following, builder.GetInsertBlock());
+-    llvm::air::MarkInvocationLoop(
+-        builder.CreateCondBr(builder.CreateICmpULT(following, builder.getInt32(vertex_per_primitive)), next_corner, assembled)
+-    );
++    builder.CreateCondBr(builder.CreateICmpULT(following, builder.getInt32(vertex_per_primitive)), next_corner, assembled);
+     builder.SetInsertPoint(assembled);
+     // an adjacency strip's triangles come assembled, as a list's
+   } else if (restarts && pShaderInternal->gs_input_primitive != D3D10_SB_PRIMITIVE_TRIANGLE_ADJ) {
