@@ -186,12 +186,14 @@ PixelShaderVaryings(const D3D12_SHADER_BYTECODE &PS) {
 
 // a target-independent rasterizer (D3D11.3 3.5.6.2): a forced sample count over one with render targets, of one sample,
 // which Metal cannot rasterize, its pipelines rasterizing their targets' count; and without targets (3.5.6.4) one this
-// GPU does not rasterize. Mullion has it for a vertex shader's triangles and points, which a pixel shader draws in solid
-// fill: the conservative hull of the pixels each touches at one raster sample, in whose pixels the shader finds the
-// forced samples covered (SM50_SHADER_PSO_PIXEL_SHADER_DATA's forced_samples)
+// GPU does not rasterize. Mullion has it for a vertex shader's triangles and points, and the triangles of a geometry
+// shader (`gs` its reflection, null for none) that fit its mesh grown, which a pixel shader draws in solid fill: the
+// conservative hull of the pixels each touches at one raster sample, or a geometry shader's triangle grown, in whose
+// pixels the shader finds the forced samples covered (SM50_SHADER_PSO_PIXEL_SHADER_DATA's forced_samples)
 static bool
 TargetIndependent(
-    WMT::Device device, const D3D12_GRAPHICS_PIPELINE_STATE_DESC *pDesc, const D3D12_SHADER_BYTECODE &MS
+    WMT::Device device, const D3D12_GRAPHICS_PIPELINE_STATE_DESC *pDesc, const D3D12_SHADER_BYTECODE &MS,
+    const MTL_GEOMETRY_SHADER_REFLECTION *gs
 ) {
   uint32_t samples = pDesc->RasterizerState.ForcedSampleCount;
   bool targets = false;
@@ -201,10 +203,12 @@ TargetIndependent(
       !targets && pDesc->DSVFormat == DXGI_FORMAT_UNKNOWN && RasterSampleCount(device, samples) < samples;
   return (targets || unrasterized) && samples > 1 && pDesc->SampleDesc.Count <= 1 &&
          pDesc->RasterizerState.ConservativeRaster == D3D12_CONSERVATIVE_RASTERIZATION_MODE_OFF &&
-         pDesc->RasterizerState.FillMode == D3D12_FILL_MODE_SOLID &&
-         pDesc->PS.pShaderBytecode && !MS.pShaderBytecode && !pDesc->GS.pShaderBytecode && !pDesc->HS.pShaderBytecode &&
-         (pDesc->PrimitiveTopologyType == D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE ||
-          pDesc->PrimitiveTopologyType == D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT);
+         pDesc->RasterizerState.FillMode == D3D12_FILL_MODE_SOLID && pDesc->PS.pShaderBytecode && !MS.pShaderBytecode &&
+         !pDesc->HS.pShaderBytecode &&
+         (gs ? gs->ConservativeFits && !pDesc->StreamOutput.NumEntries &&
+                   gs->OutputTopology == uint32_t(microsoft::D3D10_SB_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP)
+             : pDesc->PrimitiveTopologyType == D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE ||
+                   pDesc->PrimitiveTopologyType == D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT);
 }
 
 // the scalar varyings a vertex shader gives the stage after it: four for each register of its output signature that is
@@ -1619,13 +1623,9 @@ public:
         return E_INVALIDARG;
     if (pDesc->StreamOutput.NumEntries && !static_cast<MTLD3D12RootSignature *>(pDesc->pRootSignature)->StreamOutput)
       return E_INVALIDARG;
-    // D3D12_RASTERIZER_DESC, ForcedSampleCount: only 0, 1, 4, 8 and optionally 16 are valid; Metal rasterizes the
-    // sample counts its textures take
+    // D3D12_RASTERIZER_DESC, ForcedSampleCount: only 0, 1, 4, 8 and optionally 16 are valid
     if (rasterizer.ForcedSampleCount != 0 && rasterizer.ForcedSampleCount != 1 && rasterizer.ForcedSampleCount != 4 &&
         rasterizer.ForcedSampleCount != 8 && rasterizer.ForcedSampleCount != 16)
-      return E_INVALIDARG;
-    if (rasterizer.ForcedSampleCount > 1 && !TargetIndependent(device_->GetMTLDevice(), pDesc, MS) &&
-        !RasterSampleCount(device_->GetMTLDevice(), rasterizer.ForcedSampleCount))
       return E_INVALIDARG;
     if (rasterizer.ConservativeRaster != D3D12_CONSERVATIVE_RASTERIZATION_MODE_OFF) {
       D3D12_FEATURE_DATA_D3D12_OPTIONS support{};
@@ -1736,6 +1736,13 @@ public:
       return hr;
     if (pDesc->GS.pShaderBytecode && FAILED(hr = InitializeShader(device_, pDesc->GS, &shader_gs, &ref_gs)))
       return hr;
+    forced = TargetIndependent(
+        device_->GetMTLDevice(), pDesc, MS, pDesc->GS.pShaderBytecode ? &ref_gs.GeometryShader : nullptr
+    );
+    // Metal rasterizes the sample counts its textures take, and Mullion others where it rasterizes the samples itself
+    if (rasterizer.ForcedSampleCount > 1 && !forced &&
+        !RasterSampleCount(device_->GetMTLDevice(), rasterizer.ForcedSampleCount))
+      return E_INVALIDARG;
     // points and lines take no depth bias (D3D11.3 15.10): those of the last stage that makes primitives. the topology
     // type's point, line and triangle are D3D_PRIMITIVE's
     uint32_t made = pDesc->GS.pShaderBytecode ? ref_gs.OutputPrimitive
@@ -1795,9 +1802,8 @@ public:
     // conservative rasterization dilates a vertex shader's triangles in the mesh stage, which passes them on
     // (D3D12_CONSERVATIVE_RASTERIZATION_TIER_1); it does not apply to points and lines (D3D11.3 15.17)
     bool requested = pDesc->RasterizerState.ConservativeRaster == D3D12_CONSERVATIVE_RASTERIZATION_MODE_ON;
-    // a target-independent rasterizer (TargetIndependent) is the conservative hull of one raster sample, whose pixels
-    // the pixel shader tests the forced samples of (SM50_SHADER_PSO_PIXEL_SHADER_DATA's forced_samples)
-    forced = TargetIndependent(device_->GetMTLDevice(), pDesc, MS);
+    // a target-independent rasterizer (TargetIndependent) is one too, at one raster sample, in whose pixels the pixel
+    // shader tests the forced samples (SM50_SHADER_PSO_PIXEL_SHADER_DATA's forced_samples)
     conservative =
         forced || (requested && (!plain || pDesc->PrimitiveTopologyType == D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE));
     // a geometry shader's triangles are grown where it emits them, when they fit a mesh; a domain shader's
@@ -1916,7 +1922,7 @@ public:
     // none, which keeps Metal's hidden surface removal). a pixel shader that reads its inputs at each vertex needs the
     // three corners as Metal's primitive. a forced rasterizer's point is its square's hull: each of its vertices the
     // point's own
-    bool point = pDesc->PrimitiveTopologyType == D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT;
+    bool point = plain && pDesc->PrimitiveTopologyType == D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT;
     conservative_hull = (forced && point) ||
                         (conservative && pass_through && pDesc->SampleDesc.Count <= 1 &&
                          (forced || pDesc->RasterizerState.ForcedSampleCount <= 1) &&

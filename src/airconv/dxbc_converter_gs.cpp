@@ -1393,7 +1393,8 @@ convert_dxbc_geometry_shader(
 
   resource_map.mesh = mesh_ptr;
 
-  auto emit_clip_distances = [&](llvm::Value *vertex) {
+  // or a target-independent rasterizer's (forced_clip_distance), given in `forced`
+  auto emit_clip_distances = [&](llvm::Value *vertex, const std::vector<pvalue> &forced = {}) {
     for (auto x : llvm::enumerate(stream_outputs.clip_distance_scalars)) {
       if (x.value().reg >= max_output_register)
         continue;
@@ -1401,7 +1402,7 @@ convert_dxbc_geometry_shader(
           llvm::ArrayType::get(types._float4, max_output_register), resource_map.output.ptr_float4,
           {builder.getInt32(0), builder.getInt32(x.value().reg), builder.getInt32(x.value().component)}
       );
-      auto distance = builder.CreateLoad(types._float, src_ptr);
+      pvalue distance = forced.size() ? forced[x.index()] : builder.CreateLoad(types._float, src_ptr);
       if (clip_varyings)
         air.CreateSetMeshVertexData(vertex, clip_data + x.index(), distance);
       else
@@ -1748,6 +1749,21 @@ convert_dxbc_geometry_shader(
         return;
       }
       auto triangle = conservative_triangle(builder, air, types, clip, function->getArg(viewports_idx), viewport_index);
+      std::vector<pvalue> forced[3];
+      if (clip_varyings && stream_outputs.clip_distance_scalars.size()) {
+        snap_grown_points(builder, air, triangle);
+        auto uncut = conservative_uncut(builder, air, triangle);
+        for (auto &d : stream_outputs.clip_distance_scalars) {
+          std::array<pvalue, 3> distances;
+          for (uint32_t k = 0; k < 3; k++)
+            distances[k] = real(builder.CreateExtractElement(corner(k, d.reg), uint64_t(d.component)));
+          auto tolerance = clip_tolerance(builder, air, triangle, uncut, distances);
+          for (uint32_t u = 0; u < 3; u++)
+            forced[u].push_back(builder.CreateFAdd(
+                forced_clip_distance(builder, air, triangle, uncut, u, triangle.hull_points[u], distances), tolerance
+            ));
+        }
+      }
       auto primitive = builder.CreateLoad(types._int, emitted);
       builder.CreateStore(builder.CreateAdd(primitive, one_const), emitted);
       auto vertex_base = builder.CreateMul(primitive, builder.getInt32(3));
@@ -1762,7 +1778,7 @@ convert_dxbc_geometry_shader(
         MeshOutputContext gs_out_ctx{vertex, primitive};
         for (auto &h : gs_output_handlers)
           h(gs_out_ctx)(ctx);
-        emit_clip_distances(vertex);
+        emit_clip_distances(vertex, forced[u]);
         conservative_varyings(air, triangle, u, vertex, conservative_at, barycentrics);
         air.CreateSetMeshIndex(builder.CreateAdd(vertex_base, builder.getInt32(u)), vertex);
       }

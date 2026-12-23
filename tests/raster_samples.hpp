@@ -37,9 +37,9 @@ enum Pass {
   PositionDepth,
   ForcedMsaa,
   Uav,
-  // a pass without targets drawn through a geometry shader, or of quadrilateral lines: what a GPU without the forced
-  // count rasterizes in pairs, so only pixels inside the primitive under every standard pattern are compared, and a
-  // line's pixel may see one of its two triangles' coverage (halves)
+  // a pass without targets of quadrilateral lines: what a GPU without the forced count rasterizes in pairs, so only
+  // pixels inside the primitive under every standard pattern are compared, and a line's pixel may see one of its two
+  // triangles' coverage (halves)
   UavInterior,
   // a forced count's wireframe (D3D11.3 15.13): its edges' aliased lines (3.4.3), which sample no pattern, compared
   // away from the corners, where Apple's line ends leave the diamond rule (d3d11_raster's known failures)
@@ -279,6 +279,9 @@ inline std::vector<Job> forced_jobs(unsigned storage = 1) {
       for (unsigned mask : masks)
         out.push_back({i, mask, storage == 1 ? Forced : ForcedMsaa});
   for (size_t i = 0; storage == 1 && i < geometry.size(); i++)
+    if (geometry[i].shape == Triangle && !far_cornered(geometry[i]) && !wire_only(geometry[i]))
+      out.push_back({i, ~0u, Forced, true});
+  for (size_t i = 0; storage == 1 && i < geometry.size(); i++)
     if (wire_only(geometry[i]))
       out.push_back({i, ~0u, Wireframe});
     else if (geometry[i].shape == Triangle && geometry[i].mode == None && !far_cornered(geometry[i]))
@@ -286,8 +289,8 @@ inline std::vector<Job> forced_jobs(unsigned storage = 1) {
         out.push_back({i, mask, ForcedMemory});
   return out;
 }
-// a pass without targets: as forced_jobs gives it, then its triangles through a geometry shader and its quadrilateral
-// lines, which no target-independent rasterizer takes
+// a pass without targets: as forced_jobs gives it, then quadrilateral lines, which no target-independent rasterizer
+// takes
 inline std::vector<Job> uav_jobs() {
   auto out = forced_jobs();
   std::erase_if(out, [](const Job &j) { return j.pass != Forced; });
@@ -295,10 +298,8 @@ inline std::vector<Job> uav_jobs() {
     j.pass = Uav;
   auto geometry = cases();
   for (size_t i = 0; i < geometry.size(); i++)
-    if ((geometry[i].shape == Line && geometry[i].multisample) ||
-        (geometry[i].shape == Triangle && geometry[i].mode == None && !far_cornered(geometry[i]) &&
-         !wire_only(geometry[i])))
-      out.push_back({i, ~0u, UavInterior, geometry[i].shape == Triangle});
+    if (geometry[i].shape == Line && geometry[i].multisample)
+      out.push_back({i, ~0u, UavInterior});
   return out;
 }
 // the coverages a pixel of a quadrilateral line sees from one of its two triangles, split along either diagonal: of
@@ -487,6 +488,14 @@ struct Corner { float4 position : SV_Position; float clip : SV_ClipDistance0; no
 Corner vs_line(float4 position : POSITION, float4 d : DISTANCE0) {
   Corner c; c.position = position; c.clip = d.x; c.slot = uint(d.y); return c;
 }
+[maxvertexcount(3)] void gs_line(triangle Corner c[3], inout TriangleStream<Corner> stream) {
+  stream.Append(c[0]); stream.Append(c[1]); stream.Append(c[2]);
+}
+struct Corners { float4 position[3] : POSITION; float4 d[3] : DISTANCE; };
+Corners vs_point(Corners c) { return c; }
+[maxvertexcount(3)] void gs_point(point Corners c[1], inout TriangleStream<Corner> stream) {
+  for (uint i = 0; i < 3; i++) stream.Append(vs_line(c[0].position[i], c[0].d[i]));
+}
 void ps_line(Corner c, uint coverage : SV_Coverage) {
   uint2 at = uint2(c.position.xy) - uint2(LEFT, TOP);
 #ifdef VERTEX_VALUES
@@ -501,10 +510,23 @@ inline std::vector<std::string> defines() {
   return {"WIDTH=" + std::to_string(width), "HEIGHT=" + std::to_string(height), "LEFT=" + std::to_string(left),
           "TOP=" + std::to_string(top)};
 }
-// what draws the triangles: a vertex shader, or one whose pixel shader reads an input at a vertex
-// (GetAttributeAtVertex), for which the mesh stage passes on one triangle
-enum class Stage { Vertex, VertexValues };
-inline const char *name(Stage stage) { return stage == Stage::Vertex ? "vertex shader" : "vertex values"; }
+// what draws the triangles: a vertex shader, a geometry shader of them or of a point for each, or a vertex shader whose
+// pixel shader reads an input at a vertex (GetAttributeAtVertex), for which the mesh stage passes on one triangle
+enum class Stage { Vertex, Geometry, Points, VertexValues };
+inline const char *name(Stage stage) {
+  const char *names[] = {"vertex shader", "geometry shader", "geometry shader of points", "vertex values"};
+  return names[unsigned(stage)];
+}
+// Stage::Points' input layout, three Vertex a point
+template <typename Element> inline std::vector<Element> corner_elements() {
+  std::vector<Element> out;
+  for (unsigned i = 0; i < Triangle; i++) {
+    out.push_back({"POSITION", i, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, unsigned(i * sizeof(Vertex)), {}, 0});
+    out.push_back({"DISTANCE", i, DXGI_FORMAT_R32G32B32A32_FLOAT, 0,
+                   unsigned(i * sizeof(Vertex) + offsetof(Vertex, distance)), {}, 0});
+  }
+  return out;
+}
 using Place = std::array<int64_t, 2>;
 struct Line {
   std::string name;
