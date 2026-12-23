@@ -1,0 +1,12 @@
+# a target-independent rasterizer takes no geometry shader's triangles
+--- a/src/d3d12/d3d12_pipeline_graphics.cpp
++++ b/src/d3d12/d3d12_pipeline_graphics.cpp
+@@ -196,7 +196,7 @@
+                      : pDesc->PrimitiveTopologyType == D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+   bool takes = gs ? triangle && gs->ConservativeFits && !pDesc->StreamOutput.NumEntries
+                   : triangle || pDesc->PrimitiveTopologyType == D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT;
+-  if (!takes || samples <= 1 || pDesc->SampleDesc.Count > 1 ||
++  if (!takes || gs || samples <= 1 || pDesc->SampleDesc.Count > 1 ||
+       pDesc->RasterizerState.ConservativeRaster != D3D12_CONSERVATIVE_RASTERIZATION_MODE_OFF ||
+       pDesc->RasterizerState.FillMode != D3D12_FILL_MODE_SOLID || !pDesc->PS.pShaderBytecode || MS.pShaderBytecode ||
+       pDesc->HS.pShaderBytecode)
