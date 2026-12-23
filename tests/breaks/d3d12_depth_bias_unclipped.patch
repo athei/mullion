@@ -1,0 +1,13 @@
+# D24's constant bias with depth clip off is added to z, not to z / w
+diff --git a/src/airconv/nt/air_builder.cpp b/src/airconv/nt/air_builder.cpp
+--- a/src/airconv/nt/air_builder.cpp
++++ b/src/airconv/nt/air_builder.cpp
+@@ -1700,7 +1700,7 @@
+   Pos = builder.CreateInsertElement(Pos, remap(1, SM50_RASTER_SCALE_TRANSFORM, SM50_RASTER_SCALE_TRANSFORM + 2), 1ull);
+   if (Has(SM50_SHADER_FLAG_DEPTH_SHIFT)) {
+     auto Shift = builder.CreateLoad(f32, builder.CreateConstGEP1_32(f32, RasterScale, SM50_RASTER_SCALE_DEPTH_SHIFT));
+-    auto Z = builder.CreateFAdd(builder.CreateExtractElement(Pos, 2ull), builder.CreateFMul(W, Shift));
++    auto Z = builder.CreateFAdd(builder.CreateExtractElement(Pos, 2ull), Shift);
+     Pos = builder.CreateInsertElement(Pos, Z, 2ull);
+   }
+   return Pos;

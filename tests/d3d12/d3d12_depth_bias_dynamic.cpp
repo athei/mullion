@@ -33,7 +33,7 @@ constexpr UINT dynamic_depth_bias = 4;
 static const char hlsl[] = R"hlsl(
 float4 vs(uint id : SV_VertexID) : SV_Position {
   float2 uv = float2((id << 1) & 2, id & 2);
-  return float4(uv * float2(2, -2) + float2(-1, 1), 0.5, 1);
+  return float4(uv * float2(2, -2) + float2(-1, 1), Z, 1);
 }
 )hlsl";
 
@@ -44,8 +44,8 @@ main(int argc, char **argv) {
     printf("skipped: dxcompiler.dll not found\n");
     return 77;
   }
-  auto vs = compiler.compile(hlsl, "vs", "vs");
-  if (vs.empty()) {
+  auto vs = compiler.compile(hlsl, "vs", "vs", {"Z=0.5"}), quarter_vs = compiler.compile(hlsl, "vs", "vs", {"Z=0.25"});
+  if (vs.empty() || quarter_vs.empty()) {
     printf("failed: HLSL did not compile\n");
     return 1;
   }
@@ -163,10 +163,11 @@ main(int argc, char **argv) {
 
   // D24 takes a list's bias in its own unit, 1 / (2^24 - 1). an infinite one clamps to the viewport's depth range, and
   // z + NaN is NaN, which 15.6's min and max (3.1: the number where one is NaN) take to MinDepth, and a clamp's min
-  // (15.10) to the clamp. the same with depth clip off, where at z = 0.5 the unit is the same
+  // (15.10) to the clamp. the same with depth clip off. the draws are at z = 0.25, where a float format's unit is half
+  // of D24's
   {
     const DXGI_FORMAT d24 = DXGI_FORMAT_D24_UNORM_S8_UINT;
-    D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{rs.Get(), bytecode(vs)};
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{rs.Get(), bytecode(quarter_vs)};
     desc.SampleMask = ~0u;
     desc.RasterizerState = {D3D12_FILL_MODE_SOLID, D3D12_CULL_MODE_NONE};
     desc.DepthStencilState.DepthEnable = TRUE;
@@ -188,12 +189,12 @@ main(int argc, char **argv) {
       double want;
       const char *what;
     } biases[] = {
-        {256, 0, 0.5 * max + 256, "a bias of 256"},
+        {256, 0, 0.25 * max + 256, "a bias of 256"},
         {INFINITY, 0, max, "an infinite bias"},
         {-INFINITY, 0, 0, "a negative infinite bias"},
         {NAN, 0, 0, "a NaN bias"},
-        {NAN, 0.25f, 0.75 * max, "a NaN bias clamped at 0.25"},
-        {NAN, -0.25f, 0.25 * max, "a NaN bias clamped at -0.25"},
+        {NAN, 0.25f, 0.5 * max, "a NaN bias clamped at 0.25"},
+        {NAN, -0.125f, 0.125 * max, "a NaN bias clamped at -0.125"},
     };
     const UINT per_pipeline = std::size(biases) * pair, columns = std::size(pipelines) * per_pipeline;
     D3D12_RESOURCE_DESC d24_desc = depth_desc;

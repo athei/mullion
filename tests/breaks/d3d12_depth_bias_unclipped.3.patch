@@ -1,0 +1,14 @@
+# D24's constant bias with depth clip off keeps the scale of the viewports before
+diff --git a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -1401,8 +1401,7 @@
+     // again, before the pass is asked for room. the depth target's format, which sets the bias's unit, changes only with
+     // a new pass
+     if (dirty_state_.test(DirtyState::GraphicsPipelineState) || !allocator_->encoder_current ||
+-        allocator_->encoder_current->type != EncoderType::Render ||
+-        (pso_graphics_->depth_shift && dirty_state_.test(DirtyState::Viewport))) {
++        allocator_->encoder_current->type != EncoderType::Render) {
+       auto [bias, clamp, slope] = depth_bias_.value_or(std::array{
+           pso_graphics_->depth_bias, pso_graphics_->depth_bias_clamp, pso_graphics_->scole_scale
+       });

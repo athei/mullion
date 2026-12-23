@@ -1409,17 +1409,24 @@ public:
       image_copied = true;
     }
     // the depth bias Metal is given, of RSSetDepthBias or the pipeline. D24's constant with depth clip on moves the
-    // viewports' depth range (ToMetalDepthBias), so a change of it sets them again, before the pass is asked for
-    // room. the depth target's format, which sets the bias's unit, changes only with a new pass
+    // viewports' depth range (ToMetalDepthBias), and with depth clip off is scaled by it, so a change of it sets them
+    // again, before the pass is asked for room. the depth target's format, which sets the bias's unit, changes only with
+    // a new pass
     if (dirty_state_.test(DirtyState::GraphicsPipelineState) || !allocator_->encoder_current ||
-        allocator_->encoder_current->type != EncoderType::Render) {
+        allocator_->encoder_current->type != EncoderType::Render ||
+        (pso_graphics_->depth_shift && dirty_state_.test(DirtyState::Viewport))) {
       auto [bias, clamp, slope] = depth_bias_.value_or(std::array{
           pso_graphics_->depth_bias, pso_graphics_->depth_bias_clamp, pso_graphics_->scole_scale
       });
       auto metal = ToMetalDepthBias(bias, slope, clamp, DepthBiasFormatOf(dsv.DepthFormat), !pso_graphics_->unbiased,
-                                    pso_graphics_->MetalDepthClipMode() == WMTDepthClipModeClamp);
-      if (std::exchange(metal_depth_bias_, metal).offset != metal.offset)
+                                    pso_graphics_->MetalDepthClipMode() == WMTDepthClipModeClamp,
+                                    pso_graphics_->depth_shift ? CommonDepthRange(viewports, num_viewports) : 0);
+      auto last = std::exchange(metal_depth_bias_, metal);
+      if (last.offset != metal.offset || last.shift != metal.shift)
         dirty_state_.set(DirtyState::Viewport);
+      // viewports whose ranges differ, or no longer do, change what Metal is given
+      if (last != metal)
+        dirty_state_.set(DirtyState::GraphicsPipelineState);
     }
     // a draw whose rectangles or visibility slot the pass has no room for starts the next pass
     const UINT count = D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
@@ -1633,7 +1640,7 @@ public:
       // the planes the pipeline has: a pass may have more (SetPipelineState)
       bind_dsso();
 
-      auto [depth_bias, scole_scale, depth_bias_clamp, offset] = metal_depth_bias_;
+      auto [depth_bias, scole_scale, depth_bias_clamp, offset, shift] = metal_depth_bias_;
       PassRasterizerState rs{
           pso_graphics_->cull_mode,
           pso_graphics_->MetalDepthClipMode(),
@@ -1795,6 +1802,7 @@ public:
       scale_f[SM50_RASTER_SCALE_TRANSFORM] = scale_y;
       scale_f[SM50_RASTER_SCALE_TRANSFORM + 1] = bias_x;
       scale_f[SM50_RASTER_SCALE_TRANSFORM + 2] = bias_y;
+      scale_f[SM50_RASTER_SCALE_DEPTH_SHIFT] = metal_depth_bias_.shift;
       EncodeBuffer(WMTRenderCommandSetVertexBuffer, scale_offset, SM50_BINDING_INDEX_RASTER_SCALE);
       EncodeBuffer(WMTRenderCommandSetMeshBuffer, scale_offset, SM50_BINDING_INDEX_RASTER_SCALE);
       raster_scale_ = allocator_->gpu_heap_buffer_address_ + scale_offset;
@@ -6817,7 +6825,7 @@ public:
           auto [part, offset] = allocator_->AllocateGPUHeap(SM50_RASTER_SCALE_WORDS * sizeof(uint32_t), alignof(uint32_t));
           if (!part)
             return;
-          std::copy_n(raster_scale_words_, SM50_RASTER_SCALE_MESH_ORIGIN, (uint32_t *)part);
+          std::copy_n(raster_scale_words_, SM50_RASTER_SCALE_WORDS, (uint32_t *)part);
           auto origin = (uint32_t *)part + SM50_RASTER_SCALE_MESH_ORIGIN;
           origin[0] = i, origin[1] = j, origin[2] = k;
           EncodeBuffer(WMTRenderCommandSetMeshBuffer, offset, SM50_BINDING_INDEX_RASTER_SCALE);

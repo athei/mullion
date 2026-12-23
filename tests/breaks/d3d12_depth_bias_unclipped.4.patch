@@ -1,0 +1,13 @@
+# a mesh stage behind an object stage, as triangle strips keep one, drops D24's constant bias with depth clip off
+diff --git a/src/airconv/dxbc_converter_gs.cpp b/src/airconv/dxbc_converter_gs.cpp
+--- a/src/airconv/dxbc_converter_gs.cpp
++++ b/src/airconv/dxbc_converter_gs.cpp
+@@ -2493,7 +2493,7 @@
+   SM50_SHADER_COMMON_DATA *sm50_common = nullptr;
+   if (args_get_data<SM50_SHADER_COMMON, SM50_SHADER_COMMON_DATA>(pArgs, &sm50_common)) {
+     metal_version = sm50_common->metal_version;
+-    shader_flags = SM50_SHADER_FLAG(sm50_common->flags & SM50_SHADER_FLAG_DEPTH_SHIFT);
++    shader_flags = SM50_SHADER_FLAG(0);
+   }
+ 
+   air::AirType types(context);

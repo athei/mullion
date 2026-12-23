@@ -1634,6 +1634,11 @@ AIRBuilder::SanitizePosition(llvm::Value *Pos) {
   };
   Pos = builder.CreateInsertElement(Pos, remap(0, 0, SM50_RASTER_SCALE_TRANSFORM + 1), 0ull);
   Pos = builder.CreateInsertElement(Pos, remap(1, SM50_RASTER_SCALE_TRANSFORM, SM50_RASTER_SCALE_TRANSFORM + 2), 1ull);
+  if (Has(SM50_SHADER_FLAG_DEPTH_SHIFT)) {
+    auto Shift = builder.CreateLoad(f32, builder.CreateConstGEP1_32(f32, RasterScale, SM50_RASTER_SCALE_DEPTH_SHIFT));
+    auto Z = builder.CreateFAdd(builder.CreateExtractElement(Pos, 2ull), builder.CreateFMul(W, Shift));
+    Pos = builder.CreateInsertElement(Pos, Z, 2ull);
+  }
   return Pos;
 }
 

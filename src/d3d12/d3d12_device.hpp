@@ -841,6 +841,9 @@ public:
   // depth_bias); and the unit DepthBias counts in DSVFormat (DepthBiasUnit)
   bool biased_triangles = false;
   float depth_bias_unit = 0;
+  // triangles whose stage before the rasterizer adds D24's constant depth bias, with depth clip off
+  // (SM50_SHADER_FLAG_DEPTH_SHIFT)
+  bool depth_shift = false;
   // the description's depth bias, which the mesh stage of either adds: DepthBias, DepthBiasClamp, SlopeScaledDepthBias
   float bias_units = 0, bias_clamp = 0, bias_slope = 0;
   // a target-independent rasterizer's, conservative at one raster sample (d3d12_pipeline_graphics.cpp's

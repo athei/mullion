@@ -3,7 +3,7 @@
 +++ b/src/airconv/dxbc_converter_gs.cpp
 @@ -2509,7 +2509,7 @@
    llvm::raw_null_ostream nulldbg{};
-   llvm::air::AIRBuilder air({}, builder, nulldbg);
+   llvm::air::AIRBuilder air(shader_flags, builder, nulldbg);
    air.RasterScale = function->getArg(raster_scale);
 -  LoadViewInstance(air, function, view_idx, true);
 +  LoadViewInstance(air, function, view_idx, false);

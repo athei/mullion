@@ -8,11 +8,13 @@
 #include "mullion_format.hpp"
 #include "mullion_texture.hpp"
 #include "rc/util_rc_ptr.hpp"
+#include "log/log.hpp"
 #include "util_env.hpp"
 #include <array>
 #include <bit>
 #include <cfloat>
 #include <cmath>
+#include <mutex>
 #include <span>
 #include <unordered_map>
 
@@ -199,16 +201,20 @@ ClearDepthValue(DXGI_FORMAT format, float depth) {
 }
 
 // what Metal is given for a depth bias. `offset` is added to the viewports' depth range: D24's constant bias with depth
-// clip on, which Metal places exactly as float32(z + DepthBias * r) since it takes the range in double
+// clip on, which Metal places exactly as float32(z + DepthBias * r) since it takes the range in double. `shift` is that
+// constant with depth clip off, as the stage before the rasterizer adds it to z / w (SM50_SHADER_FLAG_DEPTH_SHIFT)
 struct MetalDepthBias {
-  float bias = 0, slope = 0, clamp = 0, offset = 0;
+  float bias = 0, slope = 0, clamp = 0, offset = 0, shift = 0;
   bool operator==(const MetalDepthBias &) const = default;
 };
 
 // `biased` is false where points or lines rasterize, which take no depth bias (15.10); Metal biases only triangles.
-// `clamped` where Metal clamps depth to the viewports' range rather than clipping it (depth clip off)
+// `clamped` where Metal clamps depth to the viewports' range rather than clipping it (depth clip off), and `range` that
+// range where the stage before the rasterizer shifts depth then (CommonDepthRange), 0 where it does not
 inline MetalDepthBias
-ToMetalDepthBias(float bias, float slope, float clamp, DepthBiasFormat format, bool biased, bool clamped) {
+ToMetalDepthBias(
+    float bias, float slope, float clamp, DepthBiasFormat format, bool biased, bool clamped, float range = 0
+) {
   if (!biased)
     return {};
   // D3D12's constant is a float. a NaN one makes the bias NaN whatever the slope, which a clamp replaces (3.1's min)
@@ -241,11 +247,18 @@ ToMetalDepthBias(float bias, float slope, float clamp, DepthBiasFormat format, b
   }
   case DepthBiasFormat::Unorm24: {
     // in clamp mode Metal clamps to the depth range the offset moved and not to [0, 1]: a range of [128, 129] stores
-    // 128 (probes/vprange.swift, lanes/2026-11-30-depth), as it clamps a written depth to it. such a pipeline takes the
-    // constant as a float format does, whose unit follows the primitive's largest depth: D24's in [0.5, 1), half of it
-    // at 0.25, twice at 1, and none at 0. in clip mode a written depth stays where it is (logs/written.log)
-    if (clamped)
+    // 128 (probes/vprange.swift, lanes/2026-11-30-depth), as it clamps a written depth to it. such a pipeline shifts the
+    // position instead, before Metal's clamp and by as much of the range. one that cannot (a conservative rasterizer's,
+    // or viewports whose ranges differ) takes the constant as a float format does, whose unit follows the primitive's
+    // largest depth: D24's in [0.5, 1), half of it at 0.25, twice at 1, and none at 0. in clip mode a written depth
+    // stays where it is (logs/written.log)
+    if (clamped && !range)
       return {bias, slope, none(clamp)};
+    auto placed = [&](float slope, float clamp, float offset) -> MetalDepthBias {
+      if (clamped)
+        return {0, slope, clamp, 0, offset / range};
+      return {0, slope, clamp, offset};
+    };
     // r: "the minimum representable value > 0 in the depth buffer format, converted to float32", the product in
     // float32 (15.10). the clamp applies to constant and slope together: min(c, br + sm) = br + min(c - br, sm)
     const float r = 1.0f / float(kD24UnormMax);
@@ -253,18 +266,41 @@ ToMetalDepthBias(float bias, float slope, float clamp, DepthBiasFormat format, b
     if (clamp > 0 || clamp < 0) {
       float rest = clamp - offset;
       if (clamp > 0 ? rest > 0 : rest < 0)
-        return {0, slope, rest, offset};
+        return placed(slope, rest, offset);
       // the constant alone passes the clamp: a slope that only adds to it in the clamp's direction (or NaN, which the
       // clamp takes) leaves the clamp itself. one against it would need min(rest, sm) with rest past zero, which
       // Metal's clamp has no form for
       if (!(clamp > 0 ? slope < 0 : slope > 0))
-        return {0, 0, 0, clamp};
-      return {0, slope, 0, offset};
+        return placed(0, 0, clamp);
+      return placed(slope, 0, offset);
     }
-    return {0, slope, none(0), offset};
+    return placed(slope, none(0), offset);
   }
   }
   return {};
+}
+
+// the depth range, MaxDepth less MinDepth, of the viewports something is drawn through; 1, that of Metal's own, with none
+// set. the stage before the rasterizer has one shift for all of them, so ranges that differ give 0, and D24's constant
+// bias with depth clip off keeps the float unit there
+template <typename Viewport>
+inline float
+CommonDepthRange(const Viewport *viewports, size_t count) {
+  const Viewport *common = nullptr;
+  for (size_t i = 0; i < count; i++) {
+    auto &v = viewports[i];
+    if (!v.Width || !v.Height)
+      continue;
+    if (common && v.MaxDepth - v.MinDepth != common->MaxDepth - common->MinDepth) {
+      static std::once_flag warned;
+      std::call_once(warned, [] {
+        WARN("a D24 depth bias with depth clip off through viewports of different depth ranges counts in float units");
+      });
+      return 0;
+    }
+    common = &v;
+  }
+  return common ? common->MaxDepth - common->MinDepth : 1;
 }
 
 // what a line drawn as triangles keeps of the rasterizer state, which those of SM50_SHADER_PSO_GEOMETRY_SHADER_DATA's

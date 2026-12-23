@@ -43,7 +43,8 @@ enum SM50_BINDING_INDEX: uint32_t {
   /* what the stage before the rasterizer multiplies a position's x and y by (float), the inverse of the factor
      Metal's viewports are larger by than the application's; then the width and height of each of the
      SM50_VIEWPORTS viewports, as the application gave them; then, at SM50_RASTER_SCALE_MESH_ORIGIN, the first group
-     (uint3) of a D3D12 mesh shader without an amplification shader, not zero where DispatchMesh runs in parts */
+     (uint3) of a D3D12 mesh shader without an amplification shader, not zero where DispatchMesh runs in parts; then, at
+     SM50_RASTER_SCALE_DEPTH_SHIFT, what a stage with SM50_SHADER_FLAG_DEPTH_SHIFT adds to z / w (float) */
   SM50_BINDING_INDEX_RASTER_SCALE = SM50_BINDING_INDEX_DEPTH_RANGES + 1,
   /* the depth bounds test of a GPU without one, a pixel shader's (SM50_SHADER_PSO_PIXEL_SHADER_DATA's depth_bounds):
      whether the draw has it and the row pitch of the samples that pass it, two uints, then those samples, a byte for
@@ -71,7 +72,8 @@ enum SM50_BINDING_INDEX: uint32_t {
 /* the word of SM50_BINDING_INDEX_RASTER_SCALE's buffer where scale_y, bias_x, bias_y start, then the mesh group origin */
 #define SM50_RASTER_SCALE_TRANSFORM (1 + 2 * SM50_VIEWPORTS)
 #define SM50_RASTER_SCALE_MESH_ORIGIN (SM50_RASTER_SCALE_TRANSFORM + 3)
-#define SM50_RASTER_SCALE_WORDS (SM50_RASTER_SCALE_MESH_ORIGIN + 3)
+#define SM50_RASTER_SCALE_DEPTH_SHIFT (SM50_RASTER_SCALE_MESH_ORIGIN + 3)
+#define SM50_RASTER_SCALE_WORDS (SM50_RASTER_SCALE_DEPTH_SHIFT + 1)
 
 /* the bytes before the lock table of 64-bit atomics, which every root signature's arguments name, are the header of
  * an acceleration structure of nothing: what a null structure is to a ray query */
@@ -644,6 +646,9 @@ enum SM50_SHADER_FLAG {
      0 is never loaded (AGXMetalG14G, XPC_ERROR_CONNECTION_INTERRUPTED; before Apple9): geometry and mesh stages load
      it once */
   SM50_SHADER_FLAG_TOUCH_INDIRECT_BUFFERS = 1 << 14,
+  /* the stage before the rasterizer adds w times the word at SM50_RASTER_SCALE_DEPTH_SHIFT to z: D24's constant depth
+     bias with depth clip off (ToMetalDepthBias) */
+  SM50_SHADER_FLAG_DEPTH_SHIFT = 1 << 15,
 };
 
 /* what a view instanced draw binds at SM50_BINDING_INDEX_VIEW_INSTANCE for each of its views */
