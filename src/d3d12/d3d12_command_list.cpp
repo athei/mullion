@@ -3787,7 +3787,7 @@ public:
 
   void STDMETHODCALLTYPE
   SetPipelineState(ID3D12PipelineState *pPSO) {
-    if (Bundled() && Record([pso = Com<ID3D12PipelineState>(pPSO)](auto *l) { l->SetPipelineState(pso.ptr()); }))
+    if (Bundled() && Record([pso = Com<MTLD3D12PipelineState, false>(static_cast<MTLD3D12PipelineState *>(pPSO))](auto *l) { l->SetPipelineState(pso.ptr()); }))
       return;
     if (pPSO != pso_generic_.ptr())
       FinishConstantRun();
@@ -4099,7 +4099,7 @@ public:
 
   void STDMETHODCALLTYPE
   SetComputeRootSignature(ID3D12RootSignature *pRootSignature) {
-    if (Bundled() && Record([rs = Com<ID3D12RootSignature>(pRootSignature)](auto *l) { l->SetComputeRootSignature(rs.ptr()); }))
+    if (Bundled() && Record([rs = Com<MTLD3D12RootSignature, false>(static_cast<MTLD3D12RootSignature *>(pRootSignature))](auto *l) { l->SetComputeRootSignature(rs.ptr()); }))
       return;
     if (rootsig_compute_.ptr() == pRootSignature)
       return;
@@ -4117,7 +4117,7 @@ public:
 
   void STDMETHODCALLTYPE
   SetGraphicsRootSignature(ID3D12RootSignature *pRootSignature) {
-    if (Bundled() && Record([rs = Com<ID3D12RootSignature>(pRootSignature)](auto *l) { l->SetGraphicsRootSignature(rs.ptr()); }))
+    if (Bundled() && Record([rs = Com<MTLD3D12RootSignature, false>(static_cast<MTLD3D12RootSignature *>(pRootSignature))](auto *l) { l->SetGraphicsRootSignature(rs.ptr()); }))
       return;
     if (rootsig_graphics_.ptr() == pRootSignature)
       return;
