@@ -5,7 +5,7 @@
        targets.address[b] = so_views_[b].BufferLocation;
        targets.size[b] = so_views_[b].SizeInBytes;
        targets.filled[b] = so_views_[b].BufferFilledSizeLocation;
--      targets.statistics[b] = so_statistics_[b];
+-      targets.statistics[b] = stream_queries_[b].empty() ? 0 : stream_queries_[b].back().address();
 +      targets.statistics[b] = 0;
      }
      return targets;

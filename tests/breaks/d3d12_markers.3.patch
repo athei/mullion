@@ -3,7 +3,7 @@
 +++ b/src/d3d12/d3d12_command_list.cpp
 @@ -1032,7 +1032,6 @@
          (!active_queries_.empty() || !active_statistics_.empty() ||
-          std::ranges::any_of(so_statistics_, std::identity{})))
+          std::ranges::any_of(stream_queries_, [](auto &running) { return !running.empty(); })))
        recording_error_ = E_INVALIDARG;
 -    WriteMarkers();
      SumQueries();
