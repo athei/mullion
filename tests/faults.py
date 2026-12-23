@@ -4,10 +4,12 @@
 a fault is tests/breaks/<test>[.<n>].patch: a change to the source that the test must notice. its `# family <f>` lines
 name the families it runs as, the GPU's own when it has none; a `# validate` line runs it, faulted and not, under
 Metal's validation, for a fault that only Metal's own checks see (an access past a buffer's end gives back what was
-written there). the source is copied beside the first build, the patch
-applied, and built with that build's options; run.py then runs the test, every front end of it, on that build. a fault
-is caught when the test then gives an answer it does not give on the first build, unfaulted: an answer it had before
-is not the fault's. a test that stops early without the fault cannot tell a fault from what it stopped at.
+written there), and a `# validate-api` line under its API validation alone, for one that needs no shader validation:
+a test that stops in shader validation without the fault can still tell such a fault. the source is copied beside the
+first build, the patch applied, and built with that build's options; run.py then runs the test, every front end of it,
+on that build. a fault is caught when the test then gives an answer it does not give on the first build, unfaulted: an
+answer it had before is not the fault's. a test that stops early without the fault cannot tell a fault from what it
+stopped at.
 
   faults.py --build <library build> --build <tests build> --wine <wine> [--prefix <prefix>] <test or patch> ...
 """
@@ -61,19 +63,21 @@ def main(argv=None):
     declared = {t["name"] for build in args.build for path in [build / "meson-info" / "intro-tests.json"] if path.exists()
                 for t in json.loads(path.read_text())}
     common = [*[a for b in args.build[1:] for a in ("--build", b)], "--wine", args.wine,
-              *(["--prefix", args.prefix] if args.prefix else []), *(["--validate"] if args.validate else []),
+              *(["--prefix", args.prefix] if args.prefix else []),
               *(["--compilers", args.compilers] if args.compilers else [])]
     # what the unfaulted build answers, once per test and families in each run, as the source may have changed since
     answers = library.with_name(library.name + "-fault-answers")
     shutil.rmtree(answers, ignore_errors=True)
     answers.mkdir()
+    asked = "validate" if args.validate else "validate-api" if args.validate_api else ""
     missed = 0
     for patch in patches(args.faults):
         test = re.sub(r"(\.\d+)?\.patch$", "", patch.name)
         families = ",".join(re.findall(r"^# family (\S+)", patch.read_text(), re.M) or ["native"])
-        validate = ["--validate"] if re.search(r"^# validate$", patch.read_text(), re.M) and not args.validate else []
+        mode = (re.findall(r"^# (validate(?:-api)?)$", patch.read_text(), re.M) or [asked])[0]
+        validate = [f"--{mode}"] if mode else []
         names = sorted(declared & {test, test + "_dxil", test + "_dxbc"})
-        before = answers / f"{test}-{families}{'-validated' if validate else ''}.txt"
+        before = answers / f"{test}-{families}{'-' + mode if mode else ''}.txt"
         # by content, not times: a file the last fault changed comes back newer than its objects, so it is rebuilt
         # the tree's build directories are left out: a fault's copy needs only the source, and the copy itself is one
         # of them when it is made in the tree (copying it into itself, and Wine's files a test may still be writing)
