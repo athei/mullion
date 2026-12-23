@@ -67,6 +67,27 @@ EventListener::setEventOnValue(WMT::SharedEvent shared, HANDLE event, uint64_t v
 
 #ifdef _WIN32
 
+void
+Watcher::Look(PTP_WAIT wait) {
+  // set again first: a notification that comes while the fences are looked at has them looked at again
+  SetThreadpoolWait(wait, reached, nullptr);
+  std::vector<std::shared_ptr<FenceCompletion>> live;
+  {
+    std::lock_guard<mullion::mutex> lock(mutex_);
+    // a fence that is gone leaves the list
+    for (auto it = watched_.begin(); it != watched_.end();) {
+      if (auto completion = it->second.lock()) {
+        live.push_back(std::move(completion));
+        ++it;
+      } else {
+        it = watched_.erase(it);
+      }
+    }
+  }
+  for (auto &completion : live)
+    completion->Look();
+}
+
 void makeUniqueName(char (&out)[54]);
 
 // a shared fence travels as an ordinary handle on any Wine: a file mapping whose contents name its event's mach port,

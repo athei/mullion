@@ -1,8 +1,7 @@
 # a fence's reached check overflows at UINT64_MAX, so a wait for it is never delivered
-diff --git a/src/d3d12/d3d12_device.hpp b/src/d3d12/d3d12_device.hpp
-index 8424be0d..93b02cde 100644
---- a/src/d3d12/d3d12_device.hpp
-+++ b/src/d3d12/d3d12_device.hpp
+diff --git a/src/mullion/mullion_fence.hpp b/src/mullion/mullion_fence.hpp
+--- a/src/mullion/mullion_fence.hpp
++++ b/src/mullion/mullion_fence.hpp
 @@ -389,7 +389,7 @@ struct Reached {
      terminal_ = terminal;
      value = reached;
