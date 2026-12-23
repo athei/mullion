@@ -9,6 +9,9 @@
  * and a fence waits for the store before it: on an M5 Max, a pass of 16 stores a thread took 26.7 ms with a fence after
  * each and 1.4 ms without.
  *
+ * Two stores of one value through one view need none either: a loop that clears a list of texels, which can name one
+ * twice, has no fence.
+ *
  * In a vertex, object or mesh function a long loop of fenced stores hangs the GPU (docs/workarounds.md). There one
  * fence behind the outermost loop takes the place of those in it. It keeps the order of a store in the loop and one
  * after it. Two stores to a texel within one loop keep none.

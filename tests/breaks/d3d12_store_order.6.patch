@@ -1,0 +1,14 @@
+# one value through two views is taken for one store
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -162,7 +162,7 @@
+ SameValue(const CallInst &A, const CallInst &B, const Loop *L, const DataLayout &DL) {
+   const Value *Stored = StoredValue(A);
+   SmallPtrSet<const Value *, 8> Seen;
+-  return Stored == StoredValue(B) && SameView(A, B, L, DL) && (!L || SameInLoop(Stored, *L, Seen));
++  return Stored == StoredValue(B) && (!L || SameInLoop(Stored, *L, Seen));
+ }
+ 
+ // the value, for which SameInLoop is true, before an instruction after the loop. Copies holds what is there already
