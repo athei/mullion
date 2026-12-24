@@ -133,7 +133,7 @@ static int child(const char *directory, ComPtr<ID3DBlob> vs_code, const ComPtr<I
   ms_desc.BindFlags = 0;
   ms_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
   CHECK(device->CreateTexture2D(&ms_desc, nullptr, &color_staging));
-  auto bridge = LoadLibraryA("winemetal.dll");
+  auto bridge = LoadLibraryA("mullionmetal.dll");
   auto devices = (UINT64 (*)())GetProcAddress(bridge, "WMTCopyAllDevices");
   auto object = (UINT64 (*)(UINT64, UINT64))GetProcAddress(bridge, "NSArray_object");
   auto make = (UINT64 (*)(UINT64, UINT, bool))GetProcAddress(bridge, "MTLCounterSampleBuffer_newTimestampBuffer");
@@ -261,7 +261,7 @@ static int child(const char *directory, ComPtr<ID3DBlob> vs_code, const ComPtr<I
     step("two draws in one render pass, then Flush1 on the submitted work");
     ComPtr<ID3D11DeviceContext3> flush;
     CHECK(context.As(&flush));
-    auto library = GetModuleHandleA("winemetal.dll");
+    auto library = GetModuleHandleA("mullionmetal.dll");
     auto enable = (decltype(&WMTDiagTimeCalls))GetProcAddress(library, "WMTDiagTimeCalls");
     auto take = (decltype(&WMTDiagTakeCalls))GetProcAddress(library, "WMTDiagTakeCalls");
     if (!expect(enable && take, "bridge call counters unavailable"))

@@ -144,7 +144,7 @@ main(int argc, char **argv) {
   original_encode4 = reinterpret_cast<decltype(original_encode4)>(*import4);
   *import4 = reinterpret_cast<ULONG_PTR>(observe_encode4);
 
-  auto metal = GetModuleHandleA("winemetal.dll");
+  auto metal = GetModuleHandleA("mullionmetal.dll");
   auto all = reinterpret_cast<decltype(&WMTCopyAllDevices)>(GetProcAddress(metal, "WMTCopyAllDevices"));
   auto count_devices = reinterpret_cast<decltype(&NSArray_count)>(GetProcAddress(metal, "NSArray_count"));
   auto at = reinterpret_cast<decltype(&NSArray_object)>(GetProcAddress(metal, "NSArray_object"));

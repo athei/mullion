@@ -629,7 +629,7 @@ main(int argc, char **argv) {
   // MetalFX read them at the output resolution where it reads them so (macOS 27), and they were brought to the
   // input's elsewhere and when asked to be
   step("who reads motion vectors at the output resolution");
-  auto bridge = LoadLibraryA("winemetal.dll");
+  auto bridge = LoadLibraryA("mullionmetal.dll");
   auto all_devices = reinterpret_cast<decltype(&WMTCopyAllDevices)>(GetProcAddress(bridge, "WMTCopyAllDevices"));
   auto object = reinterpret_cast<decltype(&NSArray_object)>(GetProcAddress(bridge, "NSArray_object"));
   auto takes = reinterpret_cast<decltype(&MTLDevice_temporalScalerSupport)>(

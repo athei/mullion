@@ -14,7 +14,10 @@ else
 endif
 
 winemetal_unix_ld_args = [
-  '-Wl,-install_name,@rpath/winemetal.so',
+  '-Wl,-install_name,@rpath/mullionmetal.so',
+  # what Wine looks up, and nothing else: DXMT's winemetal.so links another version of LLVM, and dyld gives every
+  # library of a process the first definition of a weak symbol that any of them exports
+  '-Wl,-exported_symbol,___wine_unix_call_funcs', '-Wl,-exported_symbol,___wine_unix_call_wow64_funcs',
   winemac_so, ntdll_so,
   '-weak_framework', 'CoreFoundation', '-weak_framework', 'Metal',
   '-framework', 'MetalFX', '-weak_framework', 'Foundation',
@@ -24,7 +27,7 @@ winemetal_unix_ld_args = [
 ]
 winemetal_unix_link_depends = []
 
-shared_library('winemetal', winemetal_unix_src,
+shared_library('mullionmetal', winemetal_unix_src,
   name_prefix         : '',
   dependencies        : [ airconv_dep_darwin ],
   include_directories : mullion_include_path,

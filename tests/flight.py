@@ -23,7 +23,7 @@ busy: each dump made while other threads record holds the dumping thread's recor
 refused: a feature level D3D12CreateDevice refuses dumps once, however often it is refused, and so does the exit: the
 first dump holds the first refusal and the exit's both, each with the level asked for, the level the device reaches
 and its tiled resources tier, as the program read them from D3D12_FEATURE_FEATURE_LEVELS and D3D12_FEATURE_D3D12_OPTIONS.
-unloaded: tests/d3d12/d3d12_flight_unload.cpp frees winemetal.dll and raises an exception its own handler continues
+unloaded: tests/d3d12/d3d12_flight_unload.cpp frees mullionmetal.dll and raises an exception its own handler continues
 from: the run ends well and writes no dump, as the DLL's handler left with it.
 host: a trap in the host code of a unix call (a message to a freed Objective-C object, NSZombieEnabled) ends the process
 with a failure, within HOST_SECONDS and without a dump. an ARM64X program runs it as x86_64 too (host_x86_64).

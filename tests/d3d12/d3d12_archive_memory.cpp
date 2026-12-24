@@ -103,7 +103,7 @@ child(Compiler &compiler, const std::string &arm, const std::filesystem::path &f
   auto metal = folder / ("metal-" + arm), cache = folder / ("cache-" + arm);
   std::filesystem::create_directories(metal), std::filesystem::create_directories(cache);
   auto set = (decltype(&WMTSetMetalShaderCachePath))GetProcAddress(
-      GetModuleHandleA("winemetal.dll"), "WMTSetMetalShaderCachePath"
+      GetModuleHandleA("mullionmetal.dll"), "WMTSetMetalShaderCachePath"
   );
   if (!set(unix_path(metal).c_str()))
     return printf("failed: the Metal cache folder was not taken\n"), 100;

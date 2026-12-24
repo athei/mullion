@@ -35,7 +35,7 @@ if [[ $1 == prepare ]]; then
 fi
 
 manifest() {
-  shasum -a 256 request source version.h ./*.json src/artifact/*.dll src/artifact/unix/winemetal.so
+  shasum -a 256 request source version.h ./*.json src/artifact/*.dll src/artifact/unix/mullionmetal.so
 }
 
 if [[ $1 == verify ]]; then
@@ -76,10 +76,10 @@ for role in head integration; do
     grep -Fx "#define MULLION_VERSION \"$(git rev-parse HEAD)\"" build/version.h
     cp ../request build/version.h build/compile_commands.json build/meson-info/intro-{compilers,buildoptions}.json "$out/"
     cp install/aarch64-windows/*.dll "$dlls/"
-    cp install/aarch64-unix/winemetal.so "$dlls/unix/"
+    cp install/aarch64-unix/mullionmetal.so "$dlls/unix/"
   )
   python3 .github/check-arm64x.py "$dlls"/*.dll
-  [[ $(lipo -archs "$dlls/unix/winemetal.so") == arm64 ]] || exit 1
+  [[ $(lipo -archs "$dlls/unix/mullionmetal.so") == arm64 ]] || exit 1
   (
     cd "$out"
     jq -e '[.host.c, .host.cpp, .build.c, .build.cpp] | all(.id == "clang" and (.version | startswith("23.")))' intro-compilers.json

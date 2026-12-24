@@ -24,7 +24,7 @@ check_error(sm50_error_t error, char *message, size_t size) {
 // a recovered unix compiler fault has no error handle (SM50GetErrorMessage in airconv_thunks.c).
 static bool
 check_errors() {
-  auto bridge = GetModuleHandleA("winemetal.dll");
+  auto bridge = GetModuleHandleA("mullionmetal.dll");
   if (!bridge || !GetProcAddress(bridge, "SM50GetErrorMessage"))
     return true;
   auto module = (BYTE *)GetModuleHandleA("d3d12core.dll");
@@ -446,7 +446,7 @@ main(int argc, char **argv) {
       expect(hr == want, "HRESULT %08lx, want %08lx", hr, want);
     }
   if (compiler.dxc) {
-    if (auto bridge = GetModuleHandleA("winemetal.dll")) {
+    if (auto bridge = GetModuleHandleA("mullionmetal.dll")) {
       auto initialize = reinterpret_cast<decltype(&SM50Initialize)>(GetProcAddress(bridge, "SM50Initialize"));
       auto compile = reinterpret_cast<decltype(&SM50Compile)>(GetProcAddress(bridge, "SM50Compile"));
       auto destroy = reinterpret_cast<decltype(&SM50Destroy)>(GetProcAddress(bridge, "SM50Destroy"));

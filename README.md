@@ -61,7 +61,7 @@ When a stock Wine prefix uses `libwow64fex.dll`, Mullion's installer sets `FEX_X
 
 ### First launch
 
-If macOS blocks `winemetal.so`, check that the archive is from [Mullion's releases](https://github.com/dttdrv/mullion/releases) before allowing it in [System Settings > Privacy & Security](https://support.apple.com/en-us/102445). Launch the game again. Mullion builds shaders and Metal pipelines as the game needs them. Later launches can reuse the disk caches.
+If macOS blocks `mullionmetal.so`, check that the archive is from [Mullion's releases](https://github.com/dttdrv/mullion/releases) before allowing it in [System Settings > Privacy & Security](https://support.apple.com/en-us/102445). Launch the game again. Mullion builds shaders and Metal pipelines as the game needs them. Later launches can reuse the disk caches.
 
 ## Games and bug reports
 

@@ -2,7 +2,7 @@
 """which of the libraries' connections the tests reach, as numbers and as a list of the ones they do not.
 
 a connection is a way into a library from outside it:
-- an export: a function the library exports, which an application or another library calls by name. winemetal.dll's
+- an export: a function the library exports, which an application or another library calls by name. mullionmetal.dll's
   exports are the Windows side of the Metal bridge, one for each call into the unix library;
 - a method: a member function that has the name of a method of an interface in the Direct3D and DXGI headers, which
   an application reaches through a COM pointer. the names are read from the headers the build compiles against.

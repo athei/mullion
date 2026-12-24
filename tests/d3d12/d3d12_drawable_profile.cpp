@@ -77,7 +77,7 @@ child(const char *directory) {
     ExitProcess(1);
   }).detach();
   // the bridge names the profile after the Unix process, whose id differs from Wine's
-  auto bridge = LoadLibraryA("winemetal.dll");
+  auto bridge = LoadLibraryA("mullionmetal.dll");
   if (!expect(bridge != nullptr, "could not load winemetal"))
     return verdict();
   auto write = std::bit_cast<UINT (*)(const char *, const char *, UINT64)>(GetProcAddress(bridge, "WMTDiagWrite"));
