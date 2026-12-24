@@ -548,8 +548,13 @@ class MTLD3D12GraphicsCommandListImpl : public MTLD3D12DeviceChild<MTLD3D12Graph
     uint32_t query, size, first_dispatch, dispatch_count, first_predicated, predicated_count;
     uint32_t first_draw, draw_count;
   };
+  // `clipped`: the primitives, or none where the pipeline rasterizes nothing (MTLD3D12GraphicsPipelineState::clips)
   struct PredicatedStatistics {
-    uint64_t vertices, primitives, threads, skips;
+    uint64_t vertices, primitives, clipped, threads, skips;
+  };
+  // where the GPU counts a draw, and whether its primitives reach the clipper
+  struct DrawStatistics {
+    uint64_t count, clips;
   };
   std::vector<std::pair<MTLD3D12QueryHeap *, StatisticsSum>> active_statistics_;
   std::vector<std::pair<obj_handle_t, StatisticsSum>> statistics_sums_;
@@ -559,7 +564,7 @@ class MTLD3D12GraphicsCommandListImpl : public MTLD3D12DeviceChild<MTLD3D12Graph
   };
   std::vector<IndirectInvocations> indirect_dispatches_;
   std::vector<PredicatedStatistics> predicated_statistics_;
-  std::vector<uint64_t> draw_statistics_;
+  std::vector<DrawStatistics> draw_statistics_;
 
   // the primitives `vertices` vertices of the current topology make
   uint64_t
@@ -620,7 +625,7 @@ class MTLD3D12GraphicsCommandListImpl : public MTLD3D12DeviceChild<MTLD3D12Graph
       // nothing to correct for strip cuts: its counters were zeroed with the pass's others (FinishStatistics), so the
       // draw only binds its own
       auto slot = allocator_->NextStatisticsSlot();
-      draw_statistics_.push_back(slot.address);
+      draw_statistics_.push_back({slot.address, pso_graphics_->clips});
       // through EncodeBuffer, so a draw after the first moves the offset alone
       EncodePipelineStatisticsBinding(
           [&]<typename T>() -> T & { return allocator_->EncodeRenderCommand<T>(); },
@@ -636,7 +641,7 @@ class MTLD3D12GraphicsCommandListImpl : public MTLD3D12DeviceChild<MTLD3D12Graph
         allocator_->RecordGPUHeap(result, sizeof(PipelineStatisticsResult), "draw statistics", 0,
                                   sizeof(PipelineStatisticsResult));
       draw.result = allocator_->gpu_heap_buffer_address_ + result_offset;
-      draw_statistics_.push_back(draw.result);
+      draw_statistics_.push_back({draw.result, pso_graphics_->clips});
       auto [mapped, offset] = allocator_->AllocateGPUHeap(sizeof(draw), alignof(PipelineStatisticsDraw));
       if (allocator_->records_)
         allocator_->RecordGPUHeap(mapped, sizeof(draw), "statistics draw");
@@ -649,20 +654,20 @@ class MTLD3D12GraphicsCommandListImpl : public MTLD3D12DeviceChild<MTLD3D12Graph
       // it binds a fragment buffer of its own
       ForgetBuffers();
     }
-    uint64_t primitives = Primitives(vertices) * instances;
+    uint64_t primitives = Primitives(vertices) * instances, clipped = pso_graphics_->clips ? primitives : 0;
     vertices *= instances;
     if (predication_region_) {
       auto skips = allocator_->gpu_heap_buffer_address_ +
                    (reinterpret_cast<char *>(&predication_region_->skips) - static_cast<char *>(allocator_->gpu_heap_));
-      predicated_statistics_.push_back({vertices, primitives, 0, skips});
+      predicated_statistics_.push_back({vertices, primitives, clipped, 0, skips});
       return;
     }
     for (auto &[_, sum] : active_statistics_) {
       sum.counts[0] += vertices;
       sum.counts[1] += primitives;
       sum.counts[2] += vertices;
-      sum.counts[5] += primitives;
-      sum.counts[6] += primitives;
+      sum.counts[5] += clipped;
+      sum.counts[6] += clipped;
     }
   }
 
@@ -868,7 +873,7 @@ class MTLD3D12GraphicsCommandListImpl : public MTLD3D12DeviceChild<MTLD3D12Graph
     if (!statistics_sums_.empty()) {
       upload(1, indirect_dispatches_, "statistics dispatches");
       upload(3, predicated_statistics_, "predicated statistics");
-      upload(4, draw_statistics_, "draw statistics addresses");
+      upload(4, draw_statistics_, "draw statistics");
       // one group per query, sharing the draws (kStatisticsSumThreads in mullion_command.metal)
       dispatch(statistics_sums_, device_->pipeline_statistics_sum, 256, "statistics sums");
       if (active_statistics_.empty()) {
@@ -2758,7 +2763,7 @@ public:
     if (predication_region_ && !active_statistics_.empty()) {
       auto skips = allocator_->gpu_heap_buffer_address_ +
                    (reinterpret_cast<char *>(&predication_region_->skips) - static_cast<char *>(allocator_->gpu_heap_));
-      predicated_statistics_.push_back({0, 0, threads, skips});
+      predicated_statistics_.push_back({0, 0, 0, threads, skips});
     } else {
       for (auto &[_, sum] : active_statistics_)
         sum.counts[10] += threads;
@@ -5300,7 +5305,7 @@ public:
       statistics = allocator_->gpu_heap_buffer_address_ + offset;
       pixel_statistics = statistics + uint64_t(MaxCommandCount) * sizeof(PipelineStatisticsResult);
       for (uint64_t i = 0; i <= MaxCommandCount; i++)
-        draw_statistics_.push_back(statistics + i * sizeof(PipelineStatisticsResult));
+        draw_statistics_.push_back({statistics + i * sizeof(PipelineStatisticsResult), pso_graphics_->clips});
       EncodeBuffer(WMTRenderCommandSetFragmentBuffer, pixel_statistics - allocator_->gpu_heap_buffer_address_,
                    SM50_BINDING_INDEX_PIPELINE_STATISTICS);
     }

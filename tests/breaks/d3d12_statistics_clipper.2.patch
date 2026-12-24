@@ -1,0 +1,12 @@
+# a direct draw that rasterizes nothing counts its primitives at the clipper
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -619,7 +619,7 @@
+       // it binds a fragment buffer of its own
+       ForgetBuffers();
+     }
+-    uint64_t primitives = Primitives(vertices) * instances, clipped = pso_graphics_->clips ? primitives : 0;
++    uint64_t primitives = Primitives(vertices) * instances, clipped = predication_region_ && !pso_graphics_->clips ? 0 : primitives;
+     vertices *= instances;
+     if (predication_region_) {
+       auto skips = allocator_->gpu_heap_buffer_address_ +

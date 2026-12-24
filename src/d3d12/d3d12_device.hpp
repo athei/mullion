@@ -829,6 +829,10 @@ public:
   // rasterized stream (D3D11.3 14.1) or a last stage that gives no position (OutputsPosition), so that a pass without
   // attachments they begin covers no pixels
   bool so_single = false, so_single_strip = false, rasterless = false;
+  // whether its primitives reach the clipper, which CInvocations and CPrimitives count: not without a rasterized
+  // stream, nor with neither a pixel shader nor a depth or stencil test ("rasterization is disabled", D3D11.3 15.2
+  // and 16.9.1). the description decides, not the views a draw has bound
+  bool clips = true;
   // the geometry shader's instances, 1 without one
   uint32_t gs_instances = 1;
   // the mesh threadgroups an object threadgroup starts for each primitive: the geometry shader's instances, 1 when

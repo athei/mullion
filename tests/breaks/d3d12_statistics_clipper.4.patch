@@ -1,0 +1,12 @@
+# what the GPU counts of a draw that rasterizes nothing reaches the clipper counts: indirect draws, strip cuts and geometry shaders
+--- a/src/mullion/mullion_command.metal
++++ b/src/mullion/mullion_command.metal
+@@ -1117,7 +1117,7 @@
+     total[Pixels] += count.pixels;
+     total[Primitives] += count.primitives;
+     // a geometry shader's primitives reach the rasterizer in place of its inputs
+-    if (draws[k].clips)
++    if (true)
+       total[Clipped] += count.primitives + count.rasterized - count.gs_inputs;
+     total[GSInvocations] += count.gs_invocations;
+     total[GSPrimitives] += count.gs_primitives;
