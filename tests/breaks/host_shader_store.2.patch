@@ -1,0 +1,11 @@
+# a write stays in the queue's table after it has run.
+--- a/src/winemetal/unix/cache.c
++++ b/src/winemetal/unix/cache.c
+@@ -397,7 +397,6 @@
+   dispatch_async(writes(), ^{
+     [writer write:key value:value];
+     // from here on a lookup finds it in the store
+-    [writer->_queued remove:write];
+     [write release];
+     [writer release];
+   });

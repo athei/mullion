@@ -1,0 +1,26 @@
+# a lookup does not see the writes that are queued, the first of which run late: a pipeline made before its shaders are
+# stored converts them again.
+# family native
+# family native-metal3
+--- a/src/winemetal/unix/cache.c
++++ b/src/winemetal/unix/cache.c
+@@ -217,9 +217,6 @@
+ }
+ 
+ - (dispatch_data_t)get:(NSData *)key NS_RETURNS_RETAINED {
+-  dispatch_data_t queued;
+-  if ([_queued find:key value:&queued])
+-    return queued;
+   struct reader_connection connection;
+   os_unfair_lock_lock(&_lock);
+   bool taken = _idle_count > 0;
+@@ -395,6 +392,9 @@
+   // the queue can outlive its caller: keep the writer until the block has run
+   CacheWriter *writer = [self retain];
+   dispatch_async(writes(), ^{
++    static int late;
++    if (late++ < 40)
++      usleep(5000);
+     [writer write:key value:value];
+     // from here on a lookup finds it in the store
+     [writer->_queued remove:write];
