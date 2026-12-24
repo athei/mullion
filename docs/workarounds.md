@@ -87,6 +87,33 @@ The fence is also there in a loop of a vertex, object or mesh function, and Meta
 it and 2.0 ms without. With it in each turn, a draw of 512 vertices that each store to 4096 texels and add to them ran,
 and one with 6144 texels hung an M5 Max.
 
+A loop that reads a `globallycoherent` texture or typed buffer until another threadgroup has stored to it may never see
+that store: Metal does not read the texel again in each turn, with `memory_coherence_device` either. On an M5 Max, macOS
+27.3, such loops still ran after 262144 turns. With a `texture.fence()` before the read they ended after at most 128.
+`FenceCoherentReadsPass`
+([`drop_texture_fences.cpp`](../src/airconv/transforms/drop_texture_fences.cpp)) puts it before each coherent read in a
+loop that can wait for the value: one with a branch that depends on it, unless the loop never reads a texel twice. A
+structured or raw buffer needs none, its coherent loads are atomic.
+
+Metal ends a fragment function too, later than a vertex function. A loop of texture reads over 64x64 pixels or threads,
+with the turns doubled until Metal reported a GPU hang, on an M5 Max, macOS 27.3:
+
+| Stage | Aborted after | Turns without a fence | Turns with a fence in each |
+|---|---|---|---|
+| vertex, with the loop above | about 20 ms | not measured | not measured |
+| fragment | about 50 ms | 262144 end (46 ms), 524288 do not | 65536 end (42 ms), 131072 do not |
+| compute | not aborted | 4194304 end (358 ms) | 1048576 end (247 ms) |
+
+A wait ends long before that, so fragment functions have the fence. Not covered are
+
+- vertex, object and mesh functions, for their time limit
+- a loop that waits for the value only through device memory it writes itself
+- a texture the shader only reads through the descriptor of the loop, which has no `texture.fence()`: a store through
+  another descriptor stays unseen
+- a read in a function that is called in the loop and not inlined
+
+The test is [`d3d12_coherent_waits`](../tests/d3d12/d3d12_coherent_waits.cpp).
+
 Not worked around: the same 16-bit view of a sign-extended bool also reaches `min` and `max` of two such values and a
 third (`min(min(v1, v2), a)` is `0xffff`). Doing so would cost every integer `min` and `max` an operation, and the
 values only come from comparisons a shader stores as integers; `tests/fuzz.py` still finds it in about one program in
