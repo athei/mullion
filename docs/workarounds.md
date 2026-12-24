@@ -73,9 +73,11 @@ one is not ordered either. Two UAVs of a shader are taken to be different textur
 A read of the texel has no order with the thread's own atomic either. After an atomic or an atomic store it returned the
 old value in 95 to 99.8% of the texels while another process kept the GPU busy, with a `texture.fence()` between the two
 as well. An `atomic_thread_fence` over `mem_flags::mem_device | mem_flags::mem_texture` at device scope keeps the order.
-Before an atomic or an atomic store it returned the later value in 0.2 to 0.5%; there a `texture.fence()` is enough, and
-an atomic that uses the value read needs none. `OrderReadsPass` puts both. Not ordered is an access in a function that is
-called and not inlined.
+Before an atomic or an atomic store it returned the later value in 0.2 to 0.5%, and before a plain store in up to 45% on
+a 2D texture and 61% on a typed buffer. There a `texture.fence()` between the two is enough, and through two views an
+`atomic_thread_fence` over `mem_flags::mem_texture` at device scope, which keeps a read before a store but not, as said
+above, a store before a store. An access that uses the value read needs no fence. `OrderReadsPass` puts these. Not
+ordered is an access in a function that is called and not inlined.
 
 The tests are [`d3d12_atomic_store_order`](../tests/d3d12/d3d12_atomic_store_order.cpp) and the `added` form of
 [`d3d12_stage_stores`](../tests/d3d12/d3d12_stage_stores.cpp).

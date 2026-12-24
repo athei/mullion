@@ -3,12 +3,12 @@
 # family native-metal3
 --- a/src/airconv/transforms/drop_texture_fences.cpp
 +++ b/src/airconv/transforms/drop_texture_fences.cpp
-@@ -947,7 +947,7 @@
+@@ -952,7 +952,7 @@
    void
    FenceBefore(CallInst *First, CallInst *Next) {
      IRBuilder<> Builder(Next);
 -    if (!IsRead(*First) || !SameView(*First, *Next, Outermost, DL)) {
 +    if (!SameView(*First, *Next, Outermost, DL)) {
-       AIRBuilder(Builder, nulls()).CreateAtomicFence(Both, ThreadScope::Device);
+       AIRBuilder(Builder, nulls()).CreateAtomicFence(MemoryFor(*First), ThreadScope::Device);
        return;
      }

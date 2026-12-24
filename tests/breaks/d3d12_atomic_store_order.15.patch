@@ -1,0 +1,15 @@
+# a store after the thread's read of the texel through another descriptor has no fence before it
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -953,7 +953,8 @@
+   FenceBefore(CallInst *First, CallInst *Next) {
+     IRBuilder<> Builder(Next);
+     if (!IsRead(*First) || !SameView(*First, *Next, Outermost, DL)) {
+-      AIRBuilder(Builder, nulls()).CreateAtomicFence(MemoryFor(*First), ThreadScope::Device);
++      if (!IsRead(*First))
++        AIRBuilder(Builder, nulls()).CreateAtomicFence(MemoryFor(*First), ThreadScope::Device);
+       return;
+     }
+     auto Kind = Callee(*Next);
