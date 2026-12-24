@@ -1,7 +1,9 @@
 #include "drop_texture_fences.hpp"
 #include "../nt/air_builder.hpp"
 #include "llvm/ADT/DepthFirstIterator.h"
+#include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/PostOrderIterator.h"
+#include "llvm/ADT/SetVector.h"
 #include "llvm/Analysis/CFG.h"
 #include "llvm/Analysis/DomTreeUpdater.h"
 #include "llvm/Analysis/LoopInfo.h"
@@ -11,6 +13,7 @@
 #include "llvm/Analysis/VectorUtils.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Dominators.h"
+#include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/IntrinsicInst.h"
@@ -36,6 +39,26 @@ Callee(const CallInst &Call) {
 static bool
 IsStore(const CallInst &Call) {
   return Callee(Call).starts_with("air.write_texture");
+}
+
+// air.atomic.fence and the atomics on buffers have a dot after the atomic
+static bool
+IsAtomic(const CallInst &Call) {
+  return Callee(Call).starts_with("air.atomic_");
+}
+
+static bool
+IsTextureFence(const CallInst &Call) {
+  return Callee(Call).starts_with("air.fence_texture");
+}
+
+// whether it reads a UAV the shader also writes, the only kind of texture bound read_write
+static bool
+IsRead(const CallInst &Call) {
+  if (!Callee(Call).starts_with("air.read_texture"))
+    return false;
+  auto *Access = dyn_cast<ConstantInt>(Call.getArgOperand(Call.arg_size() - 1));
+  return Access && Access->equalsInt(Texture::acesss_readwrite);
 }
 
 // whether the GPU starts the function itself, once for a thread. a visible function is a ray tracing shader, before and
@@ -512,7 +535,7 @@ private:
     return nullptr;
   }
 
-  // the element of its view that a store to a typed buffer names, or null. the converter's TexelAddress takes it as it
+  // the element of its view that an access to a typed buffer names, or null. the converter's TexelAddress takes it as it
   // is where the view has no Metal texture, and else makes it element * (1 or 3) + the view's first texel, which is
   // another texel for each element
   static Value *
@@ -528,19 +551,22 @@ private:
     return Texel(A, B) ? B : Texel(B, A) ? A : nullptr;
   }
 
-  // the store's coordinates and, of an array, its layer. null is one the analysis does not follow. a layer, z of a 3D
+  // the access's coordinates and, of an array, its layer. null is one the analysis does not follow. a layer, z of a 3D
   // texture and a typed buffer's element count from the first of their view, so without Slices, for two views, they are
   // left out
   SmallVector<const SCEV *, 4>
-  Coordinates(CallInst *Store, bool Slices) {
+  Coordinates(CallInst *Access, bool Slices) {
     SmallVector<const SCEV *, 4> All;
-    Value *Position = Store->getArgOperand(1), *Inside;
+    const auto Name = Callee(*Access);
+    // a read can have a sampler before them, and an atomic store has its value there
+    const unsigned At = Name.starts_with("air.atomic_store") || Access->getArgOperand(1)->getType()->isPointerTy() ? 2 : 1;
+    Value *Position = Access->getArgOperand(At), *Inside;
     // the converter's bounds check: a store past the texture is dropped, so only the other address names a texel. below
     // a sum all ones can
     while (match(Position, m_Select(m_Value(), m_AllOnes(), m_Value(Inside))) ||
            match(Position, m_Select(m_Value(), m_Value(Inside), m_AllOnes())))
       Position = Inside;
-    if (Callee(*Store).startswith("air.write_texture_buffer")) {
+    if (Name.contains("texture_buffer")) {
       auto *InView = Slices ? ElementInView(Position) : nullptr;
       return {InView ? Scalar(InView) : nullptr};
     }
@@ -549,8 +575,8 @@ private:
         All.push_back(Component(Position, I));
     else
       All.push_back(Scalar(Position));
-    if (auto *Layer = Store->getArgOperand(2); Slices && Layer->getType()->isIntegerTy())
-      All.push_back(Scalar(Layer));
+    if (Slices && (Name.contains("_array") || Name.contains("_cube")))
+      All.push_back(Scalar(Access->getArgOperand(At + 1)));
     return All;
   }
 };
@@ -696,6 +722,320 @@ DropTextureFencesPass::run(Function &F, FunctionAnalysisManager &AM) {
   PreservedAnalyses Kept;
   Kept.preserveSet<CFGAnalyses>();
   return Fences.empty() ? PreservedAnalyses::all() : Kept;
+}
+
+// the type Metal's function has for the texture it is given, which the pointer of the IR does not say
+static Type *
+HandleType(const CallInst &Access) {
+  return mullion::air::typed::Signature(Access.getCalledFunction())->getParamType(0);
+}
+
+// whether Metal has an atomic store in place of the write
+static bool
+HasAtomicStore(const CallInst &Write) {
+  return Callee(Write).ends_with(".v4i32") && !Callee(Write).starts_with("air.write_texture_cube");
+}
+
+// writes an atomic store in place of the write. the two take the texel in another order, and the texel offset that some
+// versions of AIR have is the atomic's, which is on the same texture
+static void
+StoreAtomically(CallInst *Write, CallInst *Atomic) {
+  auto Kind = Callee(*Write).drop_front(strlen("air.write_")).str();
+  if (auto At = Kind.find(".device_coherent"); At != Kind.npos)
+    Kind.erase(At, strlen(".device_coherent"));
+  auto *Position = Write->getArgOperand(1);
+  const bool Array = Write->getArgOperand(2)->getType()->isIntegerTy();
+  SmallVector<Value *> Ops{Write->getArgOperand(0), Write->getArgOperand(Array ? 3 : 2), Position};
+  if (Array)
+    Ops.push_back(Write->getArgOperand(2));
+  if (auto *Offset = Atomic->getArgOperand(Array ? 3 : 2);
+      Position->getType()->isVectorTy() && Offset->getType() == Position->getType())
+    Ops.push_back(Offset);
+  IRBuilder<> Builder(Write);
+  Ops.push_back(Builder.getInt32(0)); // memory order relaxed
+  Ops.push_back(Write->getArgOperand(Write->arg_size() - 1));
+  SmallVector<Type *> Types{HandleType(*Write)};
+  for (auto *Op : drop_begin(Ops))
+    Types.push_back(Op->getType());
+  auto Name = "air.atomic_store_explicit_" + Kind;
+  auto Declared = mullion::air::typed::GetOrInsertFunction(
+      *Write->getModule(), Name, FunctionType::get(Builder.getVoidTy(), Types, false),
+      Atomic->getCalledFunction()->getAttributes()
+  );
+  auto *Store = Builder.CreateCall(Declared, Ops);
+  Store->setAttributes(Atomic->getAttributes());
+  Write->eraseFromParent();
+}
+
+// whether the thread always runs the atomic after the store. in a loop that is in the same turn: the descriptor both
+// name can be another one in the next
+static bool
+AlwaysAfter(CallInst *Atomic, CallInst *Store, const DominatorTree &DT) {
+  auto *Block = Store->getParent();
+  if (Atomic->getParent() == Block)
+    return Store->comesBefore(Atomic);
+  df_iterator_default_set<BasicBlock *> Seen;
+  Seen.insert(Atomic->getParent());
+  for (auto *To : successors(Block))
+    for (auto *Reached : depth_first_ext(To, Seen))
+      if (succ_empty(Reached) || DT.dominates(Reached, Block))
+        return false;
+  return !succ_empty(Block);
+}
+
+PreservedAnalyses
+OrderStoresAfterAtomicsPass::run(Function &F, FunctionAnalysisManager &AM) {
+  SmallVector<CallInst *, 8> Atomics, Stores;
+  for (auto &I : instructions(F)) {
+    auto *Call = dyn_cast<CallInst>(&I);
+    if (!Call || isa<IntrinsicInst>(Call))
+      continue;
+    if (IsAtomic(*Call))
+      Atomics.push_back(Call);
+    else if (IsStore(*Call))
+      Stores.push_back(Call);
+  }
+  if (Atomics.empty() || Stores.empty())
+    return PreservedAnalyses::all();
+
+  auto &LI = AM.getResult<LoopAnalysis>(F);
+  auto &DT = AM.getResult<DominatorTreeAnalysis>(F);
+  auto &DL = F.getParent()->getDataLayout();
+  auto Outermost = [&](CallInst *Call) {
+    auto *L = LI.getLoopFor(Call->getParent());
+    return L ? L->getOutermostLoop() : nullptr;
+  };
+  // an irreducible cycle is no loop to LoopInfo, and the texels of its turns are not told apart
+  ReversePostOrderTraversal<Function *> Order(&F);
+  const bool Irreducible = containsIrreducibleCFG<BasicBlock *>(Order, LI);
+  // whether each thread that runs the store runs the atomic too. a discard between them shows: a fragment function has
+  // each write in a branch that a discard goes around
+  auto Together = [&](CallInst *Atomic, CallInst *Store) {
+    return DT.dominates(Atomic, Store) || AlwaysAfter(Atomic, Store, DT);
+  };
+  // a store after an atomic, and the atomic that shows its texture's usage if it becomes an atomic store
+  MapVector<CallInst *, CallInst *> Ordered;
+  {
+    Texels Texels(AM.getResult<ScalarEvolutionAnalysis>(F), LI, nullptr, DL);
+    auto BecomesAtomic = [&](CallInst *Store) {
+      auto *Handle = Store->getArgOperand(0);
+      if (none_of(Atomics, [&](CallInst *Atomic) {
+            return Follows(Atomic, Store, LI) && !DifferentSlots(Atomic->getArgOperand(0), Handle, DL) &&
+                   (Irreducible || !Texels.Apart(Atomic, Store, Outermost(Atomic)));
+          }))
+        return false;
+      // a 64-bit texel is stored as two halves, and its atomics are the only ones on it
+      auto *Shows = find_if(Atomics, [&](CallInst *Atomic) {
+        return Callee(*Atomic).ends_with(".v4i32") && HasAtomicStore(*Store) && Together(Atomic, Store) &&
+               SamePointer(Atomic->getArgOperand(0), Handle, DL);
+      });
+      Ordered.insert({Store, nullptr});
+      if (Shows == Atomics.end())
+        return false;
+      auto *First = Ordered.lookup(*Shows);
+      Ordered[Store] = First ? First : *Shows;
+      return true;
+    };
+    // an atomic store is an atomic to the stores after it: Metal does not order a write after it either
+    for (size_t Known = 0; Known != Atomics.size();) {
+      Known = Atomics.size();
+      for (auto *Store : Stores)
+        if (!Ordered.lookup(Store) && BecomesAtomic(Store))
+          Atomics.push_back(Store);
+    }
+  }
+  for (auto [Store, Shows] : Ordered) {
+    if (Shows) {
+      // it orders nothing after an atomic store: a read has a fence of its own (OrderReadsPass)
+      if (auto *Fence = dyn_cast_or_null<CallInst>(Store->getNextNode());
+          Fence && IsTextureFence(*Fence) && Fence->getArgOperand(0) == Store->getArgOperand(0))
+        Fence->eraseFromParent();
+      StoreAtomically(Store, Shows);
+      continue;
+    }
+    IRBuilder<> Builder(Store);
+    AIRBuilder(Builder, nulls()).CreateAtomicFence(MemFlags::Device, ThreadScope::Device);
+  }
+  if (Ordered.empty())
+    return PreservedAnalyses::all();
+  PreservedAnalyses Kept;
+  Kept.preserveSet<CFGAnalyses>();
+  return Kept;
+}
+
+// whether the value is computed from what the read returned, each time the thread comes from the read to it without
+// another run of the read. Known holds what is looked at already, false while it is
+static bool
+ComputedFrom(Value *V, CallInst *Read, SmallDenseMap<Value *, bool> &Known) {
+  if (V == Read)
+    return true;
+  auto *I = dyn_cast<Instruction>(V);
+  if (!I || I->mayReadOrWriteMemory())
+    return false;
+  if (auto [At, New] = Known.insert({V, false}); !New)
+    return At->second;
+  auto From = [&](Value *Part) { return ComputedFrom(Part, Read, Known); };
+  bool Found;
+  if (auto *Phi = dyn_cast<PHINode>(I)) {
+    // the read of a typed buffer is in a branch
+    auto *Block = Phi->getParent(), *Start = Read->getParent();
+    SmallPtrSet<BasicBlock *, 1> Stop{Block};
+    Found = all_of(Phi->blocks(), [&](BasicBlock *Before) {
+      return From(Phi->getIncomingValueForBlock(Before)) ||
+             (Before != Start && none_of(successors(Start), [&](BasicBlock *To) {
+                return To != Block && isPotentiallyReachable(To, Before, &Stop);
+              }));
+    });
+  } else {
+    Found = any_of(I->operands(), [&](Use &Operand) { return From(Operand); });
+  }
+  return Known[V] = Found;
+}
+
+namespace {
+class ReadOrder {
+public:
+  ReadOrder(LoopInfo &LI, Texels &Texels, bool Irreducible, const DataLayout &DL) :
+      LI(LI),
+      Tex(Texels),
+      Irreducible(Irreducible),
+      DL(DL) {}
+
+  // puts a fence before each access the thread can come to from First, a read, atomic or atomic store, that Metal does
+  // not order after it
+  bool
+  Order(CallInst *First) {
+    auto *L = LI.getLoopFor(First->getParent());
+    Outermost = L ? L->getOutermostLoop() : nullptr;
+    // blocks to go through, and whether First ran again on the way
+    SmallSetVector<std::pair<BasicBlock *, unsigned>, 16> Blocks;
+    bool Any = false;
+    auto From = [&](BasicBlock *Block, BasicBlock::iterator At, bool Again) {
+      for (auto &I : make_range(At, Block->end())) {
+        auto *Next = dyn_cast<CallInst>(&I);
+        if (!Next)
+          continue;
+        if (Next == First) {
+          // what follows an atomic is the same again
+          if (!IsRead(*First))
+            return;
+          Again = true;
+        } else if (Needs(First, Next, Again)) {
+          FenceBefore(First, Next);
+          Any = true;
+          return;
+        } else if (Orders(First, Next, Again)) {
+          return;
+        }
+      }
+      for (auto *To : successors(Block))
+        Blocks.insert({To, Again});
+    };
+    From(First->getParent(), std::next(First->getIterator()), false);
+    for (size_t I = 0; I < Blocks.size(); I++) {
+      auto [Block, Again] = Blocks[I];
+      From(Block, Block->begin(), Again);
+    }
+    return Any;
+  }
+
+private:
+  LoopInfo &LI;
+  Texels &Tex;
+  bool Irreducible;
+  const DataLayout &DL;
+  const Loop *Outermost = nullptr;
+  // what orders a read after an atomic
+  static constexpr auto Both = MemFlags(uint32_t(MemFlags::Device) | uint32_t(MemFlags::Texture));
+
+  static bool
+  Uses(CallInst *Next, CallInst *Read) {
+    SmallDenseMap<Value *, bool> Known;
+    return any_of(Next->args(), [&](Use &Operand) { return ComputedFrom(Operand, Read, Known); });
+  }
+
+  // whether Next needs a fence to run after First. a read is over before what uses its value
+  bool
+  Needs(CallInst *First, CallInst *Next, bool Again) {
+    if (IsRead(*First) ? !IsAtomic(*Next) : !IsRead(*Next) || Next->use_empty())
+      return false;
+    if (DifferentSlots(First->getArgOperand(0), Next->getArgOperand(0), DL) ||
+        (!Irreducible && Tex.Apart(First, Next, Outermost)))
+      return false;
+    return !IsRead(*First) || Again || !Uses(Next, First);
+  }
+
+  // whether every access to First's texel behind Next is in order after First
+  bool
+  Orders(CallInst *First, CallInst *Next, bool Again) {
+    if (Callee(*Next) == "air.atomic.fence") {
+      auto *Flags = dyn_cast<ConstantInt>(Next->getArgOperand(0)), *Scope = dyn_cast<ConstantInt>(Next->getArgOperand(2));
+      return Flags && Scope && (Flags->getZExtValue() & uint32_t(Both)) == uint32_t(Both) &&
+             Scope->equalsInt(uint32_t(ThreadScope::Device));
+    }
+    if (!IsRead(*First))
+      return false;
+    if (IsTextureFence(*Next))
+      return SameView(*First, *Next, Outermost, DL);
+    // an atomic is before the thread's later atomics on the texel
+    return IsAtomic(*Next) && !Again && SameView(*First, *Next, Outermost, DL) && Uses(Next, First);
+  }
+
+  // a texture fence is enough behind a read, and is known to be for one through the same view
+  void
+  FenceBefore(CallInst *First, CallInst *Next) {
+    IRBuilder<> Builder(Next);
+    if (!IsRead(*First) || !SameView(*First, *Next, Outermost, DL)) {
+      AIRBuilder(Builder, nulls()).CreateAtomicFence(Both, ThreadScope::Device);
+      return;
+    }
+    auto Kind = Callee(*Next);
+    Kind = Kind.substr(Kind.find("texture")).split('.').first;
+    auto *Handle = Next->getArgOperand(0);
+    auto &Context = Next->getContext();
+    auto Attributes = AttributeList()
+                          .addParamAttribute(Context, 0, Attribute::NoCapture)
+                          .addFnAttribute(Context, Attribute::MustProgress)
+                          .addFnAttribute(Context, Attribute::NoUnwind);
+    auto Declared = Next->getModule()->getOrInsertFunction(
+        ("air.fence_" + Kind).str(), FunctionType::get(Builder.getVoidTy(), {Handle->getType()}, false), Attributes
+    );
+    Builder.CreateCall(Declared, {Handle});
+  }
+};
+} // namespace
+
+PreservedAnalyses
+OrderReadsPass::run(Function &F, FunctionAnalysisManager &AM) {
+  SmallVector<CallInst *, 8> Atomics, Reads;
+  for (auto &I : instructions(F)) {
+    auto *Call = dyn_cast<CallInst>(&I);
+    if (!Call)
+      continue;
+    if (IsAtomic(*Call))
+      Atomics.push_back(Call);
+    else if (IsRead(*Call) && !Call->use_empty())
+      Reads.push_back(Call);
+  }
+  if (Reads.empty() || Atomics.empty())
+    return PreservedAnalyses::all();
+
+  auto &LI = AM.getResult<LoopAnalysis>(F);
+  auto &DL = F.getParent()->getDataLayout();
+  ReversePostOrderTraversal<Function *> Blocks(&F);
+  const bool Irreducible = containsIrreducibleCFG<BasicBlock *>(Blocks, LI);
+  bool Any = false;
+  {
+    Texels Texels(AM.getResult<ScalarEvolutionAnalysis>(F), LI, nullptr, DL);
+    ReadOrder Order(LI, Texels, Irreducible, DL);
+    for (auto *First : concat<CallInst *>(Atomics, Reads))
+      Any |= Order.Order(First);
+  }
+  if (!Any)
+    return PreservedAnalyses::all();
+  PreservedAnalyses Kept;
+  Kept.preserveSet<CFGAnalyses>();
+  return Kept;
 }
 
 } // namespace llvm::air

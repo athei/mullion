@@ -99,6 +99,7 @@ run(const ComPtr<ID3D12Device> &device, const Compiler &compiler, const StoreCas
   pso_desc.RasterizerState.DepthClipEnable = TRUE;
   pso_desc.PrimitiveTopologyType = c.patches()          ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH
                                    : c.stage == StorePS ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE
+                                   : c.strip()          ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE
                                                         : D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT;
   pso_desc.NumRenderTargets = 1;
   pso_desc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -186,6 +187,7 @@ run(const ComPtr<ID3D12Device> &device, const Compiler &compiler, const StoreCas
       list->SetGraphicsRoot32BitConstant(1, 1, 0);
       list->IASetPrimitiveTopology(c.patches()          ? D3D_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST
                                    : c.stage == StorePS ? D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST
+                                   : c.strip()          ? D3D_PRIMITIVE_TOPOLOGY_LINESTRIP
                                                         : D3D_PRIMITIVE_TOPOLOGY_POINTLIST);
       D3D12_VIEWPORT viewport{0, 0, 1, (float)store_size, 0, 1};
       D3D12_RECT scissor{0, 0, 1, (LONG)store_size};
@@ -252,7 +254,7 @@ main(int argc, char **argv) {
   // never ends. compiled as SM 5.0 or by DXC it ends
   if (argc < 4 && !compiler.dxc)
     std::erase_if(cases, [](auto &c) {
-      return c.stage == StoreHS && (c.form == StoreRead || c.form == StoreAtomic);
+      return c.stage == StoreHS && (c.form == StoreRead || c.form == StoreAtomic || c.form == StoreAdded);
     });
   // a stored shader would not be converted
   SetEnvironmentVariableA("MULLION_SHADER_CACHE", "0");

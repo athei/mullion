@@ -1,0 +1,14 @@
+# what tells the texels of a loop's last turn apart is taken to do so for every turn
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -277,7 +277,7 @@
+     SmallVector<std::pair<const SCEV *, const SCEV *>, 4> Pairs;
+     const bool Slices = SameView(*A, *B, Outermost, DL);
+     for (auto [CoordA, CoordB] : zip(Coordinates(A, Slices), Coordinates(B, Slices)))
+-      if (CoordA && CoordB && FixedIn(CoordA, Other) && FixedIn(CoordB, Other))
++      if (CoordA && CoordB)
+         Pairs.push_back({CoordA, CoordB});
+ 
+     // a coordinate differs in one turn of the loops they share

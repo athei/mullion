@@ -1,0 +1,14 @@
+# an atomic after the thread's read of the texel has no fence before it
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -919,7 +919,7 @@
+   // whether Next needs a fence to run after First. a read is over before what uses its value
+   bool
+   Needs(CallInst *First, CallInst *Next, bool Again) {
+-    if (IsRead(*First) ? !IsAtomic(*Next) : !IsRead(*Next) || Next->use_empty())
++    if (IsRead(*First) ? true : !IsRead(*Next) || Next->use_empty())
+       return false;
+     if (DifferentSlots(First->getArgOperand(0), Next->getArgOperand(0), DL) ||
+         (!Irreducible && Tex.Apart(First, Next, Outermost)))

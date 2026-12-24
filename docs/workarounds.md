@@ -58,6 +58,33 @@ these stages can have fences too. The tests are [`d3d12_store_order`](../tests/d
 [`d3d12_ray_store_order`](../tests/d3d12/d3d12_ray_store_order.cpp) and, for each stage but amplification and mesh
 shaders and a hull shader's control point phase, [`d3d12_stage_stores`](../tests/d3d12/d3d12_stage_stores.cpp).
 
+Nor does Metal order a store to a texel after the same thread's atomic on it, with a `texture.fence()` between the two
+or without: on an M5 Max, macOS 27.3, up to 99.8% of the texels kept the atomic's result. `texture.atomic_store()` in
+place of `texture.write()` keeps the order and took 0.7 to 1.1 times as long. An
+`atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device)` between the two keeps it as well;
+over `mem_flags::mem_texture` alone it does not. On a texture with neither `MTLTextureUsageShaderAtomic` nor
+`MTLTextureUsagePixelFormatView` every atomic store is lost, and Metal's API validation says nothing. So the converter
+([`drop_texture_fences.cpp`](../src/airconv/transforms/drop_texture_fences.cpp), `OrderStoresAfterAtomicsPass`) writes
+an atomic store only where the thread always runs an atomic through the same descriptor too, before or after it, and
+puts the fence before every other store an atomic can precede: a 64-bit one, which Metal has no atomic store for, one
+through another descriptor and one beside an atomic in a branch. An atomic store counts as an atomic here: a write after
+one is not ordered either. Two UAVs of a shader are taken to be different textures here too.
+
+A read of the texel has no order with the thread's own atomic either. After an atomic or an atomic store it returned the
+old value in 95 to 99.8% of the texels while another process kept the GPU busy, with a `texture.fence()` between the two
+as well. An `atomic_thread_fence` over `mem_flags::mem_device | mem_flags::mem_texture` at device scope keeps the order.
+Before an atomic or an atomic store it returned the later value in 0.2 to 0.5%; there a `texture.fence()` is enough, and
+an atomic that uses the value read needs none. `OrderReadsPass` puts both. Not ordered is an access in a function that is
+called and not inlined.
+
+The tests are [`d3d12_atomic_store_order`](../tests/d3d12/d3d12_atomic_store_order.cpp) and the `added` form of
+[`d3d12_stage_stores`](../tests/d3d12/d3d12_stage_stores.cpp).
+
+The fence is also there in a loop of a vertex, object or mesh function, and Metal aborts such a function after about
+20 ms. In plain Metal a vertex function's loop over 128x128 texels with a 64-bit atomic and a store each took 4.0 ms with
+it and 2.0 ms without. With it in each turn, a draw of 512 vertices that each store to 4096 texels and add to them ran,
+and one with 6144 texels hung an M5 Max.
+
 Not worked around: the same 16-bit view of a sign-extended bool also reaches `min` and `max` of two such values and a
 third (`min(min(v1, v2), a)` is `0xffff`). Doing so would cost every integer `min` and `max` an operation, and the
 values only come from comparisons a shader stores as integers; `tests/fuzz.py` still finds it in about one program in

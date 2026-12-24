@@ -1,0 +1,12 @@
+# an atomic store has no texel offset
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -711,7 +711,7 @@
+     Ops.push_back(Write->getArgOperand(2));
+   if (auto *Offset = Atomic->getArgOperand(Array ? 3 : 2);
+       Position->getType()->isVectorTy() && Offset->getType() == Position->getType())
+-    Ops.push_back(Offset);
++    (void)Offset;
+   IRBuilder<> Builder(Write);
+   Ops.push_back(Builder.getInt32(0)); // memory order relaxed
+   Ops.push_back(Write->getArgOperand(Write->arg_size() - 1));

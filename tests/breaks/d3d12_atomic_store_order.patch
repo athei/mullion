@@ -1,0 +1,15 @@
+# a store has no order after the thread's atomic on the texel
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -755,8 +755,7 @@
+     else if (IsStore(*Call))
+       Stores.push_back(Call);
+   }
+-  if (Atomics.empty() || Stores.empty())
+-    return PreservedAnalyses::all();
++  return PreservedAnalyses::all();
+ 
+   auto &LI = AM.getResult<LoopAnalysis>(F);
+   auto &DT = AM.getResult<DominatorTreeAnalysis>(F);

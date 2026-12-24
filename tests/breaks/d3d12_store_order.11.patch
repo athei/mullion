@@ -3,10 +3,10 @@
 # family native-metal3
 --- a/src/airconv/transforms/drop_texture_fences.cpp
 +++ b/src/airconv/transforms/drop_texture_fences.cpp
-@@ -508,7 +508,7 @@
+@@ -534,7 +534,7 @@
             match(Position, m_Select(m_Value(), m_Value(Inside), m_AllOnes())))
        Position = Inside;
-     if (Callee(*Store).startswith("air.write_texture_buffer")) {
+     if (Name.contains("texture_buffer")) {
 -      auto *InView = Slices ? ElementInView(Position) : nullptr;
 +      auto *InView = ElementInView(Position);
        return {InView ? Scalar(InView) : nullptr};
