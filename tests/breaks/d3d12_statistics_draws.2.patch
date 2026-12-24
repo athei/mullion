@@ -1,0 +1,12 @@
+# a command's record keeps what a geometry shader counted before
+--- a/src/d3d12/d3d12_command_signature.cpp
++++ b/src/d3d12/d3d12_command_signature.cpp
+@@ -416,7 +416,7 @@
+       source << "if (command_data.statistics) command_data.statistics[i] = 0;\n";
+     if (!is_compute)
+       source << "if (command_data.statistics && !command_data.statistics_cuts) {\n"
+-                "command_data.statistics[i] = {};\n"
++                "command_data.statistics[i].primitives = command_data.statistics[i].vertices = 0;\n"
+                 "if (!i) *command_data.pixel_statistics = {};\n"
+                 "}\n";
+     if (!rays)
