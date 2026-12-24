@@ -19,6 +19,79 @@
 - (void)set:(NSData *)key value:(dispatch_data_t)value;
 @end
 
+// the writes of one store that have not taken effect yet (writes()), the last one of each key: a lookup looks here
+// before it asks SQLite, so it finds what this process stored however late the write runs. the store's readers and
+// writers share it, those of Direct3D 11 and 12 among them
+@interface QueuedWrites : NSObject
++ (instancetype)ofStore:(NSString *)path;
+// a write is an array of its key and its value, or NSNull for a removal
+- (void)add:(NSArray *)write;
+- (void)remove:(NSArray *)write;
+// whether a write of the key is queued. `value` is then what it stores, retained, or nil for a removal
+- (bool)find:(NSData *)key value:(dispatch_data_t *)value;
+@end
+
+@interface QueuedWrites () {
+  os_unfair_lock _lock;
+  NSMutableDictionary<NSData *, NSArray *> *_last;
+}
+@end
+
+@implementation QueuedWrites
+
++ (instancetype)ofStore:(NSString *)path {
+  static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
+  static NSMutableDictionary<NSString *, QueuedWrites *> *stores;
+  os_unfair_lock_lock(&lock);
+  if (!stores)
+    stores = [[NSMutableDictionary alloc] init];
+  QueuedWrites *queued = [stores objectForKey:path];
+  if (!queued) {
+    queued = [[QueuedWrites alloc] init];
+    [stores setObject:queued forKey:path];
+    [queued release];
+  }
+  os_unfair_lock_unlock(&lock);
+  return queued;
+}
+
+- (instancetype)init {
+  if ((self = [super init])) {
+    _lock = OS_UNFAIR_LOCK_INIT;
+    _last = [[NSMutableDictionary alloc] init];
+  }
+  return self;
+}
+
+- (void)add:(NSArray *)write {
+  os_unfair_lock_lock(&_lock);
+  [_last setObject:write forKey:[write objectAtIndex:0]];
+  os_unfair_lock_unlock(&_lock);
+}
+
+- (void)remove:(NSArray *)write {
+  os_unfair_lock_lock(&_lock);
+  // a later write of the key stays
+  if ([_last objectForKey:[write objectAtIndex:0]] == write)
+    [_last removeObjectForKey:[write objectAtIndex:0]];
+  os_unfair_lock_unlock(&_lock);
+}
+
+- (bool)find:(NSData *)key value:(dispatch_data_t *)value {
+  os_unfair_lock_lock(&_lock);
+  id queued = [[_last objectForKey:key] objectAtIndex:1];
+  *value = queued == [NSNull null] ? nil : [queued retain];
+  os_unfair_lock_unlock(&_lock);
+  return queued != nil;
+}
+
+- (void)dealloc {
+  [_last release];
+  [super dealloc];
+}
+
+@end
+
 // a connection to the store with the lookup prepared on it. connections are opened without SQLite's own mutexes, so
 // each is used by one thread at a time
 struct reader_connection {
@@ -31,6 +104,7 @@ struct reader_connection {
 enum { kReaderConnections = 8, kBusyTimeoutMs = 100 };
 
 @interface CacheReader () {
+  QueuedWrites *_queued;
   NSString *_dbPath;
   NSString *_sqlGet;
   // the connections no lookup is using. a lookup takes one, or opens another when all are taken, so the lookups of
@@ -182,6 +256,7 @@ remove_other_versions(NSString *stem, NSString *kept, NSMutableData *archives) {
       return nil;
     }
     _dbPath = [versioned(dbPath, version) copy];
+    _queued = [[QueuedWrites ofStore:_dbPath] retain];
     _sqlGet = [[NSString alloc] initWithFormat:@"SELECT value FROM cache_%llu WHERE key = ?;", version];
     // the first connection tells whether the store can be read at all
     if (!reader_open(_dbPath, _sqlGet, &_idle[0])) {
@@ -194,6 +269,9 @@ remove_other_versions(NSString *stem, NSString *kept, NSMutableData *archives) {
 }
 
 - (dispatch_data_t)get:(NSData *)key NS_RETURNS_RETAINED {
+  dispatch_data_t queued;
+  if ([_queued find:key value:&queued])
+    return queued;
   struct reader_connection connection;
   os_unfair_lock_lock(&_lock);
   bool taken = _idle_count > 0;
@@ -237,6 +315,7 @@ remove_other_versions(NSString *stem, NSString *kept, NSMutableData *archives) {
 - (void)dealloc {
   for (unsigned i = 0; i < _idle_count; i++)
     reader_close(_idle[i]);
+  [_queued release];
   [_dbPath release];
   [_sqlGet release];
   [super dealloc];
@@ -245,6 +324,7 @@ remove_other_versions(NSString *stem, NSString *kept, NSMutableData *archives) {
 @end
 
 @interface CacheWriter () {
+  QueuedWrites *_queued;
   sqlite3 *_db;
   sqlite3_stmt *_stmt, *_delete_stmt, *_archive_stmt;
   uint64_t _version;
@@ -322,6 +402,7 @@ writes(void) {
     remove_other_versions([[dbPath stringByDeletingPathExtension] stringByAppendingString:@"."],
                           versioned(dbPath, version), nil);
     dbPath = versioned(dbPath, version);
+    _queued = [[QueuedWrites ofStore:dbPath] retain];
     NSString *lockPath = [dbPath stringByAppendingString:@"-lock"];
     _lock_fd = open([lockPath fileSystemRepresentation], O_RDWR | O_CREAT, 0666);
     if (_lock_fd < 0) {
@@ -395,6 +476,8 @@ writes(void) {
 - (void)set:(NSData *)key value:(dispatch_data_t)value {
   if (atomic_load_explicit(&detached, memory_order_acquire))
     return;
+  // the batch holds it until its transaction has ended
+  NSArray *write = [[NSArray alloc] initWithObjects:key, value ? (id)value : [NSNull null], nil];
   os_unfair_lock_lock(&enqueue_lock);
   if (tail_writer != self) {
     NSMutableDictionary *batch = [[NSMutableDictionary alloc] init];
@@ -409,13 +492,18 @@ writes(void) {
       os_unfair_lock_unlock(&enqueue_lock);
       @autoreleasepool {
         [self writeBatch:batch];
+        // from here on a lookup finds them in the store
+        for (NSArray *written in batch.allValues)
+          [_queued remove:written];
       }
     });
     [batch release];
   }
-  // readers see the transaction at commit, including the last set or removal of each key
-  tail_batch[key] = (id)value ?: [NSNull null];
+  // a store's writers add to its table in the order their batches run
+  [_queued add:write];
+  tail_batch[key] = write;
   os_unfair_lock_unlock(&enqueue_lock);
+  [write release];
 }
 
 - (BOOL)lockStore {
@@ -466,12 +554,11 @@ writes(void) {
   if (![self lockStore])
     return;
   int rc = sqlite3_exec(_db, "BEGIN IMMEDIATE", NULL, NULL, NULL);
-  for (NSData *key in batch.allKeys) {
+  for (NSArray *write in batch.allValues) {
     if (rc != SQLITE_OK)
       break;
-    id value = batch[key];
-    rc = [self write:key value:value == [NSNull null] ? NULL : (dispatch_data_t)value];
-    [batch removeObjectForKey:key];
+    id value = write[1];
+    rc = [self write:write[0] value:value == [NSNull null] ? NULL : (dispatch_data_t)value];
   }
   [self finishTransaction:rc];
 }
@@ -522,6 +609,7 @@ writes(void) {
     sqlite3_close(_db);
   if (_lock_fd >= 0)
     close(_lock_fd);
+  [_queued release];
   [super dealloc];
 }
 

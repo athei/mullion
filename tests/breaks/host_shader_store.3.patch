@@ -1,0 +1,13 @@
+# an earlier write of a key takes the later one out of the queue's table.
+--- a/src/winemetal/unix/cache.c
++++ b/src/winemetal/unix/cache.c
+@@ -71,8 +71,7 @@
+ - (void)remove:(NSArray *)write {
+   os_unfair_lock_lock(&_lock);
+   // a later write of the key stays
+-  if ([_last objectForKey:[write objectAtIndex:0]] == write)
+-    [_last removeObjectForKey:[write objectAtIndex:0]];
++  [_last removeObjectForKey:[write objectAtIndex:0]];
+   os_unfair_lock_unlock(&_lock);
+ }
+ 

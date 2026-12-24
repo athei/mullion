@@ -1,0 +1,13 @@
+# a write stays in the queue's table after it has run.
+--- a/src/winemetal/unix/cache.c
++++ b/src/winemetal/unix/cache.c
+@@ -495,9 +495,6 @@
+       os_unfair_lock_unlock(&enqueue_lock);
+       @autoreleasepool {
+         [self writeBatch:batch];
+-        // from here on a lookup finds them in the store
+-        for (NSArray *written in batch.allValues)
+-          [_queued remove:written];
+       }
+     });
+     [batch release];
