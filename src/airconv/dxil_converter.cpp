@@ -1111,7 +1111,8 @@ if (auto resources = M.getNamedMetadata("dx.resources")) {
         } else if (cls == UAV) {
           info.uavMap[id].read |= read;
           info.uavMap[id].written |= written;
-          if (how == TextureStore || how == TextureStoreSample)
+          if (how == TextureStore || how == TextureStoreSample ||
+              (how == BufferStore && info.uavMap[id].resource_type == shader::common::ResourceType::TextureBuffer))
             stores[id].push_back(consumer);
         }
       }

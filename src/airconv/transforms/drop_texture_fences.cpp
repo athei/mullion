@@ -361,6 +361,22 @@ private:
            (match(V, m_Or(m_Value(A), m_Value(B))) && haveNoCommonBitsSet(A, B, SimplifyQuery(DL)));
   }
 
+  static bool
+  IsProduct(Value *V, Value *&A, Value *&B) {
+    return match(V, m_Mul(m_Value(A), m_Value(B))) || match(V, m_Shl(m_Value(A), m_Value(B)));
+  }
+
+  // null for a shift by a value that is not constant. InstCombine writes a product with a power of two as a shift
+  const SCEV *
+  Product(Value *V, const SCEV *Left, const SCEV *Right) {
+    if (cast<BinaryOperator>(V)->getOpcode() == Instruction::Mul)
+      return SE.getMulExpr(Left, Right);
+    auto *Bits = dyn_cast<SCEVConstant>(Right);
+    if (!Bits || Bits->getAPInt().uge(Bits->getAPInt().getBitWidth()))
+      return nullptr;
+    return SE.getMulExpr(Left, SE.getConstant(APInt(Bits->getAPInt().getBitWidth(), 1) << Bits->getAPInt()));
+  }
+
   // InstCombine writes (x + 2^(n - 1)) & (2^n - 1) as an xor with that bit, also behind an or with bits above the mask.
   // `Value`, whose low bits LowBits follows, with the highest of them flipped, as the sum it was. null for another xor
   const SCEV *
@@ -387,7 +403,7 @@ private:
     return SE.getAddExpr(High, SE.getZeroExtendExpr(Moved, Value->getType()));
   }
 
-  // ScalarEvolution does not look into the elements a sum takes from a vector
+  // ScalarEvolution does not look into the elements a sum or a product takes from a vector
   const SCEV *
   Scalar(Value *V) {
     auto Seen = Components.find({V, 0});
@@ -400,6 +416,8 @@ private:
       Found = Component(A, At->getZExtValue());
     else if (IsSum(V, A, B))
       Found = SE.getAddExpr(Scalar(A), Scalar(B));
+    else if (IsProduct(V, A, B))
+      Found = Product(V, Scalar(A), Scalar(B));
     else if (match(V, m_Xor(m_Value(A), m_Value(B))))
       Found = Flipped(Scalar(A), Scalar(B));
     if (!Found)
@@ -455,17 +473,12 @@ private:
       return From < Size ? Component(Shuffle->getOperand(0), From) : Component(Shuffle->getOperand(1), From - Size);
     }
     bool Sum = IsSum(V, A, B);
-    if (Sum || match(V, m_Mul(m_Value(A), m_Value(B))) || match(V, m_Shl(m_Value(A), m_Value(B)))) {
+    if (Sum || IsProduct(V, A, B)) {
       auto *Left = Component(A, I), *Right = Component(B, I);
       if (!Left || !Right)
         return nullptr;
-      if (Sum)
-        return SE.getAddExpr(Left, Right);
-      if (cast<BinaryOperator>(V)->getOpcode() == Instruction::Mul)
-        return SE.getMulExpr(Left, Right);
-      // InstCombine writes a product with a power of two as a shift
-      if (auto *Bits = dyn_cast<SCEVConstant>(Right); Bits && Bits->getAPInt().ult(32))
-        return SE.getMulExpr(Left, SE.getConstant(APInt(32, 1) << Bits->getAPInt()));
+      if (auto *Found = Sum ? SE.getAddExpr(Left, Right) : Product(V, Left, Right))
+        return Found;
     }
     if (auto *Masked = LowBits(V, I))
       return Masked;
@@ -499,8 +512,25 @@ private:
     return nullptr;
   }
 
-  // the store's coordinates and, of an array, its layer. null is one the analysis does not follow. a layer, and z of a
-  // 3D texture, counts from the first slice of its view, so without Slices, for two views, it is left out
+  // the element of its view that a store to a typed buffer names, or null. the converter's TexelAddress takes it as it
+  // is where the view has no Metal texture, and else makes it element * (1 or 3) + the view's first texel, which is
+  // another texel for each element
+  static Value *
+  ElementInView(Value *Position) {
+    Value *A, *B;
+    if (!match(Position, m_Select(m_Value(), m_Value(A), m_Value(B))))
+      return nullptr;
+    auto Texel = [](Value *V, Value *Element) {
+      auto One = m_SpecificInt(1), Three = m_SpecificInt(3);
+      auto Texels = m_CombineOr(m_Select(m_Value(), One, Three), m_Select(m_Value(), Three, One));
+      return match(V, m_c_Add(m_c_Mul(m_Specific(Element), Texels), m_Value()));
+    };
+    return Texel(A, B) ? B : Texel(B, A) ? A : nullptr;
+  }
+
+  // the store's coordinates and, of an array, its layer. null is one the analysis does not follow. a layer, z of a 3D
+  // texture and a typed buffer's element count from the first of their view, so without Slices, for two views, they are
+  // left out
   SmallVector<const SCEV *, 4>
   Coordinates(CallInst *Store, bool Slices) {
     SmallVector<const SCEV *, 4> All;
@@ -510,6 +540,10 @@ private:
     while (match(Position, m_Select(m_Value(), m_AllOnes(), m_Value(Inside))) ||
            match(Position, m_Select(m_Value(), m_Value(Inside), m_AllOnes())))
       Position = Inside;
+    if (Callee(*Store).startswith("air.write_texture_buffer")) {
+      auto *InView = Slices ? ElementInView(Position) : nullptr;
+      return {InView ? Scalar(InView) : nullptr};
+    }
     if (auto *Vector = dyn_cast<FixedVectorType>(Position->getType()))
       for (unsigned I = 0; I < (Slices ? Vector->getNumElements() : 2); I++)
         All.push_back(Component(Position, I));

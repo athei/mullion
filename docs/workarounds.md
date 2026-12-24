@@ -31,9 +31,11 @@ Metal, so a macOS release can be checked for it without Mullion.
 
 A thread's stores to a texture have no order in Metal: it can keep the first of two to one texel, which Direct3D does
 not allow. On an M5 Max, macOS 27.3, plain Metal kept it in 6 to 12% of the texels, on Metal 3 and Metal 4 queues; a
-`texture.fence()` between the two keeps the second, `atomic_thread_fence(mem_flags::mem_texture)` does not. The
-converter fences a store that another can follow, except where it can tell that the other is to another texel, or of the
-same value through the same view ([`drop_texture_fences.cpp`](../src/airconv/transforms/drop_texture_fences.cpp)).
+`texture.fence()` between the two keeps the second, `atomic_thread_fence(mem_flags::mem_texture)` does not. A typed
+buffer is a texture in this too, but it loses stores rarely: in 53 to 114 of 20,000 dispatches of 256x256 threads while
+another process kept the GPU busy, and in none without that process. The converter fences a store that another can
+follow, except where it can tell that the other is to another texel, or of the same value through the same view
+([`drop_texture_fences.cpp`](../src/airconv/transforms/drop_texture_fences.cpp)).
 
 Vertex, hull, domain, geometry, amplification and mesh shaders become Metal vertex, object and mesh functions, and
 there a loop of fenced stores hangs the GPU: on an M5 Max, 256 invocations of a vertex shader or 255 of a domain shader
@@ -42,7 +44,7 @@ shaders. One behind the outermost loop keeps the order of a store in it and a la
 loop did. Without it, with 65536 invocations that store to 8 texels each in two loops, an M5 Max kept the first store in
 4 to 5424 of 524288 texels in some draws of vertex shaders, alone and before a geometry or hull shader, and of hull and
 domain shaders. A texture the shader also reads or changes with an atomic has its fences in loops too. Not ordered in
-these stages are
+these stages are, for textures and typed buffers alike,
 
 - two stores to a texel within one loop, which only a fence in each turn would order
 - two stores in a row in a function that is called and not inlined, or one in it and one in its caller

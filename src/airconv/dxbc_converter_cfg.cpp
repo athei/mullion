@@ -111,10 +111,7 @@ find_repeated_stores(const std::vector<std::unique_ptr<BasicBlock>> &all_bb, Sha
   std::map<uint32_t, std::map<const BasicBlock *, uint32_t>> stores;
   for (auto &bb : all_bb)
     bb->instructions.for_each(patterns{
-        [&](const InstStoreUAVTyped &store) {
-          if (shader_info.uavMap[store.dst.range_id].resource_type != ResourceType::TextureBuffer)
-            stores[store.dst.range_id][bb.get()]++;
-        },
+        [&](const InstStoreUAVTyped &store) { stores[store.dst.range_id][bb.get()]++; },
         [](const auto &) {},
     });
   for (auto &[range_id, blocks] : stores) {

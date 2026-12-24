@@ -1,0 +1,29 @@
+# a typed buffer stored to twice is not fenced
+# family native
+# family native-metal3
+--- a/src/airconv/dxbc_converter_cfg.cpp
++++ b/src/airconv/dxbc_converter_cfg.cpp
+@@ -111,7 +111,10 @@
+   std::map<uint32_t, std::map<const BasicBlock *, uint32_t>> stores;
+   for (auto &bb : all_bb)
+     bb->instructions.for_each(patterns{
+-        [&](const InstStoreUAVTyped &store) { stores[store.dst.range_id][bb.get()]++; },
++        [&](const InstStoreUAVTyped &store) {
++          if (shader_info.uavMap[store.dst.range_id].resource_type != ResourceType::TextureBuffer)
++            stores[store.dst.range_id][bb.get()]++;
++        },
+         [](const auto &) {},
+     });
+   for (auto &[range_id, blocks] : stores) {
+--- a/src/airconv/dxil_converter.cpp
++++ b/src/airconv/dxil_converter.cpp
+@@ -1116,8 +1116,7 @@
+         } else if (cls == UAV) {
+           info.uavMap[id].read |= read;
+           info.uavMap[id].written |= written;
+-          if (how == TextureStore || how == TextureStoreSample ||
+-              (how == BufferStore && info.uavMap[id].resource_type == shader::common::ResourceType::TextureBuffer))
++          if (how == TextureStore || how == TextureStoreSample)
+             stores[id].push_back(consumer);
+         }
+       }
