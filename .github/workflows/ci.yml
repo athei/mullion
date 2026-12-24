@@ -268,7 +268,7 @@ jobs:
           for f in \
             aarch64-windows/d3d10core.dll aarch64-windows/d3d11.dll aarch64-windows/d3d12.dll \
             aarch64-windows/dxgi.dll aarch64-windows/nvapi64.dll aarch64-windows/nvngx.dll \
-            aarch64-unix/winemetal.so; do
+            aarch64-unix/mullionmetal.so; do
             test -f "$dir/$f" || { echo "::error::missing $f in package"; exit 1; }
           done
 

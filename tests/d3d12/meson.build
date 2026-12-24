@@ -17,7 +17,7 @@ test('d3d12_indirect_memory_dxbc', exe, args: ['dxbc'], timeout: 600)
 executable('d3d12_held', 'd3d12_held.cpp', dependencies: d3d12_test_deps)
 # runs tests/flight.py reads the flight recorder's dumps of
 executable('d3d12_flight', 'd3d12_flight.cpp', dependencies: d3d12_test_deps + [cpp.find_library('d3d11')])
-# links no Mullion DLL: it loads winemetal.dll and frees it (tests/flight.py, unloaded)
+# links no Mullion DLL: it loads mullionmetal.dll and frees it (tests/flight.py, unloaded)
 executable('d3d12_flight_unload', 'd3d12_flight_unload.cpp')
 exe = executable('d3d12_d3d11on12', ['d3d12_d3d11on12.cpp'], dependencies: d3d12_test_deps + [cpp.find_library('d3d11')])
 test('d3d12_d3d11on12', exe, timeout: 600)

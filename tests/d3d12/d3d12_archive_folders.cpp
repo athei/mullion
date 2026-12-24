@@ -41,7 +41,7 @@ main(int argc, char **argv) {
   if (argc > 4 && !strcmp(argv[2], "child")) {
     std::string step = argv[3], metal = std::string(argv[4]) + "\\metal";
     unsigned before = folders(metal);
-    auto set = (decltype(&WMTSetMetalShaderCachePath))GetProcAddress(GetModuleHandleA("winemetal.dll"), "WMTSetMetalShaderCachePath");
+    auto set = (decltype(&WMTSetMetalShaderCachePath))GetProcAddress(GetModuleHandleA("mullionmetal.dll"), "WMTSetMetalShaderCachePath");
     if (!set(unix_path(metal).c_str()))
       return printf("failed: the Metal cache folder was not taken\n"), 100;
     // the folders that were there are removed off the starting thread: `start` waits for them to go, `beside` for

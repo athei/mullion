@@ -25,7 +25,7 @@ Mullion handles graphics only; Wine runs the rest of the game. It is a pre-relea
    ./install.sh "$WINE_ROOT" "$WINEPREFIX"
    ```
 
-4. Launch the game. On the first run, macOS blocks `winemetal.so`; allow it under System Settings > Privacy & Security, then launch the game again.
+4. Launch the game. On the first run, macOS blocks `mullionmetal.so`; allow it under System Settings > Privacy & Security, then launch the game again.
 
 The first launch of a game converts its shaders and builds Metal pipelines, which can take a minute in large titles. Both caches are saved to disk so later launches reuse them.
 

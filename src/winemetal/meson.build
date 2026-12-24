@@ -35,7 +35,7 @@ else
   error('One of the options -Dwine_build_path or -Dwine_install_path is required')
 endif
 
-winemetal_dll = shared_library('winemetal', winemetal_src,
+winemetal_dll = shared_library('mullionmetal', winemetal_src,
   name_prefix         : '',
   dependencies        : [ lib_winecrt0, lib_ntdll, lib_dbghelp, airconv_forward_dep ],
   include_directories : mullion_include_path,
@@ -52,7 +52,7 @@ winemetal_dep = declare_dependency(
 
 custom_target('postprocess_lib',
   input : winemetal_dll,
-  output: 'winemetal.dll.postproc',
+  output: 'mullionmetal.dll.postproc',
   command : [ winebuild, '--builtin', '@INPUT@' ],
   depends : winemetal_dll,
   build_by_default : true

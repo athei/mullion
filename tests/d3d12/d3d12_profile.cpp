@@ -102,7 +102,7 @@ child(char **argv, const ComPtr<ID3D12Device> &device, const std::string &vs, co
     facts << sha1(vs) + sha1(code) << '\n';
   for (auto &code : cs)
     facts << sha1(code) << '\n';
-  auto bridge = LoadLibraryA("winemetal.dll");
+  auto bridge = LoadLibraryA("mullionmetal.dll");
   auto write = (UINT (*)(const char *, const char *, UINT64))GetProcAddress(bridge, "WMTDiagWrite");
   const UINT pid = write ? write(nullptr, nullptr, 0) : 0;
   char setting[32]{};

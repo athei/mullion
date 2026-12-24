@@ -122,12 +122,12 @@ main(int argc, char **argv) {
 #endif
   if (mode == "d3d11")
     return d3d11();
-  auto metal = LoadLibraryA("winemetal.dll");
+  auto metal = LoadLibraryA("mullionmetal.dll");
   auto site = (const void *(*)(const char *))GetProcAddress(metal, "WMTFlightSite");
   auto record = (void (*)(const void *, uint64_t, uint64_t, uint64_t, uint64_t))GetProcAddress(metal, "WMTFlightRecord");
   auto dump = (void (*)(const char *))GetProcAddress(metal, "WMTFlightDump");
   if (mode == "busy") {
-    if (!expect(site && record && dump, "winemetal.dll has no flight recorder"))
+    if (!expect(site && record && dump, "mullionmetal.dll has no flight recorder"))
       return verdict();
     auto mark = site("busy %llu"), noise = site("noise %llu");
     record(mark, 0, 0, 0, 0);
@@ -165,7 +165,7 @@ main(int argc, char **argv) {
   if (mode == "host") {
     auto devices = (uint64_t (*)())GetProcAddress(metal, "WMTCopyAllDevices");
     auto release = (void (*)(uint64_t))GetProcAddress(metal, "NSObject_release");
-    if (!expect(devices && release, "winemetal.dll has no WMTCopyAllDevices or NSObject_release"))
+    if (!expect(devices && release, "mullionmetal.dll has no WMTCopyAllDevices or NSObject_release"))
       return verdict();
     const uint64_t array = devices();
     release(array);
@@ -178,7 +178,7 @@ main(int argc, char **argv) {
   if (mode == "cost") {
     // what a record costs its thread: records for a second of QueryPerformanceCounter time, in rounds of a ring's
     // worth said generously, and the time a record took on average
-    if (!expect(site && record, "winemetal.dll has no flight recorder"))
+    if (!expect(site && record, "mullionmetal.dll has no flight recorder"))
       return verdict();
     auto at = site("cost %llu %llu %llu %llu");
     LARGE_INTEGER frequency, began, now;

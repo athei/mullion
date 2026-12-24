@@ -218,8 +218,8 @@ about a minute; what it found is in [workarounds.md](workarounds.md#in-the-shade
 the build's tests through each lane, the lane's DLLs beside a copy of each test's program, and lists first the tests
 Mullion alone fails. On the M6 (macOS 27.3) every D3D10 and D3D11 test Mullion fails, DXVK-MacOS fails with the same
 count of wrong results (`d3d11_fullscreen` aside), which puts those failures in the Apple GPU, the tests' expectations
-or what both share, not Mullion's D3D11. That DXVK reaches Metal through `winemetal.dll` as Mullion does, so a fault
-of the bridge would show in both; D3D12 needs a lane of its own (VKD3D-Proton, D3DMetal).
+or what both share, not Mullion's D3D11. That DXVK reaches Metal through `winemetal.dll`, which `mullionmetal.dll`
+comes from, so a fault both bridges have would show in both; D3D12 needs a lane of its own (VKD3D-Proton, D3DMetal).
 
 **9.6 Historical D3DMetal comparisons.** The comparison in `tests/compare` required an x86_64 macOS executable
 for D3DMetal's calling convention. The ARM64X build does not produce that executable. Keep those results separate

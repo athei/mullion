@@ -45,7 +45,7 @@ main(int argc, char **argv) {
   SetEnvironmentVariableA("MULLION_SHADER_CACHE_PATH", unix_name(wide));
   // the calls counted are a creation's own: its Metal pipeline is made at the create call here
   SetEnvironmentVariableA("MULLION_D3D12_DEFER_PIPELINES", "0");
-  auto winemetal = LoadLibraryA("winemetal.dll");
+  auto winemetal = LoadLibraryA("mullionmetal.dll");
   auto time_calls = (decltype(&WMTDiagTimeCalls))GetProcAddress(winemetal, "WMTDiagTimeCalls");
   auto totals = (decltype(&WMTDiagTakeCalls))GetProcAddress(winemetal, "WMTDiagTakeCalls");
   CHECK(time_calls && totals ? S_OK : E_FAIL);

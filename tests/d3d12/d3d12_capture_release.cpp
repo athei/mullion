@@ -82,7 +82,7 @@ main() {
   auto window = CreateWindowA(wc.lpszClassName, wc.lpszClassName, WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 160, 160,
                               nullptr, nullptr, wc.hInstance, nullptr);
   CHECK(window ? S_OK : E_FAIL);
-  auto winemetal = GetModuleHandleA("winemetal.dll");
+  auto winemetal = GetModuleHandleA("mullionmetal.dll");
   auto totals = (decltype(&WMTDiagTakeCalls))GetProcAddress(winemetal, "WMTDiagTakeCalls");
   ((decltype(&WMTDiagTimeCalls))GetProcAddress(winemetal, "WMTDiagTimeCalls"))();
   static WMTDiagCall calls[WMTUnixCallCount];

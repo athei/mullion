@@ -234,7 +234,7 @@ main(int argc, char **argv) {
     return verdict();
   if (argc > 2 && !strcmp(argv[2], "shaders"))
     return verdict();
-  auto bridge = LoadLibraryA("winemetal.dll");
+  auto bridge = LoadLibraryA("mullionmetal.dll");
   auto all_devices = reinterpret_cast<decltype(&WMTCopyAllDevices)>(GetProcAddress(bridge, "WMTCopyAllDevices"));
   auto object = reinterpret_cast<decltype(&NSArray_object)>(GetProcAddress(bridge, "NSArray_object"));
   // typed here: a bridge without Metal 4 declares no MTL4CounterHeap_new

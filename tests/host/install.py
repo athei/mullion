@@ -24,7 +24,7 @@ class Install(unittest.TestCase):
             (self.cx / path).parent.mkdir(parents=True, exist_ok=True)
             (self.cx / path).write_text("CrossOver's")
         self.release = self.home / "release"
-        for path in ["x86_64-windows/d3d12.dll", "x86_64-unix/winemetal.so", "aarch64-windows/d3d12.dll",
+        for path in ["x86_64-windows/d3d12.dll", "x86_64-unix/mullionmetal.so", "aarch64-windows/d3d12.dll",
                      "i386-windows/d3d11.dll"]:
             (self.release / path).parent.mkdir(parents=True, exist_ok=True)
             (self.release / path).write_text("Mullion's")
@@ -61,7 +61,7 @@ class Install(unittest.TestCase):
                     self.assertEqual((root / linked).resolve(), (self.cx / linked).resolve())
                     self.assertTrue((root / linked).is_symlink())
                 self.assertEqual({str(path.relative_to(root / "lib/dxmt")) for path in (root / "lib/dxmt").rglob("*.*")},
-                                 {"x86_64-windows/d3d12.dll", "x86_64-unix/winemetal.so", "aarch64-windows/d3d12.dll",
+                                 {"x86_64-windows/d3d12.dll", "x86_64-unix/mullionmetal.so", "aarch64-windows/d3d12.dll",
                                   "i386-windows/d3d11.dll"})
                 self.assertEqual((root / "lib/dxmt/x86_64-windows/d3d12.dll").read_text(), "Mullion's")
                 self.assertEqual((self.cx / "lib/dxmt/x86_64-windows/d3d11.dll").read_text(), "CrossOver's")
@@ -80,7 +80,7 @@ class Install(unittest.TestCase):
                                   env={"HOME": str(self.home), "PATH": "/usr/bin:/bin"})
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertEqual({str(path.relative_to(wine / "lib/wine")) for path in (wine / "lib/wine").rglob("*.*")},
-                             {{"x86_64-windows": "x86_64-windows/d3d12.dll", "x86_64-unix": "x86_64-unix/winemetal.so",
+                             {{"x86_64-windows": "x86_64-windows/d3d12.dll", "x86_64-unix": "x86_64-unix/mullionmetal.so",
                                "i386-windows": "i386-windows/d3d11.dll"}[kind] for kind in kinds})
             windows = prefix / "drive_c/windows"
             self.assertEqual([path.name for path in (windows / "system32").iterdir()], ["d3d12.dll"])

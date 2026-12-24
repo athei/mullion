@@ -38,7 +38,7 @@ main(int argc, char **argv) {
   SetEnvironmentVariableA("MULLION_D3D12_DEFER_PIPELINES", "0");
   ComPtr<ID3D12Device> device;
   CHECK(make_device(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)));
-  auto winemetal = GetModuleHandleA("winemetal.dll");
+  auto winemetal = GetModuleHandleA("mullionmetal.dll");
   ((decltype(&WMTDiagTimeCalls))GetProcAddress(winemetal, "WMTDiagTimeCalls"))();
   auto totals = (decltype(&WMTDiagTakeCalls))GetProcAddress(winemetal, "WMTDiagTakeCalls");
   auto rs = root_signature(device.Get(), {});

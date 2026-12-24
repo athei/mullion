@@ -81,7 +81,7 @@ RWBuffer<uint> result : register(u0);
   }
   const bool profile = strstr(argv[2], "profile"), exhaust = strstr(argv[2], "exhaust");
   std::minstd_rand next(seed);
-  auto bridge = LoadLibraryA("winemetal.dll");
+  auto bridge = LoadLibraryA("mullionmetal.dll");
   auto devices = (UINT64 (*)())GetProcAddress(bridge, "WMTCopyAllDevices");
   auto object = (UINT64 (*)(UINT64, UINT64))GetProcAddress(bridge, "NSArray_object");
   auto make = (UINT64 (*)(UINT64, UINT, bool))GetProcAddress(bridge, "MTLCounterSampleBuffer_newTimestampBuffer");

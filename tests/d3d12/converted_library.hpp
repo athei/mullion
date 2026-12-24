@@ -76,7 +76,7 @@ inline bool
 observe_shaders() {
   auto module = (BYTE *)GetModuleHandleA("d3d12core.dll");
   bitcode_bytes = reinterpret_cast<decltype(bitcode_bytes)>(
-      GetProcAddress(GetModuleHandleA("winemetal.dll"), "SM50GetCompiledBitcode")
+      GetProcAddress(GetModuleHandleA("mullionmetal.dll"), "SM50GetCompiledBitcode")
   );
   if (!module || !bitcode_bytes)
     return false;

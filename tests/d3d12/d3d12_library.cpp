@@ -71,7 +71,7 @@ count_compile(sm50_shader_t shader, SM50_SHADER_COMPILATION_ARGUMENT_DATA *args,
 static bool
 count_imports() {
   auto module = (BYTE *)GetModuleHandleA("d3d12core.dll");
-  if (!GetModuleHandleA("winemetal.dll") || !module)
+  if (!GetModuleHandleA("mullionmetal.dll") || !module)
     return false;
   auto dos = (IMAGE_DOS_HEADER *)module;
   auto nt = (IMAGE_NT_HEADERS *)(module + dos->e_lfanew);
@@ -234,7 +234,7 @@ main(int argc, char **argv) {
   }
   if (instrumented) {
     step("seed %u: compiled-data bridge bounds", seed);
-    auto module = GetModuleHandleA("winemetal.dll");
+    auto module = GetModuleHandleA("mullionmetal.dll");
     auto make = (decltype(&DispatchData_alloc_init))GetProcAddress(module, "DispatchData_alloc_init");
     auto fetch = (decltype(&DispatchData_getBytes))GetProcAddress(module, "DispatchData_getBytes");
     auto release = (decltype(&NSObject_release))GetProcAddress(module, "NSObject_release");

@@ -8,11 +8,14 @@
 #define WINEMETAL_API
 #include "../winemetal_thunks.h"
 
+// a process has one Objective-C class of a name, and DXMT's bridge has these two as well
+__attribute__((objc_runtime_name("MullionCacheReader")))
 @interface CacheReader : NSObject
 - (instancetype)initWithPath:(NSString *)path version:(uint64_t)version;
 - (dispatch_data_t)get:(NSData *)key NS_RETURNS_RETAINED;
 @end
 
+__attribute__((objc_runtime_name("MullionCacheWriter")))
 @interface CacheWriter : NSObject
 - (instancetype)initWithPath:(NSString *)path version:(uint64_t)version;
 - (void)set:(NSData *)key value:(dispatch_data_t)value;
