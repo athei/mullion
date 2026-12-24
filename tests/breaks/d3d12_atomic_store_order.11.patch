@@ -1,0 +1,14 @@
+# an atomic store is no atomic to the stores after it
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -803,7 +803,7 @@
+       Known = Atomics.size();
+       for (auto *Store : Stores)
+         if (!Ordered.lookup(Store) && BecomesAtomic(Store))
+-          Atomics.push_back(Store);
++          Known = Atomics.size();
+     }
+   }
+   for (auto [Store, Shows] : Ordered) {

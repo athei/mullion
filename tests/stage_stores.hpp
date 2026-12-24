@@ -9,11 +9,13 @@
 #include <vector>
 
 // a vertex shader alone, before a geometry shader and before a hull shader, which Metal runs as different functions, a
-// hull shader's patch constant function, a domain, a geometry, a pixel and a compute shader, and a domain shader before
-// a geometry shader, which one Metal function runs
-static const char *const store_stages[] = {"vs", "vs-gs", "vs-hs", "hs", "ds", "gs", "ps", "cs", "ds-gs"};
+// hull shader's patch constant function, a domain, a geometry, a pixel and a compute shader, a domain shader before a
+// geometry shader, which one Metal function runs, and a vertex shader before one that takes a line strip, which has
+// each of its stores and atomics in a branch of its own if it is DXBC
+static const char *const store_stages[] = {"vs", "vs-gs", "vs-hs", "hs", "ds",
+                                           "gs", "ps",    "cs",    "ds-gs", "vs-gs-strip"};
 enum StoreStage { StoreVS, StoreVSBeforeGS, StoreVSBeforeHS, StoreHS, StoreDS, StoreGS, StorePS, StoreCS,
-                  StoreDSBeforeGS, StoreStages };
+                  StoreDSBeforeGS, StoreVSBeforeGSStrip, StoreStages };
 // each invocation stores to a row of its own:
 // - twice: two loops over the row
 // - once: one loop over it
@@ -35,12 +37,14 @@ enum StoreStage { StoreVS, StoreVSBeforeGS, StoreVSBeforeHS, StoreHS, StoreDS, S
 // - chain: pair in a branch, and more blocks behind it than LLVM looks through
 // - indexed: twice, through an array of UAVs at an index from before the loops, which D3D11 has not
 // - unwritten: twice, but no store runs and no UAV is there
+// and as atomic:
+// - added: one loop that adds to each texel and stores to it
 static const char *const store_forms[] = {"twice", "once", "masked", "alone", "read", "again", "atomic", "pair",
                                           "long", "long-masked", "long-read", "few", "branch", "chain", "indexed",
-                                          "unwritten"};
+                                          "unwritten", "added"};
 enum StoreForm { StoreTwice, StoreOnce, StoreMasked, StoreAlone, StoreRead, StoreAgain, StoreAtomic, StorePair,
                  StoreLong, StoreLongMasked, StoreLongRead, StoreFew, StoreBranch, StoreChain, StoreIndexed,
-                 StoreUnwritten, StoreForms };
+                 StoreUnwritten, StoreAdded, StoreForms };
 
 static const char store_hlsl[] = R"hlsl(
 #if FORM == 14
@@ -99,6 +103,11 @@ void stores(uint row) {
     [branch] if (one == 0) image[uint2(i, row)] = 1;
   [loop] for (i = 0; i < 256; i++)
     [branch] if (one == 0) image[uint2(i * one, row)] = 2;
+#elif FORM == 16
+  for (i = 0; i < 256; i++) {
+    InterlockedAdd(image[uint2(i, row)], 1);
+    image[uint2(i * one, row)] = 2;
+  }
 #else
   for (uint y = 0; y < SIDE; y++)
     for (i = 0; i < SIDE; i++) {
@@ -117,7 +126,7 @@ void stores(uint row) {
 struct V { float4 position : SV_Position; nointerpolation uint row : ROW; };
 V vs(uint id : SV_VertexID) {
   V v;
-#if STAGE <= 2
+#if STAGE <= 2 || STAGE == 9
   stores(id);
 #endif
   v.position = float4(2, 2, 0, 1);
@@ -149,6 +158,8 @@ F factors(InputPatch<V, 1> p, uint id : SV_PrimitiveID) {
 }
 #if STAGE == 8
 [maxvertexcount(1)] void gs(triangle V v[3], inout PointStream<V> stream) {
+#elif STAGE == 9
+[maxvertexcount(1)] void gs(line V v[2], inout PointStream<V> stream) {
 #else
 [maxvertexcount(1)] void gs(point V v[1], inout PointStream<V> stream) {
 #endif
@@ -177,7 +188,8 @@ struct StoreCase {
   }
   bool domain() const { return stage == StoreDS || stage == StoreDSBeforeGS; }
   bool patches() const { return stage == StoreVSBeforeHS || stage == StoreHS || domain(); }
-  bool geometry() const { return stage == StoreVSBeforeGS || stage == StoreGS || stage == StoreDSBeforeGS; }
+  bool geometry() const { return stage == StoreVSBeforeGS || stage == StoreGS || stage == StoreDSBeforeGS || strip(); }
+  bool strip() const { return stage == StoreVSBeforeGSStrip; }
   bool is_wide() const { return form == StoreFew || form == StoreBranch; }
   bool is_long() const { return form >= StoreLong && form <= StoreLongRead; }
   // vertices or patches: a patch's three corners each store
@@ -200,8 +212,11 @@ struct StoreCase {
   // whether Mullion keeps the order of the stores. of two in one loop of these stages it does not
   // (UnorderedAccessViewInfo::stores_again)
   bool ordered() const { return !vertex_type() || form != StoreAgain; }
-  // without arguments. a pixel and a compute shader have no need of the wide forms: they lose stores of the others
-  bool runs() const { return ordered() && !is_long() && (vertex_type() || !is_wide()); }
+  // without arguments. a pixel and a compute shader have no need of the wide forms: they lose stores of the others. of
+  // a strip only the form that ends as 2 however often an invocation runs
+  bool runs() const {
+    return ordered() && !is_long() && (vertex_type() || !is_wide()) && (!strip() || form == StoreAdded);
+  }
 
   // what the draws took on the GPU, in ms
   void report(std::vector<double> times) const {

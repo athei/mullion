@@ -447,6 +447,8 @@ runOptimizationPasses(llvm::Module &M, llvm::raw_ostream &Error) {
     // before the passes that move and merge loads, which stop at a fence. MULLION_AIRCONV_SKIP=drop-texture-fences
     // leaves a fence after every store to a texture one thread stores to more than once
     GlobalCleanupPM.addPass(llvm::air::DropTextureFencesPass(!skip || !strstr(skip, "drop-texture-fences")));
+    GlobalCleanupPM.addPass(llvm::air::OrderStoresAfterAtomicsPass());
+    GlobalCleanupPM.addPass(llvm::air::OrderReadsPass());
     if (!skip || !strstr(skip, "simdgroup-barrier"))
       GlobalCleanupPM.addPass(llvm::air::SimdgroupImplicitMemBarrierPass());
     GlobalCleanupPM.addPass(llvm::air::GuardOutOfBoundsPass());

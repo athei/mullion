@@ -1,0 +1,13 @@
+# a store that is no atomic store gets no fence
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -816,7 +816,6 @@
+       continue;
+     }
+     IRBuilder<> Builder(Store);
+-    AIRBuilder(Builder, nulls()).CreateAtomicFence(MemFlags::Device, ThreadScope::Device);
+   }
+   if (Ordered.empty())
+     return PreservedAnalyses::all();

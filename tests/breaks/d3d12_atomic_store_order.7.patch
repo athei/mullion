@@ -1,0 +1,14 @@
+# an atomic after the store does not show that its texture has atomics
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -773,7 +773,7 @@
+   // whether each thread that runs the store runs the atomic too. a discard between them shows: a fragment function has
+   // each write in a branch that a discard goes around
+   auto Together = [&](CallInst *Atomic, CallInst *Store) {
+-    return DT.dominates(Atomic, Store) || AlwaysAfter(Atomic, Store, DT);
++    return DT.dominates(Atomic, Store);
+   };
+   // a store after an atomic, and the atomic that shows its texture's usage if it becomes an atomic store
+   MapVector<CallInst *, CallInst *> Ordered;

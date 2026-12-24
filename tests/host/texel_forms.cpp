@@ -4,7 +4,8 @@
 // an offset after the position and array index; Metal 3.2's (2.7) has neither (Apple's compiler's output for each
 // kind and version). each case is a cs_5_0 kernel of its own, written here from the tokenized program format: a load
 // of each kind of resource (ld, ldms, ld_uav_typed, ld_uav_typed of a globally coherent UAV, and ld of a texture a
-// comparison sample makes a depth texture), an atomic add on each kind of typed UAV, and a compare-exchange. a 64-bit
+// comparison sample makes a depth texture), an atomic add on each kind of typed UAV, the same with a store to the texel
+// after it, which becomes an atomic store (docs/workarounds.md), and a compare-exchange. a 64-bit
 // minimum and maximum (InterlockedMin and InterlockedMax on a RWTexture<uint64_t>, shader model 6.6) are DXIL's alone:
 // a cs_6_6 kernel for each on each kind of typed UAV, whose module is made here. each kernel is converted for Metal
 // 3.2 and for Metal 4, must hold the access it is for, and must pass the verifier
@@ -266,6 +267,18 @@ main() {
              {instruction(ENCODE_D3D10_SB_OPCODE_TYPE(D3D11_SB_OPCODE_ATOMIC_IADD), {uav(x), origin, scalar(1)})}
          ),
          "air.atomic_fetch_add_explicit_"}
+    );
+    // atomic_iadd u0.x, l(0, 0, 0, 0), l(1); store_uav_typed u0.xyzw, l(0, 0, 0, 0), l(2, 2, 2, 2)
+    cases.push_back(
+        {std::string("store_uav_typed after atomic_iadd on a ") + kind.name + " UAV",
+         kernel(
+             {dcl_uav(kind.dimension)},
+             {instruction(ENCODE_D3D10_SB_OPCODE_TYPE(D3D11_SB_OPCODE_ATOMIC_IADD), {uav(x), origin, scalar(1)}),
+              instruction(
+                  ENCODE_D3D10_SB_OPCODE_TYPE(D3D11_SB_OPCODE_STORE_UAV_TYPED), {uav(all), origin, immediate(2, 2, 2, 2)}
+              )}
+         ),
+         "air.atomic_store_explicit_"}
     );
   }
   for (auto dimension : {D3D10_SB_RESOURCE_DIMENSION_TEXTURE2DMS, D3D10_SB_RESOURCE_DIMENSION_TEXTURE2DMSARRAY})

@@ -36,4 +36,32 @@ public:
 private:
   bool Drop;
 };
+
+/**
+ * Keeps a thread's store to a texel after its own atomic on it, which Metal does not order even with a texture fence
+ * between the two (docs/workarounds.md). A 32-bit store becomes an atomic store if the thread always runs an atomic
+ * through the same descriptor as well, before or after it: on a texture made without WMTTextureUsageShaderAtomic an
+ * atomic store can write nothing, and another descriptor, or an atomic in a branch not taken, does not tell that the
+ * texture has it. An atomic store is an atomic to the stores after it.
+ * Any other store an atomic can precede gets a fence over device memory. So does a 64-bit one, which has no atomic
+ * store.
+ *
+ * Another shader of a ray is not seen here. Direct3D orders its stores only past a DeviceMemoryBarrier(), which is such
+ * a fence.
+ */
+class OrderStoresAfterAtomicsPass : public PassInfoMixin<OrderStoresAfterAtomicsPass> {
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &AM);
+};
+
+/**
+ * Orders a thread's reads of a texel and its atomics on it, atomic stores included, which Metal does not
+ * (docs/workarounds.md). A read after one gets a fence over device and texture memory at device scope: a texture fence
+ * does not help there. An atomic after a read, which can return what the atomic leaves, gets a texture fence, but not
+ * if it uses the value read.
+ */
+class OrderReadsPass : public PassInfoMixin<OrderReadsPass> {
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &AM);
+};
 } // namespace llvm::air

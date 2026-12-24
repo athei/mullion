@@ -1,0 +1,15 @@
+# a store through another descriptor than the atomic's becomes an atomic store
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -788,8 +788,7 @@
+         return false;
+       // a 64-bit texel is stored as two halves, and its atomics are the only ones on it
+       auto *Shows = find_if(Atomics, [&](CallInst *Atomic) {
+-        return Callee(*Atomic).ends_with(".v4i32") && HasAtomicStore(*Store) && Together(Atomic, Store) &&
+-               SamePointer(Atomic->getArgOperand(0), Handle, DL);
++        return Callee(*Atomic).ends_with(".v4i32") && HasAtomicStore(*Store) && Together(Atomic, Store);
+       });
+       Ordered.insert({Store, nullptr});
+       if (Shows == Atomics.end())
