@@ -11,7 +11,8 @@
 // in the others. without their fences an M5 Max lost none of shape 6's stores and shape 7's only in some runs, so the
 // values do not always show a missing one: the test also looks for them in the converted shader. of loops that store to
 // a list of texels, one value through one view needs no fence, and any other does. two views of a texture can make
-// other bits of one value
+// other bits of one value. a downsampler's loops of few turns and masked coordinates need a fence only where two
+// stores meet
 #include "converted_library.hpp"
 
 static constexpr UINT size = 256, texels = 8, rounds = 8;
@@ -108,7 +109,7 @@ static const T first = FIRST, second = SECOND;
 static const struct {
   const char *name, *body;
   UINT fences;
-} lists[] = {
+} counted[] = {
     {"a constant", "LOOP(i) image[list[i]] = 0;", 0},
     {"a constant buffer's value", "LOOP(i) image[list[i]] = value;", 0},
     {"a value from before the loop", "uint mine = source[id]; LOOP(i) image[list[i]] = mine;", 0},
@@ -123,8 +124,18 @@ static const struct {
     {"a constant, through one of two views", "LOOP(i) views[value][list[i]] = 1;", 0},
     {"a constant, through another view in each turn", "LOOP(i) views[i][id] = 1;", 1},
     {"a constant, through two views", "views[count][id] = 1; views[value][id] = 1;", 1},
+    {"four texels in four turns", "TURNS(4) image[id * 16 + AT(i, i / 2)] = i;", 0},
+    {"four texels in eight turns", "TURNS(8) image[id * 16 + AT(i, i / 2 % 2)] = i;", 1},
+    {"four texels in four turns, in a loop", "LOOP(k) TURNS(4) image[id * 16 + AT(i, i / 2)] = i + k;", 1},
+    {"a second store to the next turn's texel",
+     "TURNS(4) { image[id * 16 + AT(i, i / 2)] = i; image[id * 16 + AT(i, i / 2) + uint2(8, 0)] = i + 4; }", 1},
+    {"columns half the mask apart", "image[id * 32 | (id & 31)] = 0; image[id * 32 | ((id + 16) & 31)] = 1;", 0},
+    {"columns the mask apart", "image[id * 32 | (id & 31)] = 0; image[id * 32 | ((id + 32) & 31)] = 1;", 1},
+    {"columns that may be the mask apart",
+     "image[id * 32 | (id & 31)] = 0; image[id * 32 | ((id + count) & 31)] = 1;", 1},
+    {"masked bits over others", "image[id * 32 | (id & 63)] = 0; image[id * 32 | ((id + 32) & 63)] = 1;", 1},
 };
-static const char list_hlsl[] = R"hlsl(
+static const char counted_hlsl[] = R"hlsl(
 RWTexture2D<uint> image : register(u0);
 RWTexture2DArray<float4> layers : register(u1);
 RWStructuredBuffer<uint> seen : register(u2);
@@ -133,12 +144,14 @@ StructuredBuffer<uint2> list : register(t0);
 Texture2D<uint> source : register(t1);
 cbuffer Constants : register(b0) { uint count, value; float4 color; }
 #define LOOP(i) [loop] for (uint i = 0; i < count; i++)
+#define TURNS(n) [loop] for (uint i = 0; i < n; i++)
+#define AT(x, y) uint2((x) % 2 * 8, (y) * 8)
 [numthreads(8, 8, 1)] void write(uint2 id : SV_DispatchThreadID) { BODY }
 )hlsl";
 
-// the fences of the stores in lists. the shaders do not run
+// the fences of the stores in counted. the shaders do not run
 static void
-convert_lists(ID3D12Device *device, Compiler &compiler) {
+count_fences(ID3D12Device *device, Compiler &compiler) {
   D3D12_DESCRIPTOR_RANGE ranges[] = {{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 5, 0, 0, 0},
                                      {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 0, 0, 5},
                                      {D3D12_DESCRIPTOR_RANGE_TYPE_CBV, 1, 0, 0, 7}};
@@ -147,9 +160,9 @@ convert_lists(ID3D12Device *device, Compiler &compiler) {
   auto rs = root_signature(device, {1, &table});
   if (!expect(rs, "root signature"))
     return;
-  for (auto &list : lists) {
-    step("a list of texels, %s", list.name);
-    auto code = compiler.compile(list_hlsl, "write", "cs", {"BODY=" + std::string(list.body)});
+  for (auto &each : counted) {
+    step("the fences, %s", each.name);
+    auto code = compiler.compile(counted_hlsl, "write", "cs", {"BODY=" + std::string(each.body)});
     if (!expect(!code.empty(), "shaders compile"))
       return;
     converted.clear();
@@ -158,8 +171,8 @@ convert_lists(ID3D12Device *device, Compiler &compiler) {
     if (!expect(SUCCEEDED(device->CreateComputePipelineState(&desc, IID_PPV_ARGS(&pipeline))), "pipeline"))
       return;
     auto [stores, fences] = converted_stores();
-    expect(stores && fences == list.fences, "a list of texels, %s: %u fences for %u stores, want %u", list.name, fences,
-           stores, list.fences);
+    expect(stores && fences == each.fences, "the fences, %s: %u fences for %u stores, want %u", each.name, fences,
+           stores, each.fences);
   }
 }
 
@@ -284,7 +297,7 @@ main(int argc, char **argv) {
   CHECK(make_device(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)));
   if (!expect(observe_shaders(), "the converted shaders are observed"))
     return verdict();
-  convert_lists(device.Get(), compiler);
+  count_fences(device.Get(), compiler);
   D3D12_DESCRIPTOR_RANGE ranges[] = {{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 0},
                                      {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 1}};
   D3D12_ROOT_PARAMETER params[] = {{D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE},

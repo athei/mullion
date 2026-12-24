@@ -1,0 +1,14 @@
+# only turns in a row are compared
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -321,7 +321,7 @@
+       return SCEVLoopAddRecRewriter::rewrite(S, Map, SE);
+     };
+     for (unsigned Later = 1; Later < Turns; Later++)
+-      for (unsigned Turn = 0; Turn < Later; Turn++)
++      for (unsigned Turn = Later - 1; Turn < Later; Turn++)
+         if (none_of(Pairs, [&](auto &Pair) {
+               auto *First = In(Pair.first, Turn), *Second = In(Pair.second, Later);
+               return SE.isLoopInvariant(First, L) && SE.isLoopInvariant(Second, L) && Unequal(First, Second);

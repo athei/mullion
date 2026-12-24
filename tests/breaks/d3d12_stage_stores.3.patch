@@ -3,8 +3,8 @@
 # family native-metal3
 --- a/src/airconv/transforms/drop_texture_fences.cpp
 +++ b/src/airconv/transforms/drop_texture_fences.cpp
-@@ -68,6 +68,7 @@
- 
+@@ -69,6 +69,7 @@
+
  static bool
  IsMarked(const BasicBlock &Latch) {
 +  return false;

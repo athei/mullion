@@ -1,0 +1,14 @@
+# an or of overlapping bits is taken for a sum
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -455,7 +455,7 @@
+       auto Below = [&](const SCEV *Low, const SCEV *High) {
+         return SE.getUnsignedRangeMax(Low).getActiveBits() <= SE.getMinTrailingZeros(High);
+       };
+-      if (Left && Right && (Below(Left, Right) || Below(Right, Left)))
++      if (Left && Right)
+         return SE.getAddExpr(Left, Right);
+     } else if (match(V, m_And(m_Value(A), m_Value(B)))) {
+       auto *Left = Component(A, I);
