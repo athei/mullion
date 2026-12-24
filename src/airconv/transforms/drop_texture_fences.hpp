@@ -55,9 +55,10 @@ public:
 };
 
 /**
- * Orders a thread's reads of a texel and its atomics on it, atomic stores included, which Metal does not
+ * Orders a thread's reads of a texel, its atomics on it and its stores to it after a read, which Metal does not
  * (docs/workarounds.md). A read after one gets a fence over device and texture memory at device scope: a texture fence
- * does not help there. An atomic after a read, which can return what the atomic leaves, gets a texture fence, but not
+ * does not help there. An atomic or store after a read, which can return what the later access leaves, gets a texture
+ * fence, or one over texture memory at device scope if the two are through views not known to be the same. It gets none
  * if it uses the value read.
  */
 class OrderReadsPass : public PassInfoMixin<OrderReadsPass> {

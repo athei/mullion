@@ -948,6 +948,11 @@ private:
   // what orders a read after an atomic
   static constexpr auto Both = MemFlags(uint32_t(MemFlags::Device) | uint32_t(MemFlags::Texture));
 
+  static MemFlags
+  MemoryFor(const CallInst &First) {
+    return IsRead(First) ? MemFlags::Texture : Both;
+  }
+
   static bool
   Uses(CallInst *Next, CallInst *Read) {
     SmallDenseMap<Value *, bool> Known;
@@ -957,7 +962,7 @@ private:
   // whether Next needs a fence to run after First. a read is over before what uses its value
   bool
   Needs(CallInst *First, CallInst *Next, bool Again) {
-    if (IsRead(*First) ? !IsAtomic(*Next) : !IsRead(*Next) || Next->use_empty())
+    if (IsRead(*First) ? !IsAtomic(*Next) && !IsStore(*Next) : !IsRead(*Next) || Next->use_empty())
       return false;
     if (DifferentSlots(First->getArgOperand(0), Next->getArgOperand(0), DL) ||
         (!Irreducible && Tex.Apart(First, Next, Outermost)))
@@ -970,23 +975,25 @@ private:
   Orders(CallInst *First, CallInst *Next, bool Again) {
     if (Callee(*Next) == "air.atomic.fence") {
       auto *Flags = dyn_cast<ConstantInt>(Next->getArgOperand(0)), *Scope = dyn_cast<ConstantInt>(Next->getArgOperand(2));
-      return Flags && Scope && (Flags->getZExtValue() & uint32_t(Both)) == uint32_t(Both) &&
+      const auto Needed = uint32_t(MemoryFor(*First));
+      return Flags && Scope && (Flags->getZExtValue() & Needed) == Needed &&
              Scope->equalsInt(uint32_t(ThreadScope::Device));
     }
     if (!IsRead(*First))
       return false;
     if (IsTextureFence(*Next))
       return SameView(*First, *Next, Outermost, DL);
-    // an atomic is before the thread's later atomics on the texel
+    // the read is over before an atomic that uses its value, and so before what is behind it, on another texel too
     return IsAtomic(*Next) && !Again && SameView(*First, *Next, Outermost, DL) && Uses(Next, First);
   }
 
-  // a texture fence is enough behind a read, and is known to be for one through the same view
+  // behind a read, texture.fence() is enough, or a fence over texture memory if the two are through different views, as
+  // either can be one that has no texture.fence()
   void
   FenceBefore(CallInst *First, CallInst *Next) {
     IRBuilder<> Builder(Next);
     if (!IsRead(*First) || !SameView(*First, *Next, Outermost, DL)) {
-      AIRBuilder(Builder, nulls()).CreateAtomicFence(Both, ThreadScope::Device);
+      AIRBuilder(Builder, nulls()).CreateAtomicFence(MemoryFor(*First), ThreadScope::Device);
       return;
     }
     auto Kind = Callee(*Next);
@@ -1008,6 +1015,7 @@ private:
 PreservedAnalyses
 OrderReadsPass::run(Function &F, FunctionAnalysisManager &AM) {
   SmallVector<CallInst *, 8> Atomics, Reads;
+  bool Stores = false;
   for (auto &I : instructions(F)) {
     auto *Call = dyn_cast<CallInst>(&I);
     if (!Call)
@@ -1016,8 +1024,9 @@ OrderReadsPass::run(Function &F, FunctionAnalysisManager &AM) {
       Atomics.push_back(Call);
     else if (IsRead(*Call) && !Call->use_empty())
       Reads.push_back(Call);
+    Stores |= IsStore(*Call);
   }
-  if (Reads.empty() || Atomics.empty())
+  if (Reads.empty() || (Atomics.empty() && !Stores))
     return PreservedAnalyses::all();
 
   auto &LI = AM.getResult<LoopAnalysis>(F);

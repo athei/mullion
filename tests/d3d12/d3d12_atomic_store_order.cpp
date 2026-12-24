@@ -11,7 +11,7 @@
 
 static constexpr UINT size = 256, texels = 8, layers = texels + 1, elements = size * size * layers, rounds = 8;
 static const char hlsl[] = R"hlsl(
-cbuffer Constants : register(b0) { uint zero, one; }
+cbuffer Constants : register(b0) { uint zero, one, round; }
 #if KIND == 0
 #define UAV RWTexture2D
 #define SRV Texture2D
@@ -129,6 +129,37 @@ void write(float4 position : SV_Position) {
   T before, old = image[AT(p, zero)];
   InterlockedAdd(image[AT(p, 0)], 5, before);
   image[AT(p, 1)] = old - before + 2;
+#elif SHAPE == 15 || SHAPE == 16 // the thread reads the texel before its store, 16: which can be of the value read
+#undef FIRST
+#undef COUNT
+#define FIRST 1
+#define COUNT 2
+  T old = image[AT(p, zero)], next = round + 1;
+#if SHAPE == 16
+  [branch] if (!one) {
+    wrong[0] = 1;
+    next = old;
+  }
+#endif
+  image[AT(p, 0)] = next;
+  image[AT(p, 1)] = old - round + 2;
+#elif SHAPE == 17 // as 15, through two descriptors of the texture
+#undef FIRST
+#undef COUNT
+#define FIRST 1
+#define COUNT 2
+  T old = views[zero][AT(p, zero)];
+  views[one][AT(p, 0)] = round + 1;
+  views[one][AT(p, 1)] = old - round + 2;
+#elif SHAPE == 18 // as 15, with an atomic on another texel between the two that does not use the value read
+#undef FIRST
+#undef COUNT
+#define FIRST 1
+#define COUNT 2
+  T old = image[AT(p, 0)];
+  InterlockedAdd(image[AT(p, 2)], 5);
+  image[AT(p, 0)] = round + 1;
+  image[AT(p, 1)] = old - round + 2;
 #else // the thread ends between the store and the atomic, which is on a texture that Direct3D has no atomic for
   [loop] for (uint i = 0; i < TEXELS; i++) {
     image[AT(p, i)] = 2;
@@ -203,7 +234,7 @@ main(int argc, char **argv) {
                                    {D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS}};
   params[0].DescriptorTable = {UINT(std::size(ranges)), ranges};
   params[1].Descriptor = {1, 0};
-  params[2].Constants = {0, 0, 2};
+  params[2].Constants = {0, 0, 3};
   auto rs = root_signature(device.Get(), {3, params});
   if (!expect(rs, "root signature"))
     return verdict();
@@ -225,7 +256,7 @@ main(int argc, char **argv) {
   static const char *kinds[] = {"texture", "array", "buffer"};
   for (auto &type : types)
     for (UINT kind = 0; kind < 3; kind++)
-      for (UINT shape = 0; shape < 15; shape++) {
+      for (UINT shape = 0; shape < 19; shape++) {
         const bool wide = type.bytes == 8;
         // Direct3D has 64-bit atomics from shader model 6.6 on. the native ones are unread maxima and minima, so only
         // shape 0
@@ -313,6 +344,7 @@ main(int argc, char **argv) {
         list->RSSetScissorRects(1, &scissor);
         for (UINT round = 0; round < rounds; round++) {
           list->SetPipelineState(write_pso.Get());
+          list->SetComputeRoot32BitConstant(2, round, 2);
           if (pixels)
             list->DrawInstanced(3, 1, 0, 0);
           else
@@ -350,10 +382,10 @@ main(int argc, char **argv) {
         const UINT writes = calls(assembly, "@air.write_texture");
         expect(shape != 11 || !writes, "%s %s, shape 11: %u stores are no atomic store", type.name, kinds[kind],
                writes);
-        expect((shape != 7 && shape != 13) || fences == 1, "%s %s, shape %u: %u fences, want 1", type.name,
-               kinds[kind], shape, fences);
+        expect((shape != 7 && shape != 13 && shape != 17) || fences == 1, "%s %s, shape %u: %u fences, want 1",
+               type.name, kinds[kind], shape, fences);
         // the store that uses the value read has none before it, and one behind it if it is no atomic store
-        expect(shape < 7 || shape == 8 || shape > 14 || narrow || textures == writes + (shape == 14),
+        expect(shape < 7 || shape == 8 || shape == 17 || narrow || textures == writes + (shape >= 14),
                "%s %s, shape %u: %u texture fences and %u stores", type.name, kinds[kind], shape, textures, writes);
       }
   return verdict();
