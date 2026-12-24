@@ -3,7 +3,7 @@
 # family native-metal3
 --- a/src/airconv/transforms/drop_texture_fences.cpp
 +++ b/src/airconv/transforms/drop_texture_fences.cpp
-@@ -414,6 +414,9 @@
+@@ -432,6 +432,9 @@
      }
      Value *A, *B;
      ConstantInt *At;
