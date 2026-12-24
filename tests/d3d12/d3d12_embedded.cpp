@@ -6,13 +6,16 @@
 // signature can use another stage's. all combinations below derive their HRESULT from agreement and coverage.
 #include "d3d12_test.hpp"
 #include <array>
+#include <atomic>
 #include "../../libs/DXBCParser/BlobContainer.h"
 #include "../../src/airconv/airconv_public.h"
 
 static decltype(&SM50GetErrorMessage) original_error;
+static std::atomic<bool> error_checked;
 
 static size_t
 check_error(sm50_error_t error, char *message, size_t size) {
+  error_checked = true;
   const sm50_error_t none{};
   expect(memcmp(&error, &none, sizeof(error)), "the compiler faulted instead of rejecting the signature");
   return original_error(error, message, size);
@@ -555,5 +558,6 @@ main(int argc, char **argv) {
       readback->Unmap(0, nullptr);
     }
   }
+  expect(!original_error || error_checked, "no compiler error came through the import");
   return verdict();
 }
