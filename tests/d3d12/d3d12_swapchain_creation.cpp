@@ -11,6 +11,8 @@
 // that page also requires SampleDesc {1,0}. CreateSwapChainForHwnd: "Only one flip presentation model swap chain
 // ... at a time may be associated with an HWND."
 // https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgifactory2-createswapchainforhwnd
+// that page names no error for a second one. Windows returns E_ACCESSDENIED, with the debug layer's "Only one flip
+// model swap chain can be associate with an HWND" (https://github.com/obsproject/obs-studio/issues/9863).
 #include "d3d12_test.hpp"
 #include <dxgi1_4.h>
 #include <limits>
@@ -121,7 +123,7 @@ main() {
         ComPtr<IDXGISwapChain> first, duplicate;
         CHECK(create(desc, first));
         HRESULT hr = create(desc, duplicate);
-        expect(FAILED(hr) && !duplicate, "second flip chain for HWND: %#lx", hr);
+        expect(hr == E_ACCESSDENIED && !duplicate, "second flip chain for HWND: %#lx", hr);
         duplicate.Reset();
         first.Reset();
         CHECK(create(desc, first));

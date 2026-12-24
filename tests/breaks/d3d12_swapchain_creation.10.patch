@@ -1,0 +1,12 @@
+# a second flip swap chain on a window is refused as an invalid call
+--- a/src/d3d12/d3d12_swapchain.cpp
++++ b/src/d3d12/d3d12_swapchain.cpp
+@@ -473,7 +473,7 @@
+     window = FlipWindow::Take(hWnd, maker.ptr());
+     // Windows' error, measured: the documentation has the rule and names no error for it
+     if (!window)
+-      return FAIL(E_ACCESSDENIED);
++      return FAIL(DXGI_ERROR_INVALID_CALL);
+   }
+   Com<IDXGIAdapter> adapter;
+   if (FAILED(pDevice->GetAdapter(IID_PPV_ARGS(&adapter))))
