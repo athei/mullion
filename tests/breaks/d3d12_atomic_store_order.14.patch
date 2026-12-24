@@ -1,0 +1,14 @@
+# a value that is the one read in one branch is taken to be it in all
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -842,7 +842,7 @@
+     // the read of a typed buffer is in a branch
+     auto *Block = Phi->getParent(), *Start = Read->getParent();
+     SmallPtrSet<BasicBlock *, 1> Stop{Block};
+-    Found = all_of(Phi->blocks(), [&](BasicBlock *Before) {
++    Found = any_of(Phi->blocks(), [&](BasicBlock *Before) {
+       return From(Phi->getIncomingValueForBlock(Before)) ||
+              (Before != Start && none_of(successors(Start), [&](BasicBlock *To) {
+                 return To != Block && isPotentiallyReachable(To, Before, &Stop);

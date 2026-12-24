@@ -7,8 +7,8 @@
    // whether Next needs a fence to run after First. a read is over before what uses its value
    bool
    Needs(CallInst *First, CallInst *Next, bool Again) {
--    if (IsRead(*First) ? !IsAtomic(*Next) : !IsRead(*Next) || Next->use_empty())
-+    if (IsRead(*First) ? true : !IsRead(*Next) || Next->use_empty())
+-    if (IsRead(*First) ? !IsAtomic(*Next) && !IsStore(*Next) : !IsRead(*Next) || Next->use_empty())
++    if (IsRead(*First) ? !IsStore(*Next) : !IsRead(*Next) || Next->use_empty())
        return false;
      if (DifferentSlots(First->getArgOperand(0), Next->getArgOperand(0), DL) ||
          (!Irreducible && Tex.Apart(First, Next, Outermost)))
