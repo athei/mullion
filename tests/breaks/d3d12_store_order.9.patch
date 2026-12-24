@@ -1,0 +1,14 @@
+# slices of two views are compared as if they were of one
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -252,7 +252,7 @@
+ 
+     // the coordinates that stay the same in the loops only one of the two is in
+     SmallVector<std::pair<const SCEV *, const SCEV *>, 4> Pairs;
+-    const bool Slices = SameView(*A, *B, Outermost, DL);
++    const bool Slices = true;
+     for (auto [CoordA, CoordB] : zip(Coordinates(A, Slices), Coordinates(B, Slices)))
+       if (CoordA && CoordB && FixedIn(CoordA, Other) && FixedIn(CoordB, Other))
+         Pairs.push_back({CoordA, CoordB});

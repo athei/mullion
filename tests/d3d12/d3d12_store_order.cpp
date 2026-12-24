@@ -11,8 +11,8 @@
 // in the others. without their fences an M5 Max lost none of shape 6's stores and shape 7's only in some runs, so the
 // values do not always show a missing one: the test also looks for them in the converted shader. of loops that store to
 // a list of texels, one value through one view needs no fence, and any other does. two views of a texture can make
-// other bits of one value. a downsampler's loops of few turns and masked coordinates need a fence only where two
-// stores meet
+// other bits of one value, and count its slices from other ones. a downsampler's loops of few turns and masked
+// coordinates need a fence only where two stores meet
 #include "converted_library.hpp"
 
 static constexpr UINT size = 256, texels = 8, rounds = 8;
@@ -134,12 +134,18 @@ static const struct {
     {"columns that may be the mask apart",
      "image[id * 32 | (id & 31)] = 0; image[id * 32 | ((id + count) & 31)] = 1;", 1},
     {"masked bits over others", "image[id * 32 | (id & 63)] = 0; image[id * 32 | ((id + 32) & 63)] = 1;", 1},
+    {"two slices of one view", "TURNS(2) slices[value][uint3(id, 1 - i)] = i;", 0},
+    {"two slices, each of another view", "TURNS(2) slices[i][uint3(id, 1 - i)] = i;", 1},
+    {"two slices of two views", "slices[count][uint3(id, 1)] = 0; slices[value][uint3(id, 0)] = 1;", 1},
+    {"two depths, each of another view", "TURNS(2) volumes[i][uint3(id, 1 - i)] = i;", 1},
 };
 static const char counted_hlsl[] = R"hlsl(
 RWTexture2D<uint> image : register(u0);
 RWTexture2DArray<float4> layers : register(u1);
 RWStructuredBuffer<uint> seen : register(u2);
 RWTexture2D<float4> views[2] : register(u3);
+RWTexture2DArray<float4> slices[2] : register(u5);
+RWTexture3D<float4> volumes[2] : register(u7);
 StructuredBuffer<uint2> list : register(t0);
 Texture2D<uint> source : register(t1);
 cbuffer Constants : register(b0) { uint count, value; float4 color; }
@@ -152,9 +158,9 @@ cbuffer Constants : register(b0) { uint count, value; float4 color; }
 // the fences of the stores in counted. the shaders do not run
 static void
 count_fences(ID3D12Device *device, Compiler &compiler) {
-  D3D12_DESCRIPTOR_RANGE ranges[] = {{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 5, 0, 0, 0},
-                                     {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 0, 0, 5},
-                                     {D3D12_DESCRIPTOR_RANGE_TYPE_CBV, 1, 0, 0, 7}};
+  D3D12_DESCRIPTOR_RANGE ranges[] = {{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 9, 0, 0, 0},
+                                     {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 0, 0, 9},
+                                     {D3D12_DESCRIPTOR_RANGE_TYPE_CBV, 1, 0, 0, 11}};
   D3D12_ROOT_PARAMETER table{D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE};
   table.DescriptorTable = {3, ranges};
   auto rs = root_signature(device, {1, &table});
@@ -176,22 +182,28 @@ count_fences(ID3D12Device *device, Compiler &compiler) {
   }
 }
 
-// 1 through a UNORM view of each texel, then through an SNORM one
+// shapes 0 and 1: 1 through a UNORM view of each texel, then through an SNORM one. shapes 2 and 3: 0 and then 1 to a
+// slice, which is the second of the first view and the first of the other
 static const char views_hlsl[] = R"hlsl(
-RWTexture2D<float4> views[2] : register(u0);
+RWTexture2DArray<float4> views[2] : register(u0);
 RWStructuredBuffer<uint> wrong : register(u2);
-Texture2D<uint4> source : register(t0);
+Texture2DArray<uint4> source : register(t0);
 cbuffer Constants : register(b0) { uint one; }
 [numthreads(8, 8, 1)] void write(uint2 id : SV_DispatchThreadID) {
 #if SHAPE == 0
-  [loop] for (uint i = 0; i < one * 2; i++) views[i][id] = 1;
+  [loop] for (uint i = 0; i < one * 2; i++) views[i][uint3(id, 0)] = 1;
+#elif SHAPE == 1
+  views[one - 1][uint3(id, 0)] = 1;
+  views[one][uint3(id, 0)] = 1;
+#elif SHAPE == 2
+  [loop] for (uint i = 0; i < one * 2; i++) views[i][uint3(id, 1 - i)] = i;
 #else
-  views[one - 1][id] = 1;
-  views[one][id] = 1;
+  views[one - 1][uint3(id, 1)] = 0;
+  views[one][uint3(id, 0)] = 1;
 #endif
 }
 [numthreads(8, 8, 1)] void count(uint2 id : SV_DispatchThreadID) {
-  if (any(source[id] != 127)) InterlockedAdd(wrong[0], 1);
+  if (any(source[uint3(id, SHAPE / 2)] != (SHAPE < 2 ? 127 : 255))) InterlockedAdd(wrong[0], 1);
 }
 )hlsl";
 
@@ -208,11 +220,11 @@ store_through_views(ID3D12Device *device, ID3D12CommandQueue *queue, Compiler &c
   auto rs = root_signature(device, {3, params});
   ComPtr<ID3D12DescriptorHeap> heap;
   D3D12_DESCRIPTOR_HEAP_DESC heap_desc{
-      D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 3, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE
+      D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 6, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE
   };
   ComPtr<ID3D12Resource> image;
   D3D12_HEAP_PROPERTIES props{D3D12_HEAP_TYPE_DEFAULT};
-  D3D12_RESOURCE_DESC desc{D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, size, size, 1, 1, DXGI_FORMAT_R8G8B8A8_TYPELESS,
+  D3D12_RESOURCE_DESC desc{D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, size, size, 2, 1, DXGI_FORMAT_R8G8B8A8_TYPELESS,
                            {1, 0}, D3D12_TEXTURE_LAYOUT_UNKNOWN, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS};
   if (!expect(rs && SUCCEEDED(device->CreateDescriptorHeap(&heap_desc, IID_PPV_ARGS(&heap))) &&
                   SUCCEEDED(device->CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc,
@@ -222,18 +234,25 @@ store_through_views(ID3D12Device *device, ID3D12CommandQueue *queue, Compiler &c
     return;
   auto cpu = heap->GetCPUDescriptorHandleForHeapStart();
   const UINT step_size = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-  for (auto format : {DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_SNORM}) {
-    D3D12_UNORDERED_ACCESS_VIEW_DESC uav{format, D3D12_UAV_DIMENSION_TEXTURE2D};
-    device->CreateUnorderedAccessView(image.Get(), nullptr, &uav, cpu);
+  D3D12_SHADER_RESOURCE_VIEW_DESC srv{
+      DXGI_FORMAT_R8G8B8A8_UINT, D3D12_SRV_DIMENSION_TEXTURE2DARRAY, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING
+  };
+  srv.Texture2DArray = {0, 1, 0, 2};
+  // a table for shapes 0 and 1, and one for 2 and 3
+  for (UINT table = 0; table < 2; table++) {
+    for (UINT view = 0; view < 2; view++) {
+      D3D12_UNORDERED_ACCESS_VIEW_DESC uav{
+          view && !table ? DXGI_FORMAT_R8G8B8A8_SNORM : DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_UAV_DIMENSION_TEXTURE2DARRAY
+      };
+      uav.Texture2DArray = {0, view * table, 2 - view * table, 0};
+      device->CreateUnorderedAccessView(image.Get(), nullptr, &uav, cpu);
+      cpu.ptr += step_size;
+    }
+    device->CreateShaderResourceView(image.Get(), &srv, cpu);
     cpu.ptr += step_size;
   }
-  D3D12_SHADER_RESOURCE_VIEW_DESC srv{
-      DXGI_FORMAT_R8G8B8A8_UINT, D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING
-  };
-  srv.Texture2D.MipLevels = 1;
-  device->CreateShaderResourceView(image.Get(), &srv, cpu);
 
-  for (UINT shape = 0; shape < 2; shape++) {
+  for (UINT shape = 0; shape < 4; shape++) {
     step("two views, shape %u", shape);
     auto write = compiler.compile(views_hlsl, "write", "cs", {"SHAPE=" + std::to_string(shape)});
     auto count = compiler.compile(views_hlsl, "count", "cs", {"SHAPE=" + std::to_string(shape)});
@@ -259,7 +278,9 @@ store_through_views(ID3D12Device *device, ID3D12CommandQueue *queue, Compiler &c
     ID3D12DescriptorHeap *heaps[] = {heap.Get()};
     commands->SetDescriptorHeaps(1, heaps);
     commands->SetComputeRootSignature(rs.Get());
-    commands->SetComputeRootDescriptorTable(0, heap->GetGPUDescriptorHandleForHeapStart());
+    auto table = heap->GetGPUDescriptorHandleForHeapStart();
+    table.ptr += shape / 2 * 3 * step_size;
+    commands->SetComputeRootDescriptorTable(0, table);
     commands->SetComputeRootUnorderedAccessView(1, result->GetGPUVirtualAddress());
     commands->SetComputeRoot32BitConstant(2, 1, 0);
     for (UINT round = 0; round < rounds; round++) {
