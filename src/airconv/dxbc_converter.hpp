@@ -715,12 +715,12 @@ public:
 
 void declare_dispatch_origin(SM50ShaderInternal *sm50_shader);
 
-// stands, in a pixel shader, for whether Mullion keeps the lane's writes: the leader of a coarse pixel that has not
-// discarded under coarse shading (CoarseShading::Finish), and every lane otherwise (FinishFeedbackLanes). sampler
-// feedback's lanes put their writes together only among such lanes
-constexpr const char *kFeedbackLaneWrites = "mullion.feedback_lane_writes";
-// gives what kFeedbackLaneWrites stands for that CoarseShading did not the value true, and removes it
-void FinishFeedbackLanes(llvm::Module &module);
+// stands, in a pixel shader, for whether Mullion keeps the lane's writes: under coarse shading those of a coarse pixel's
+// leader that has not discarded (CoarseShading::Finish), and in a shader with AIRBuilder::Live those while it holds
+// (FinishLaneWrites). sampler feedback's lanes put their writes together only among such lanes
+constexpr const char *kLaneWrites = "mullion.lane_writes";
+// puts the value of `live`, or true if it is null, where kLaneWrites stands, and removes it
+void FinishLaneWrites(llvm::Module &module, llvm::Value *live);
 
 // a pixel shader of coarse pixels, two wide or high at most (SM50_SHADER_PSO_PIXEL_SHADER_DATA's coarse_shading). a
 // coarse pixel is in one quad, whose lanes it covers run the shader with their inputs where the coarse pixel's center

@@ -3000,6 +3000,13 @@ convert_dxil(
     ir.SetInsertPoint(&*exit->getFirstInsertionPt());
     return old;
   };
+  // whether the lane's writes count: in a pixel shader not a helper's, nor one's that Mullion leaves out (kLaneWrites)
+  auto lane_writes = [&]() -> Value * {
+    if (ctx.shader_type != D3D10_SB_PIXEL_SHADER)
+      return ir.getTrue();
+    auto kept = ctx.module.getOrInsertFunction(kLaneWrites, FunctionType::get(ir.getInt1Ty(), false));
+    return ir.CreateAnd(ir.CreateNot(is_helper()), ir.CreateCall(kept));
+  };
   // a reduction or prefix (exclusive) of `v` over the active lanes, or over those in `group` (a lane mask). Metal has
   // these for 32 bits and less, without groups; the rest walk the lanes
   auto reduce = [&](const std::string &name, Value *v, Signedness sign, bool prefix, Combine combine, Value *identity,
@@ -4227,15 +4234,9 @@ convert_dxil(
       bool merge = !merge_skipped && non_uniform && non_uniform->isZero() &&
                    (ctx.shader_type == D3D11_SB_COMPUTE_SHADER || ctx.shader_type == D3D10_SB_PIXEL_SHADER) &&
                    simd_inputs;
-      // a pixel shader's lane takes part only where it would write itself: not a helper, and where Mullion keeps the
-      // write, which a coarse pixel's other lanes and a lane that discarded under coarse shading do not
-      // (CoarseShading::Finish gives kFeedbackLaneWrites its value)
-      Value *writes = ir.getTrue();
-      if (merge && ctx.shader_type == D3D10_SB_PIXEL_SHADER)
-        writes = ir.CreateAnd(
-            ir.CreateNot(is_helper()),
-            ir.CreateCall(ctx.module.getOrInsertFunction(kFeedbackLaneWrites, FunctionType::get(ir.getInt1Ty(), false)))
-        );
+      // a pixel shader's lane takes part only where it would write itself (lane_writes): neither a helper, nor a coarse
+      // pixel's other lanes, nor one that discarded, nor a multisampled pixel's other runs
+      Value *writes = merge ? lane_writes() : ir.getTrue();
       auto ctz = ctx.module.getOrInsertFunction(
           "air.ctz.i64", FunctionType::get(ir.getInt64Ty(), {ir.getInt64Ty(), ir.getInt1Ty()}, false)
       );

@@ -1,0 +1,14 @@
+# a multisampled pixel's runs that do not write take part in putting sampler feedback writes together, and may make the write
+# family native
+# family native-metal3
+--- a/src/airconv/dxbc_converter.cpp
++++ b/src/airconv/dxbc_converter.cpp
+@@ -1333,7 +1333,7 @@
+   }
+   if (coarse)
+     coarse->Finish();
+-  FinishLaneWrites(module, air.Live);
++  FinishLaneWrites(module, nullptr);
+   // the shader reads the conservative rasterizer's inputs, and divides what it evaluates of one over w by 1/w's there
+   for (auto [input, value] : conservative_inputs)
+     input->replaceUsesWithIf(value, [&](llvm::Use &use) {
