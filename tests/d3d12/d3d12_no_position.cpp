@@ -9,8 +9,8 @@
 // ("valid VSInvocations only 12" for a list of four triangles, 20.4.7). an ordinary draw follows each in its list, and
 // writes its half of the target or, without one, every pixel of its viewport.
 // not checked:
-// - CInvocations and CPrimitives, which stay as they are without a rasterizer (16.9.1): the library counts the
-//   primitives of every draw there, one with a position too;
+// - CInvocations and CPrimitives, which stay as they are without a rasterizer (16.9.1): d3d12_statistics_clipper has
+//   them, for pipelines with a position;
 // - such a pipeline with a pixel shader or a depth or stencil test, which is undefined ("doesn't include a position and
 //   rasterization is enabled, behavior is undefined, just as with any shader that feeds the rasterizer without a
 //   position", 13.5);

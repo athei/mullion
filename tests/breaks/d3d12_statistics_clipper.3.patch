@@ -1,0 +1,12 @@
+# a predicated draw that rasterizes nothing counts its primitives at the clipper
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -624,7 +624,7 @@
+     if (predication_region_) {
+       auto skips = allocator_->gpu_heap_buffer_address_ +
+                    (reinterpret_cast<char *>(&predication_region_->skips) - static_cast<char *>(allocator_->gpu_heap_));
+-      predicated_statistics_.push_back({vertices, primitives, clipped, 0, skips});
++      predicated_statistics_.push_back({vertices, primitives, primitives, 0, skips});
+       return;
+     }
+     for (auto &[_, sum] : active_statistics_) {
