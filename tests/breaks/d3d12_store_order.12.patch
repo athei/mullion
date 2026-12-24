@@ -1,0 +1,12 @@
+# a coordinate with a bit of its mask flipped is a value nothing is known about
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -429,7 +429,7 @@ private:
+   const SCEV *
+   Flipped(const SCEV *Value, const SCEV *Bit) {
+     auto *Constant = dyn_cast_or_null<SCEVConstant>(Bit);
+-    if (!Value || !Constant || !Constant->getAPInt().isPowerOf2())
++    if (!Value || !Constant || Constant)
+       return nullptr;
+     const unsigned Bits = Constant->getAPInt().countr_zero() + 1;
+     auto IsLow = [&](const SCEV *Part) {
