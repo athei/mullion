@@ -1,0 +1,12 @@
+# a sparse texture's size tells nothing, and a test of its tail alone finds the mips Metal loses
+--- a/src/d3d12/d3d12_device.cpp
++++ b/src/d3d12/d3d12_device.cpp
+@@ -3282,7 +3282,7 @@
+     bool compressed = SUCCEEDED(MTLQueryDXGIFormat(GetMTLDevice(), Format, format)) && (format.Flag & MTL_DXGI_FORMAT_BC);
+     // a format with no size of its own, a planar one, tests nothing and holds
+     bool holds = GetMTLDevice().sparseTailHolds(Info, compressed ? 4 : 1, compressed ? 4 : 1, format.BytesPerTexel, Tail);
+-    if (compressed && LosesMips(Info))
++    if (false && LosesMips(Info))
+       holds = false;
+     if (!holds)
+       WARN(
