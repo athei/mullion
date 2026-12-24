@@ -1,0 +1,12 @@
+# the GPU's statistics are written without their names
+--- a/src/winemetal/unix/winemetal_unix.c
++++ b/src/winemetal/unix/winemetal_unix.c
+@@ -5815,7 +5815,7 @@
+   NSMutableString *text = [[NSMutableString alloc] init];
+   for (NSString *name in statistics)
+     if ([statistics[name] isKindOfClass:[NSNumber class]])
+-      [text appendFormat:@"\t%@=%lld", name, [statistics[name] longLongValue]];
++      [text appendFormat:@"\t=%lld", [statistics[name] longLongValue]];
+   params->ret = strlen(text.UTF8String);
+   if (params->buffer.ptr && params->size >= params->ret)
+     memcpy(params->buffer.ptr, text.UTF8String, params->ret);
