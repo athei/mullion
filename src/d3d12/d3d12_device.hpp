@@ -1314,8 +1314,6 @@ public:
   // more than 512 MiB, for 2 seconds
   // and the size it is counted at
   Rc<TextureAllocation> TakePooledTexture(const WMTTextureInfo &info, uint64_t &size);
-  // the adapter's count of pooled memory, which QueryVideoMemoryInfo leaves out of the usage
-  virtual void PooledMemory(int64_t delta) = 0;
   // false where the pool does not take it, which the caller then frees
   bool PoolTexture(const WMTTextureInfo &info, Rc<TextureAllocation> &&allocation, uint64_t size);
   // gives back what was pooled before `age` milliseconds ago, everything with 0
@@ -1456,10 +1454,10 @@ public:
   std::atomic<uint64_t> so_scratch_budget = kStagingBlockSize;
 };
 
-// D3D12CreateDevice on a Mullion adapter: the adapter's device where it reaches `MinimumFeatureLevel`, E_INVALIDARG
+// D3D12CreateDevice on an adapter: the adapter's device where it reaches `MinimumFeatureLevel`, E_INVALIDARG
 // where it does not, and S_FALSE without ppDevice where it does
 HRESULT
-CreateD3D12Device(IMTLDXGIAdapter *adapter, D3D_FEATURE_LEVEL MinimumFeatureLevel, REFIID riid, void **ppDevice);
+CreateD3D12Device(IDXGIAdapter *adapter, D3D_FEATURE_LEVEL MinimumFeatureLevel, REFIID riid, void **ppDevice);
 
 // `pParent` is the state object an addition grows from, or null
 HRESULT CreateStateObject(

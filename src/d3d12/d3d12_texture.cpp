@@ -2318,7 +2318,6 @@ MTLD3D12Device::TakePooledTexture(const WMTTextureInfo &info, uint64_t &size) {
       Rc<TextureAllocation> allocation = std::move(entry->allocation);
       size = entry->size;
       texture_pool_bytes_ -= entry->size;
-      PooledMemory(-int64_t(entry->size));
       texture_pool_.erase(std::next(entry).base());
       texture_pool_oldest_.store(texture_pool_.empty() ? 0 : texture_pool_.front().at, std::memory_order_relaxed);
       return allocation;
@@ -2344,14 +2343,12 @@ MTLD3D12Device::PoolTexture(const WMTTextureInfo &info, Rc<TextureAllocation> &&
     } catch (const std::bad_alloc &) {
       return false;
     }
-    const auto previous = texture_pool_bytes_;
     texture_pool_bytes_ += size;
     while (texture_pool_bytes_ > texture_pool_limit_) {
       texture_pool_bytes_ -= texture_pool_.front().size;
       freed.push_back(std::move(texture_pool_.front().allocation));
       texture_pool_.pop_front();
     }
-    PooledMemory(int64_t(texture_pool_bytes_) - int64_t(previous));
     texture_pool_oldest_.store(texture_pool_.front().at, std::memory_order_relaxed);
   }
   for (auto &allocation : freed)
@@ -2367,7 +2364,6 @@ MTLD3D12Device::AgeTexturePool(uint64_t age) {
     std::lock_guard<mullion::mutex> lock(texture_pool_lock_);
     if (texture_pool_.empty())
       return;
-    const auto previous = texture_pool_bytes_;
     if (age) {
       const auto now = GetTickCount64();
       try {
@@ -2385,7 +2381,6 @@ MTLD3D12Device::AgeTexturePool(uint64_t age) {
       drained.swap(texture_pool_);
       texture_pool_bytes_ = 0;
     }
-    PooledMemory(-int64_t(previous - texture_pool_bytes_));
     texture_pool_oldest_.store(texture_pool_.empty() ? 0 : texture_pool_.front().at, std::memory_order_relaxed);
   }
   for (auto &allocation : freed)

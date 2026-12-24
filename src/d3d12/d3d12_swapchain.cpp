@@ -17,7 +17,9 @@
  */
 
 #include "mullion_window.hpp"
+#include "d3d12_contract.hpp"
 #include "d3d12_device.hpp"
+#include "dxgi_flip_window.hpp"
 #include "dxgi_interfaces.h"
 #include "dxgi_object.hpp"
 #include "dxgi_output.hpp"
@@ -454,13 +456,34 @@ CreateSwapChain(
   // Direct3D 12 Swap Chains, Swap effects: only flip sequential and flip discard are supported
   if (pDesc->SwapEffect != DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL && pDesc->SwapEffect != DXGI_SWAP_EFFECT_FLIP_DISCARD)
     return FAIL(DXGI_ERROR_INVALID_CALL);
+  // a destroyed window is refused as a NULL one is, not given the windowed swap chain of an unavailable fullscreen
+  if (hWnd && !wsi::isWindow(hWnd))
+    return FAIL(DXGI_ERROR_INVALID_CALL);
+  // Mullion's factory has checked both, DXMT's leaves them to the queue: a flip effect "cannot be used with
+  // multisampling" (Microsoft Learn, DXGI_SWAP_EFFECT), and a window has one flip swap chain at a time
+  // (CreateSwapChainForHwnd, Remarks)
+  Com<FlipWindow> window;
+  Com<IMTLContractSwapChainRegistry> registry;
+  if (SUCCEEDED(pFactory->QueryInterface(IID_PPV_ARGS(&registry)))) {
+    if (pDesc->SampleDesc.Count != 1 || pDesc->SampleDesc.Quality)
+      return FAIL(DXGI_ERROR_INVALID_CALL);
+    Com<IMTLSwapChainFactory> maker;
+    if (FAILED(pQueue->QueryInterface(IID_PPV_ARGS(&maker))))
+      return FAIL(E_FAIL);
+    window = FlipWindow::Take(hWnd, maker.ptr());
+    if (!window)
+      return FAIL(DXGI_ERROR_INVALID_CALL);
+  }
   Com<IDXGIAdapter> adapter;
   if (FAILED(pDevice->GetAdapter(IID_PPV_ARGS(&adapter))))
     return FAIL(E_FAIL);
   auto swapchain = Com<MTLD3D12SwapChain>::transfer(
       new MTLD3D12SwapChain(pFactory, pDevice, adapter.ptr(), pQueue, hWnd, pDesc, pFullscreenDesc)
   );
-  HRESULT hr = swapchain->ResizeBuffers(0, pDesc->Width, pDesc->Height, DXGI_FORMAT_UNKNOWN, pDesc->Flags);
+  HRESULT hr;
+  if (window && FAILED(hr = swapchain->SetWindowReservation(window.ptr())))
+    return hr;
+  hr = swapchain->ResizeBuffers(0, pDesc->Width, pDesc->Height, DXGI_FORMAT_UNKNOWN, pDesc->Flags);
   if (FAILED(hr))
     return hr;
   if (pFullscreenDesc && !pFullscreenDesc->Windowed) {

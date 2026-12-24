@@ -1,4 +1,4 @@
-#include "../d3d11/d3d11_interfaces.hpp"
+#include "../dxgi/d3d12_contract.hpp"
 #include "../dxgi/dxgi_interfaces.h"
 #include "com/com_pointer.hpp"
 #include "log/log.hpp"
@@ -30,7 +30,7 @@ static std::atomic_uint32_t s_initialization_count = 0;
 
 NVAPI_INTERFACE
 NvAPI_Initialize() {
-  if (FAILED(DXGIGetDebugInterface1(0, MULLION_NVEXT_GUID, nullptr))) {
+  if (FAILED(DXGIGetDebugInterface1(0, MTL_CONTRACT_NVEXT_GUID, nullptr))) {
     return NVAPI_NVIDIA_DEVICE_NOT_FOUND;
   }
   s_initialization_count++;
@@ -147,8 +147,8 @@ NVAPI_INTERFACE NvAPI_GetErrorMessage(NvAPI_Status nr,
   return NVAPI_OK;
 }
 
-Com<IMTLD3D11ContextExt> GetD3D11ContextExt(IUnknown *pDeviceOrContext) {
-  Com<IMTLD3D11ContextExt> context_ext;
+Com<IMTLContractD3D11Context> GetD3D11ContextExt(IUnknown *pDeviceOrContext) {
+  Com<IMTLContractD3D11Context> context_ext;
   if (FAILED(pDeviceOrContext->QueryInterface(IID_PPV_ARGS(&context_ext)))) {
     Com<ID3D11Device> device;
     if (FAILED(pDeviceOrContext->QueryInterface(IID_PPV_ARGS(&device)))) {
@@ -214,8 +214,8 @@ NVAPI_INTERFACE NvAPI_D3D11_IsNvShaderExtnOpCodeSupported(
   return NVAPI_OK;
 }
 
-Com<IMTLD3D11DeviceExt> GetD3D11DeviceExt(IUnknown *pDevice) {
-  Com<IMTLD3D11DeviceExt> device_ext;
+Com<IMTLContractD3D11Device> GetD3D11DeviceExt(IUnknown *pDevice) {
+  Com<IMTLContractD3D11Device> device_ext;
   if (FAILED(pDevice->QueryInterface(IID_PPV_ARGS(&device_ext)))) {
     return nullptr;
   }
@@ -1194,14 +1194,15 @@ static void *QueryInterfaceImpl(NvU32 id) {
 
 }; // namespace mullion
 
-// NVAPI answers only programs Mullion shows an NVIDIA GPU to: those DXGI turns NVEXT on for (NvidiaExtensionRequested
-// in dxgi.cpp: MULLION_ENABLE_NVEXT=1, or dxgi.customVendorId = 10de unless MULLION_ENABLE_NVEXT=0). Avoid calling
-// Config::getInstance() under the PE loader lock; NvAPI_Initialize() checks DXGI's NVEXT state for config gating.
+// NVAPI loads only in programs the process's DXGI shows an NVIDIA GPU to (MTL_CONTRACT_NVEXT_GUID). any other, Steam's
+// GPU queries among them, finds no NVAPI, as on Windows without NVIDIA's driver: several entry points answer NVAPI_OK
+// before NvAPI_Initialize. DXGI decides in its own DllMain, as for nvngx.dll, so the configuration is read in DXGI's
+// module only, and the answer needs no lock that a thread holding the loader lock could wait for
 extern "C" BOOL WINAPI
 DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
   if (reason != DLL_PROCESS_ATTACH)
     return TRUE;
-  if (mullion::env::getEnvVar("MULLION_ENABLE_NVEXT") == "0")
+  if (FAILED(DXGIGetDebugInterface1(0, MTL_CONTRACT_NVEXT_GUID, nullptr)))
     return FALSE;
   DisableThreadLibraryCalls(instance);
   return TRUE;

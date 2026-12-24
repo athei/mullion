@@ -1,3 +1,4 @@
+#include "d3d12_contract.hpp"
 #include "dxgi_interfaces.h"
 #include "dxgi_ngx_certificate.h"
 #include <wincrypt.h>
@@ -137,7 +138,7 @@ extern "C" HRESULT __stdcall DXGIGetDebugInterface1(UINT Flags, REFIID riid,
                                                     void **ppDebug) {
 #ifdef _WIN32
   // it's a Mullion implementation detail
-  if (riid == MULLION_NVEXT_GUID) {
+  if (riid == MTL_CONTRACT_NVEXT_GUID) {
     std::call_once(nvext_init, InitializeVendorExtensionNV);
     return g_extension_enabled == VendorExtension::Nvidia ? S_OK : E_NOINTERFACE;
   }

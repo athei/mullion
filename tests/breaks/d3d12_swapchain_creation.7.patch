@@ -1,0 +1,12 @@
+# a second flip swap chain is made for a window that has one
+--- a/src/d3d12/d3d12_swapchain.cpp
++++ b/src/d3d12/d3d12_swapchain.cpp
+@@ -471,8 +471,6 @@
+     if (FAILED(pQueue->QueryInterface(IID_PPV_ARGS(&maker))))
+       return FAIL(E_FAIL);
+     window = FlipWindow::Take(hWnd, maker.ptr());
+-    if (!window)
+-      return FAIL(DXGI_ERROR_INVALID_CALL);
+   }
+   Com<IDXGIAdapter> adapter;
+   if (FAILED(pDevice->GetAdapter(IID_PPV_ARGS(&adapter))))

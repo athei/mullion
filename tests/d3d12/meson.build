@@ -39,7 +39,7 @@ exe = executable('d3d12_metalfx', ['d3d12_metalfx.cpp'], dependencies: d3d12_tes
                  include_directories: include_directories('../../src/util'))
 # and through Mullion's NGX core where the build has it, which loads with NVEXT on only
 test('d3d12_metalfx', exe, args: get_option('enable_nvngx') ? ['ngx'] : [],
-     env: get_option('enable_nvngx') ? ['MULLION_ENABLE_NVEXT=1'] : [], timeout: 600)
+     env: get_option('enable_nvngx') ? ['MULLION_ENABLE_NVEXT=1', 'DXMT_ENABLE_NVEXT=1'] : [], timeout: 600)
 # with motion vectors at the output resolution brought to the input's by Mullion where MetalFX would read them
 test('d3d12_metalfx_downscaled', exe, args: ['downscaled'], timeout: 600)
 # with the temporal scaler made ready on a thread of its own, as a game has it
@@ -131,5 +131,5 @@ endforeach
 if get_option('enable_nvngx')
   exe = executable('d3d12_ngx_stats', ['d3d12_ngx_stats.cpp'], dependencies: d3d12_test_deps,
                    include_directories: include_directories('../../src/util'))
-  test('d3d12_ngx_stats', exe, env: ['MULLION_ENABLE_NVEXT=1'], timeout: 600)
+  test('d3d12_ngx_stats', exe, env: ['MULLION_ENABLE_NVEXT=1', 'DXMT_ENABLE_NVEXT=1'], timeout: 600)
 endif

@@ -23,7 +23,9 @@ DEFINE_COM_INTERFACE("6bfa1657-9cb1-471a-a4fb-7cacf8a81207", IMTLDXGIDevice)
       IDXGISwapChain1 **ppSwapChain) = 0;
 };
 
-DEFINE_COM_INTERFACE("6c030003-460a-4b19-909b-38f97d203e45",
+// what Mullion's own factory makes swap chains with. DXMT has an interface of this name too, whose ID this one does
+// not have: its factory has to take the contract (d3d12_contract.hpp)
+DEFINE_COM_INTERFACE("0d3f5d11-eeab-41a1-a42b-8fcbbd40c9aa",
                      IMTLSwapChainFactory)
     : public IUnknown {
   virtual HRESULT STDMETHODCALLTYPE CreateSwapChain(
@@ -76,8 +78,6 @@ DEFINE_COM_INTERFACE("c9f9c239-56b1-4fe6-b04d-3bf035f409cb", IMTLDXGISwapChain)
   // Called under the window-hook registry lock; cannot restore a zero public count.
   virtual BOOL STDMETHODCALLTYPE TryAddRef() = 0;
 };
-
-static constexpr IID MULLION_NVEXT_GUID = mullion::guid::make_guid("ba0af616-4a43-4259-815c-db3b89829905");
 
 namespace mullion {
 enum class VendorExtension {
