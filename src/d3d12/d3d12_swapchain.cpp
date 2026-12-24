@@ -471,8 +471,9 @@ CreateSwapChain(
     if (FAILED(pQueue->QueryInterface(IID_PPV_ARGS(&maker))))
       return FAIL(E_FAIL);
     window = FlipWindow::Take(hWnd, maker.ptr());
+    // Windows' error, measured: the documentation has the rule and names no error for it
     if (!window)
-      return FAIL(DXGI_ERROR_INVALID_CALL);
+      return FAIL(E_ACCESSDENIED);
   }
   Com<IDXGIAdapter> adapter;
   if (FAILED(pDevice->GetAdapter(IID_PPV_ARGS(&adapter))))

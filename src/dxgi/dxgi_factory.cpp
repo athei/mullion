@@ -306,8 +306,9 @@ public:
       Com<FlipWindow> window;
       if (hWnd && (desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL || desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD)) {
         window = FlipWindow::Take(hWnd, swapchain_factory.ptr());
+        // Windows' error, measured: the documentation has the rule and names no error for it
         if (!window)
-          return DXGI_ERROR_INVALID_CALL;
+          return E_ACCESSDENIED;
       }
       Com<IDXGISwapChain1> chain;
       HRESULT hr = swapchain_factory->CreateSwapChain(this, hWnd, &desc, &fsDesc, &chain);
