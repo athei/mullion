@@ -1,0 +1,14 @@
+# a thread is taken to run the atomic after the store although it can return before it
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -738,7 +738,7 @@
+   Seen.insert(Atomic->getParent());
+   for (auto *To : successors(Block))
+     for (auto *Reached : depth_first_ext(To, Seen))
+-      if (succ_empty(Reached) || DT.dominates(Reached, Block))
++      if (DT.dominates(Reached, Block))
+         return false;
+   return !succ_empty(Block);
+ }
