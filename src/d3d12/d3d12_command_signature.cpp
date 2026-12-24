@@ -91,7 +91,9 @@ struct mullion_vertex_buffer {
 
 struct mullion_draw_statistics {
   ulong pixels, primitives, vertices;
+  ulong gs_invocations, gs_primitives, rasterized, gs_inputs;
 };
+static_assert(sizeof(mullion_draw_statistics) == 7 * sizeof(ulong), "PipelineStatisticsResult");
 
 struct mullion_render_command_data {
   command_buffer cmd_buf;
@@ -138,6 +140,8 @@ struct mullion_render_command_data {
 };
 
 )";
+// mullion_draw_statistics above is this one, whose size the other kernels and the draws go by
+static_assert(sizeof(PipelineStatisticsResult) == 7 * sizeof(uint64_t));
 
 class MTLD3D12CommandSignatureImpl : public MTLD3D12Pageable<MTLD3D12CommandSignature> {
   WMT::Reference<WMT::Library> statistics_library_;

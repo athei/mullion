@@ -1,0 +1,13 @@
+# ExecuteIndirect's commands write shorter records than are read
+--- a/src/d3d12/d3d12_command_signature.cpp
++++ b/src/d3d12/d3d12_command_signature.cpp
+@@ -91,9 +91,7 @@
+
+ struct mullion_draw_statistics {
+   ulong pixels, primitives, vertices;
+-  ulong gs_invocations, gs_primitives, rasterized, gs_inputs;
+ };
+-static_assert(sizeof(mullion_draw_statistics) == 7 * sizeof(ulong), "PipelineStatisticsResult");
+
+ struct mullion_render_command_data {
+   command_buffer cmd_buf;

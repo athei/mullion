@@ -1,0 +1,12 @@
+# a strip's record keeps what a geometry shader counted before
+--- a/src/d3d12/d3d12_command_signature.cpp
++++ b/src/d3d12/d3d12_command_signature.cpp
+@@ -715,7 +715,7 @@
+                 "if (i >= data.max_count) return;\n"
+                 "uint count = data.max_count_buffer ? min(ulong(*data.max_count_buffer), data.max_count)\n"
+                 "                                  : data.max_count;\n"
+-                "if (!lane) { data.statistics[i] = {}; if (!i) *data.pixel_statistics = {}; }\n"
++                "if (!lane) { data.statistics[i].primitives = data.statistics[i].vertices = 0; if (!i) *data.pixel_statistics = {}; }\n"
+                 "if (i >= count) return;\n"
+                 "device d3d12_arguments &arg = *reinterpret_cast<device d3d12_arguments *>(data.argument_buffer + i * "
+              << pDesc->ByteStride << ");\n";
