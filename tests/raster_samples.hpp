@@ -465,8 +465,16 @@ inline void compare(const Color *got, const Case &c, unsigned count, unsigned ma
           if (std::abs(actual[lane] - want[lane]) >
                   (2 * Triangle + 1) * std::numeric_limits<float>::epsilon() * std::max(1.0f, std::abs(want[lane])) ||
               !std::isfinite(actual[lane]))
-            if (wrong++ < 4)
-              expect(false, "sample %u pixel %u,%u lane %u = %g, want %g", sid, x, y, lane, actual[lane], want[lane]);
+            if (wrong++ < 4) {
+              // Metal draws a far-cornered triangle in two parts, and a pixel both cover runs the shader for each with
+              // that part's samples. the store that comes last is read, so both parts are named, the lower first
+              const unsigned part = lane == 0 && single && far_cornered(c) ? unsigned(actual[0]) & bits : 0;
+              if (part && part != bits && float(part) == actual[0])
+                expect(false, "sample %u pixel %u,%u lane %u = %u or %u, want %u", sid, x, y, lane,
+                       std::min(part, bits - part), std::max(part, bits - part), bits);
+              else
+                expect(false, "sample %u pixel %u,%u lane %u = %g, want %g", sid, x, y, lane, actual[lane], want[lane]);
+            }
       }
     }
 }

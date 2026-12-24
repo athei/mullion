@@ -1,0 +1,11 @@
+# input coverage without sample 0 loses its lowest sample, which only a pixel covered in part can show
+--- a/src/airconv/nt/dxbc_converter_base.cpp
++++ b/src/airconv/nt/dxbc_converter_base.cpp
+@@ -316,6 +316,7 @@ Converter::LoadOperand(const SrcOperandAttribute &SrcOp, mask_t Mask) {
+     Ret = ctx.pso_single_raster_sample ? ir.CreateZExt(ir.CreateICmpNE(res.coverage_mask_arg, ir.getInt32(0)), ir.getInt32Ty())
+           : ctx.pso_sample_mask != 0xffffffff && !ctx.pso_forced_samples ? ir.CreateAnd(res.coverage_mask_arg, ctx.pso_sample_mask)
+                                                                          : res.coverage_mask_arg;
++    Ret = ir.CreateSelect(ir.CreateTrunc(Ret, ir.getInt1Ty()), Ret, ir.CreateAnd(Ret, ir.CreateSub(Ret, ir.getInt32(1))));
+     Ret = air.D3DCoverage(Ret);
+     break;
+   }
