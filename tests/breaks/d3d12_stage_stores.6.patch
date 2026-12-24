@@ -4,7 +4,7 @@
 # validate
 --- a/src/airconv/transforms/drop_texture_fences.cpp
 +++ b/src/airconv/transforms/drop_texture_fences.cpp
-@@ -215,7 +215,7 @@
+@@ -216,7 +216,7 @@
    for (auto *Exit : Exits) {
      auto *Ran = Stored.GetValueInMiddleOfBlock(Exit);
      auto *Before = &*Exit->getFirstInsertionPt();

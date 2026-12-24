@@ -8,6 +8,7 @@
 #include "llvm/Analysis/ScalarEvolution.h"
 #include "llvm/Analysis/ScalarEvolutionExpressions.h"
 #include "llvm/Analysis/ValueTracking.h"
+#include "llvm/Analysis/VectorUtils.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Dominators.h"
 #include "llvm/IR/InstIterator.h"
@@ -259,17 +260,15 @@ public:
       if (CoordA && CoordB && FixedIn(CoordA, Other) && FixedIn(CoordB, Other))
         Pairs.push_back({CoordA, CoordB});
 
-    // in one turn of the loops they share, a coordinate is a constant apart
-    auto ConstantApart = [&](auto &Pair) {
-      auto *Distance = dyn_cast<SCEVConstant>(SE.getMinusSCEV(Pair.first, Pair.second));
-      return Distance && !Distance->isZero();
-    };
-    if (A != B && none_of(Pairs, ConstantApart))
+    // a coordinate differs in one turn of the loops they share
+    if (A != B && none_of(Pairs, [&](auto &Pair) { return Unequal(Pair.first, Pair.second); }))
       return false;
-    // in any two turns, one that no loop changes is
+    // one that no loop changes differs in any two turns
     if (any_of(Pairs, [&](auto &Pair) {
-          return FixedIn(Pair.first, Common) && FixedIn(Pair.second, Common) && ConstantApart(Pair);
+          return FixedIn(Pair.first, Common) && FixedIn(Pair.second, Common) && Unequal(Pair.first, Pair.second);
         }))
+      return true;
+    if (Common.size() == 1 && ApartInEachTurn(Common[0], Pairs))
       return true;
     // or two turns differ in one of the loops, and a coordinate that only this loop changes differs with it
     return all_of(Common, [&](Loop *L) {
@@ -312,6 +311,49 @@ private:
     return Each;
   }
 
+  // whether a coordinate differs in any two turns of a loop of few turns, told by its value in each. no fixed step
+  // leads to the four texels FidelityFX SPD takes with uint2(i % 2, i / 2) * 8
+  bool
+  ApartInEachTurn(Loop *L, ArrayRef<std::pair<const SCEV *, const SCEV *>> Pairs) {
+    unsigned Turns = SE.getSmallConstantMaxTripCount(L);
+    if (!Turns || Turns > 16)
+      return false;
+    auto In = [&](const SCEV *S, unsigned Turn) {
+      LoopToScevMapT Map;
+      Map[L] = SE.getConstant(APInt(32, Turn));
+      return SCEVLoopAddRecRewriter::rewrite(S, Map, SE);
+    };
+    for (unsigned Later = 1; Later < Turns; Later++)
+      for (unsigned Turn = 0; Turn < Later; Turn++)
+        if (none_of(Pairs, [&](auto &Pair) {
+              auto *First = In(Pair.first, Turn), *Second = In(Pair.second, Later);
+              return SE.isLoopInvariant(First, L) && SE.isLoopInvariant(Second, L) && Unequal(First, Second);
+            }))
+          return false;
+    return true;
+  }
+
+  // whether the values are a constant other than 0 apart, or equal but for low bits of values that are (LowBits)
+  bool
+  Unequal(const SCEV *A, const SCEV *B) {
+    auto *Distance = SE.getMinusSCEV(A, B);
+    if (auto *C = dyn_cast<SCEVConstant>(Distance))
+      return !C->isZero();
+    auto *Sum = dyn_cast<SCEVAddExpr>(Distance);
+    if (!Sum || Sum->getNumOperands() != 2)
+      return false;
+    const SCEVZeroExtendExpr *Low[2] = {};
+    for (const SCEV *Part : Sum->operands()) {
+      auto *Negative = dyn_cast<SCEVMulExpr>(Part);
+      if (Negative && Negative->getNumOperands() == 2 && Negative->getOperand(0)->isAllOnesValue())
+        Low[1] = dyn_cast<SCEVZeroExtendExpr>(Negative->getOperand(1).getPointer());
+      else
+        Low[0] = dyn_cast<SCEVZeroExtendExpr>(Part);
+    }
+    return Low[0] && Low[1] && Low[0]->getOperand()->getType() == Low[1]->getOperand()->getType() &&
+           Unequal(Low[0]->getOperand(), Low[1]->getOperand());
+  }
+
   // InstCombine writes a sum without a carry as an or, which ScalarEvolution follows only below the lowest set bit
   bool
   IsSum(Value *V, Value *&A, Value *&B) {
@@ -319,16 +361,51 @@ private:
            (match(V, m_Or(m_Value(A), m_Value(B))) && haveNoCommonBitsSet(A, B, SimplifyQuery(DL)));
   }
 
+  // InstCombine writes (x + 2^(n - 1)) & (2^n - 1) as an xor with that bit, also behind an or with bits above the mask.
+  // `Value`, whose low bits LowBits follows, with the highest of them flipped, as the sum it was. null for another xor
+  const SCEV *
+  Flipped(const SCEV *Value, const SCEV *Bit) {
+    auto *Constant = dyn_cast_or_null<SCEVConstant>(Bit);
+    if (!Value || !Constant || !Constant->getAPInt().isPowerOf2())
+      return nullptr;
+    const unsigned Bits = Constant->getAPInt().countr_zero() + 1;
+    auto IsLow = [&](const SCEV *Part) {
+      auto *Low = dyn_cast<SCEVZeroExtendExpr>(Part);
+      return Low && SE.getTypeSizeInBits(Low->getOperand()->getType()) == Bits;
+    };
+    const SCEV *Low = IsLow(Value) ? Value : nullptr;
+    if (auto *Sum = dyn_cast<SCEVAddExpr>(Value))
+      for (const SCEV *Part : Sum->operands())
+        if (IsLow(Part))
+          Low = Part;
+    if (!Low)
+      return nullptr;
+    auto *High = SE.getMinusSCEV(Value, Low);
+    if (SE.getMinTrailingZeros(High) < Bits)
+      return nullptr;
+    auto *Moved = SE.getAddExpr(cast<SCEVZeroExtendExpr>(Low)->getOperand(), SE.getConstant(APInt::getSignMask(Bits)));
+    return SE.getAddExpr(High, SE.getZeroExtendExpr(Moved, Value->getType()));
+  }
+
+  // ScalarEvolution does not look into the elements a sum takes from a vector
   const SCEV *
   Scalar(Value *V) {
+    auto Seen = Components.find({V, 0});
+    if (Seen != Components.end())
+      return Seen->second;
     Value *A, *B;
     ConstantInt *At;
+    const SCEV *Found = nullptr;
     if (match(V, m_ExtractElt(m_Value(A), m_ConstantInt(At))) && !isa<Constant>(A))
-      if (auto *Element = Component(A, At->getZExtValue()))
-        return Element;
-    if (match(V, m_Or(m_Value(), m_Value())) && IsSum(V, A, B))
-      return SE.getAddExpr(Scalar(A), Scalar(B));
-    return SE.getSCEV(V);
+      Found = Component(A, At->getZExtValue());
+    else if (IsSum(V, A, B))
+      Found = SE.getAddExpr(Scalar(A), Scalar(B));
+    else if (match(V, m_Xor(m_Value(A), m_Value(B))))
+      Found = Flipped(Scalar(A), Scalar(B));
+    if (!Found)
+      Found = SE.getSCEV(V);
+    Components[{V, 0}] = Found;
+    return Found;
   }
 
   // ScalarEvolution knows no vectors: an element of one that is not followed further is the value that extracts it, or
@@ -390,7 +467,36 @@ private:
       if (auto *Bits = dyn_cast<SCEVConstant>(Right); Bits && Bits->getAPInt().ult(32))
         return SE.getMulExpr(Left, SE.getConstant(APInt(32, 1) << Bits->getAPInt()));
     }
+    if (auto *Masked = LowBits(V, I))
+      return Masked;
     return Element(V, I);
+  }
+
+  // an element of x & (2^n - 1), as ScalarEvolution writes that of a scalar, or of an or of it and bits above it.
+  // FidelityFX SPD takes its texels as group * 32 | (x & 31) and group * 32 | ((x + 16) & 31). IsSum does not see such
+  // an or where another element of the vector is unused
+  const SCEV *
+  LowBits(Value *V, unsigned I) {
+    Value *A, *B;
+    if (match(V, m_Or(m_Value(A), m_Value(B)))) {
+      auto *Left = Component(A, I), *Right = Component(B, I);
+      auto Below = [&](const SCEV *Low, const SCEV *High) {
+        return SE.getUnsignedRangeMax(Low).getActiveBits() <= SE.getMinTrailingZeros(High);
+      };
+      if (Left && Right && (Below(Left, Right) || Below(Right, Left)))
+        return SE.getAddExpr(Left, Right);
+    } else if (match(V, m_And(m_Value(A), m_Value(B)))) {
+      auto *Left = Component(A, I);
+      auto *Mask = dyn_cast_or_null<SCEVConstant>(Component(B, I));
+      if (Left && Mask && Mask->getAPInt().isMask() && !Mask->getAPInt().isAllOnes())
+        return SE.getZeroExtendExpr(
+            SE.getTruncateExpr(Left, IntegerType::get(V->getContext(), Mask->getAPInt().countr_one())),
+            Mask->getType()
+        );
+    } else if (match(V, m_Xor(m_Value(A), m_Value(B)))) {
+      return Flipped(Component(A, I), Component(B, I));
+    }
+    return nullptr;
   }
 
   // the store's coordinates and, of an array, its layer. null is one the analysis does not follow. a layer, and z of a
@@ -415,6 +521,31 @@ private:
   }
 };
 } // namespace
+
+// FXC adds a counter's step in one vector with other sums, where ScalarEvolution does not find it. such a counter
+// gets a step of its own
+static void
+SplitCounters(LoopInfo &LI, ScalarEvolution &SE) {
+  for (auto *L : LI.getLoopsInPreorder()) {
+    auto *Latch = L->getLoopLatch();
+    if (!Latch)
+      continue;
+    for (auto &Counter : L->getHeader()->phis()) {
+      auto *Next = dyn_cast<ExtractElementInst>(Counter.getIncomingValueForBlock(Latch));
+      Value *From;
+      Constant *Steps;
+      ConstantInt *At;
+      if (!Next || !match(Next, m_ExtractElt(m_Add(m_Value(From), m_Constant(Steps)), m_ConstantInt(At))))
+        continue;
+      auto *Step = dyn_cast_or_null<ConstantInt>(Steps->getAggregateElement(At->getZExtValue()));
+      if (!Step || findScalarElement(From, At->getZExtValue()) != &Counter)
+        continue;
+      SE.forgetLoop(L);
+      Next->replaceAllUsesWith(BinaryOperator::CreateAdd(&Counter, Step, "", Next->getIterator()));
+      Next->eraseFromParent();
+    }
+  }
+}
 
 // removes the fences no store needs. where long loops of fences hang the GPU, one behind a loop replaces those in it.
 // true if the blocks of the function changed
@@ -461,7 +592,9 @@ PlaceFences(Function &F, ArrayRef<CallInst *> Fences, FunctionAnalysisManager &A
   SmallVector<CallInst *, 8> Dropped;
   SmallVector<MovedFence, 8> Moved;
   {
-    Texels Texels(AM.getResult<ScalarEvolutionAnalysis>(F), LI, Invocations, DL);
+    auto &SE = AM.getResult<ScalarEvolutionAnalysis>(F);
+    SplitCounters(LI, SE);
+    Texels Texels(SE, LI, Invocations, DL);
     for (auto *Fence : Fences) {
       auto *Store = dyn_cast_or_null<CallInst>(Fence->getPrevNode());
       auto *Handle = Fence->getArgOperand(0);
