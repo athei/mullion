@@ -84,12 +84,17 @@ main(int argc, char **argv) {
     expect(SUCCEEDED(device->CreateGraphicsPipelineState(&made, IID_PPV_ARGS(&held.emplace_back()))), "created");
     return counted();
   };
-  make(desc);
+  step("the first pipeline");
+  auto first = make(desc);
+  for (auto name : {"MTLDevice_newLibrary", "DispatchData_takeBitcode"})
+    expect(first[name] > 0, "no %s", name);
   for (auto *again : {&desc, &blended}) {
     step(again == &desc ? "the same pipeline again" : "blended");
     auto calls = make(*again);
-    for (auto name : {"MTLDevice_newLibrary", "MTLDevice_newDepthStencilState", "WMTGetOSVersion"})
-      expect(!calls[name], "%llu %s", (unsigned long long)calls[name], name);
+    for (auto name : {"MTLDevice_newLibrary", "MTLDevice_newDepthStencilState", "WMTGetOSVersion",
+                      "DispatchData_takeBitcode"})
+      if (expect(calls.contains(name), "%s is not counted", name))
+        expect(!calls[name], "%llu %s", (unsigned long long)calls[name], name);
   }
   step("another depth test");
   expect(make(deeper)["MTLDevice_newDepthStencilState"] > 0, "no depth stencil state made");
