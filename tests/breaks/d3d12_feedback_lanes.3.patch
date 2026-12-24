@@ -3,12 +3,12 @@
 # family native-metal3
 --- a/src/airconv/dxil_converter.cpp
 +++ b/src/airconv/dxil_converter.cpp
-@@ -3252,7 +3252,7 @@
-       Value *writes = ir.getTrue();
-       if (merge && ctx.shader_type == D3D10_SB_PIXEL_SHADER)
-         writes = ir.CreateAnd(
--            ir.CreateNot(simd("simd_is_helper_thread", ir.getInt1Ty(), {})),
-+            ir.getTrue(),
-             ir.CreateCall(ctx.module.getOrInsertFunction(kFeedbackLaneWrites, FunctionType::get(ir.getInt1Ty(), false)))
-         );
-       auto ctz = ctx.module.getOrInsertFunction(
+@@ -3017,7 +3017,7 @@
+     if (ctx.shader_type != D3D10_SB_PIXEL_SHADER)
+       return ir.getTrue();
+     auto kept = ctx.module.getOrInsertFunction(kLaneWrites, FunctionType::get(ir.getInt1Ty(), false));
+-    return ir.CreateAnd(ir.CreateNot(is_helper()), ir.CreateCall(kept));
++    return ir.CreateCall(kept);
+   };
+   // a reduction or prefix (exclusive) of `v` over the active lanes, or over those in `group` (a lane mask). Metal has
+   // these for 32 bits and less, without groups; the rest walk the lanes

@@ -315,13 +315,14 @@ skipped(IRBuilder<> &ir, llvm::Instruction *write) {
 }
 
 void
-FinishFeedbackLanes(llvm::Module &module) {
-  auto marker = module.getFunction(kFeedbackLaneWrites);
+FinishLaneWrites(llvm::Module &module, Value *live) {
+  auto marker = module.getFunction(kLaneWrites);
   if (!marker)
     return;
   for (auto user : make_early_inc_range(marker->users())) {
     auto call = cast<CallInst>(user);
-    call->replaceAllUsesWith(ConstantInt::getTrue(call->getContext()));
+    IRBuilder<> ir(call);
+    call->replaceAllUsesWith(live ? (Value *)ir.CreateLoad(ir.getInt1Ty(), live) : ir.getTrue());
     call->eraseFromParent();
   }
   marker->eraseFromParent();
@@ -329,14 +330,19 @@ FinishFeedbackLanes(llvm::Module &module) {
 
 void
 CoarseShading::Finish() {
-  // the lanes whose writes are kept: the leader, until it discards
-  if (auto marker = function_->getParent()->getFunction(kFeedbackLaneWrites))
-    for (auto user : make_early_inc_range(marker->users()))
-      if (auto call = dyn_cast<CallInst>(user); call && call->getFunction() == function_) {
-        IRBuilder<> ir(call);
-        call->replaceAllUsesWith(ir.CreateAnd(leads_, ir.CreateNot(ir.CreateLoad(ir.getInt1Ty(), discarded_))));
-        call->eraseFromParent();
-      }
+  // the lanes whose writes are kept: the leader, until it discards. FinishLaneWrites has its say after this
+  if (auto marker = function_->getParent()->getFunction(kLaneWrites)) {
+    SmallVector<CallInst *, 4> calls;
+    for (auto user : marker->users())
+      if (auto call = dyn_cast<CallInst>(user); call && call->getFunction() == function_)
+        calls.push_back(call);
+    for (auto call : calls) {
+      IRBuilder<> ir(call->getNextNode());
+      auto leads = ir.CreateAnd(leads_, ir.CreateNot(ir.CreateLoad(ir.getInt1Ty(), discarded_)));
+      auto both = ir.CreateAnd(leads, call);
+      call->replaceUsesWithIf(both, [&](Use &use) { return use.getUser() != both; });
+    }
+  }
   for (auto [argument, value] : centered_)
     argument->replaceUsesWithIf(value, [&](Use &use) {
       auto user = dyn_cast<llvm::Instruction>(use.getUser());
