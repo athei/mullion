@@ -37,6 +37,22 @@ main() {
     D3D12_COMMAND_QUEUE_DESC queue_desc{D3D12_COMMAND_LIST_TYPE_DIRECT};
     ComPtr<ID3D12CommandQueue> queue;
     CHECK(device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(&queue)));
+    // a factory asks the queue for the swap chain: Mullion's through IMTLSwapChainFactory (dxgi_interfaces.h), DXMT's
+    // through IMTLContractSwapChainFactory (d3d12_contract.hpp). the queue answers both, and a run has one of the two
+    // factories, so only that one's interface makes the swap chains below. DXMT also has a private IMTLSwapChainFactory,
+    // which it would take instead of the contract if the queue answered its ID
+    step("swap chain interfaces of a queue");
+    const GUID own{0x0d3f5d11, 0xeeab, 0x41a1, {0xa4, 0x2b, 0x8f, 0xcb, 0xbd, 0x40, 0xc9, 0xaa}};
+    const GUID contract{0x3c13ee5b, 0x9772, 0x4c9c, {0x91, 0xeb, 0x3a, 0x06, 0xec, 0x78, 0x69, 0xda}};
+    for (const GUID &interface_id : {own, contract}) {
+      ComPtr<IUnknown> made_by;
+      HRESULT hr = queue->QueryInterface(interface_id, &made_by);
+      expect(hr == S_OK && made_by, "swap chain interface %08lx: %#lx", interface_id.Data1, hr);
+    }
+    const GUID dxmts{0x6c030003, 0x460a, 0x4b19, {0x90, 0x9b, 0x38, 0xf9, 0x7d, 0x20, 0x3e, 0x45}};
+    ComPtr<IUnknown> made_by;
+    HRESULT hr = queue->QueryInterface(dxmts, &made_by);
+    expect(hr == E_NOINTERFACE && !made_by, "the queue answers DXMT's private interface: %#lx", hr);
     for (bool legacy : {false, true}) {
       auto create = [&](const DXGI_SWAP_CHAIN_DESC1 &desc, ComPtr<IDXGISwapChain> &chain) {
         if (legacy) {
@@ -175,6 +191,22 @@ main() {
     }
   }
   DestroyWindow(window);
+  {
+    D3D12_COMMAND_QUEUE_DESC queue_desc{D3D12_COMMAND_LIST_TYPE_DIRECT};
+    ComPtr<ID3D12CommandQueue> queue;
+    CHECK(device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(&queue)));
+    for (bool windowed : {true, false}) {
+      step("destroyed window, %s", windowed ? "windowed" : "fullscreen");
+      DXGI_SWAP_CHAIN_DESC1 desc{64, 64, DXGI_FORMAT_R8G8B8A8_UNORM, FALSE, {1, 0}, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                                 buffer_count};
+      desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+      DXGI_SWAP_CHAIN_FULLSCREEN_DESC fullscreen{};
+      fullscreen.Windowed = windowed;
+      ComPtr<IDXGISwapChain1> chain;
+      HRESULT hr = factory->CreateSwapChainForHwnd(queue.Get(), window, &desc, &fullscreen, nullptr, &chain);
+      expect(FAILED(hr) && !chain, "a swap chain for a destroyed window: %#lx", hr);
+    }
+  }
   UnregisterClassA(wc.lpszClassName, wc.hInstance);
   return verdict();
 }

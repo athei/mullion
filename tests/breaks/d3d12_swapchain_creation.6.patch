@@ -1,0 +1,12 @@
+# a swap chain is made for a destroyed window
+--- a/src/d3d12/d3d12_swapchain.cpp
++++ b/src/d3d12/d3d12_swapchain.cpp
+@@ -457,8 +457,6 @@
+   if (pDesc->SwapEffect != DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL && pDesc->SwapEffect != DXGI_SWAP_EFFECT_FLIP_DISCARD)
+     return FAIL(DXGI_ERROR_INVALID_CALL);
+   // a destroyed window is refused as a NULL one is, not given the windowed swap chain of an unavailable fullscreen
+-  if (hWnd && !wsi::isWindow(hWnd))
+-    return FAIL(DXGI_ERROR_INVALID_CALL);
+   // Mullion's factory has checked both, DXMT's leaves them to the queue: a flip effect "cannot be used with
+   // multisampling" (Microsoft Learn, DXGI_SWAP_EFFECT), and a window has one flip swap chain at a time
+   // (CreateSwapChainForHwnd, Remarks)

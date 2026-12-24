@@ -25,8 +25,12 @@ DEFINE_COM_INTERFACE("cc8c2ad3-066c-4b66-ab19-386a5d6e93b8", IMTLD3D11SwapChain)
   virtual HRESULT STDMETHODCALLTYPE GetShownFrames(DXGI_FRAME_STATISTICS *stats) = 0;
 };
 
+// an output of Mullion's DXGI: another project's, which Direct3D 12 also runs on, does not have it
 DEFINE_COM_INTERFACE("5d0c7a1e-3f7b-4a43-9d57-6f1b2e8c40a9", IMTLDXGIOutput)
     : public IDXGIOutput6 {
   // how long a refresh of the output's display mode takes, and how long ago the last one was, in seconds
   virtual void STDMETHODCALLTYPE GetRefresh(double *period, double *since) = 0;
+  virtual const mullion::MullionGammaRamp *STDMETHODCALLTYPE GetGammaRamp() = 0;
+  // `chain` takes the monitor in full screen, or leaves it, which it does before it is destroyed
+  virtual void STDMETHODCALLTYPE SetFullscreen(IDXGISwapChain *chain, bool fullscreen) = 0;
 };

@@ -2,7 +2,8 @@
 // DriverVersion: x.x.16.1714 is 617.14), else 999.99, the largest those digits hold, which every minimum a game asks
 // for passes. both functions that report it agree, and their branch names its major and ends with its NUL. with
 // NVEXT off nvapi64.dll does not load, as on another vendor's GPU. each case runs in a child of its own, as NVAPI
-// reads the device list and decides NVEXT once a process
+// reads the device list and decides NVEXT once a process. the child writes its case's version once nvapi64.dll is
+// loaded: DXMT's dxgi.dll, which comes with it, writes one of its own as it loads
 #include <windows.h>
 #include <cstdio>
 #include <cstdlib>
@@ -27,9 +28,12 @@ function(FARPROC query, const char *name) {
   return nullptr;
 }
 
-// in the child: what NVAPI reports, against the version wanted (0: nvapi64.dll does not load)
+static bool set(const wchar_t *value);
+
+// in the child: what NVAPI reports with `value` in the device list, against the version wanted (0: nvapi64.dll does
+// not load)
 static int
-report(unsigned wanted) {
+report(unsigned wanted, const wchar_t *value) {
   step("NVAPI's driver, %u wanted", wanted);
   auto nvapi = LoadLibraryA("nvapi64.dll");
   DWORD error = nvapi ? 0 : GetLastError();
@@ -37,6 +41,8 @@ report(unsigned wanted) {
     return !expect(error == ERROR_DLL_INIT_FAILED, "nvapi64.dll with NVEXT off: loaded %d, error %lu", !!nvapi, error);
   auto query = nvapi ? GetProcAddress(nvapi, "nvapi_QueryInterface") : nullptr;
   if (!expect(query, "nvapi64.dll does not load: %lu", error))
+    return 1;
+  if (!expect(set(value), "the device list cannot be written: %lu", GetLastError()))
     return 1;
   auto initialize = function<NvAPI_Status(__cdecl *)()>(query, "NvAPI_Initialize");
   auto sys = function<NvAPI_Status(__cdecl *)(NvU32 *, NvAPI_ShortString)>(query, "NvAPI_SYS_GetDriverAndBranchVersion");
@@ -68,19 +74,24 @@ report(unsigned wanted) {
 }
 
 static bool
-child(unsigned wanted, const char *nvext) {
+child(unsigned wanted, const char *nvext, const wchar_t *value) {
   char exe[MAX_PATH];
   if (!GetModuleFileNameA(nullptr, exe, sizeof(exe)))
     return false;
-  SetEnvironmentVariableA("MULLION_ENABLE_NVEXT", nvext);
+  // DXMT's dxgi.dll reads a variable of its own
+  for (auto *variable : {"MULLION_ENABLE_NVEXT", "DXMT_ENABLE_NVEXT"})
+    SetEnvironmentVariableA(variable, nvext);
   std::string command = std::string("\"") + exe + "\" " + std::to_string(wanted);
+  if (value)
+    command += " " + std::string(value, value + wcslen(value));
   STARTUPINFOA startup{sizeof(startup)};
   startup.dwFlags = STARTF_USESTDHANDLES;
   startup.hStdOutput = startup.hStdError = GetStdHandle(STD_OUTPUT_HANDLE);
   SetHandleInformation(startup.hStdOutput, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
   PROCESS_INFORMATION process{};
   bool ran = CreateProcessA(exe, command.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &startup, &process);
-  SetEnvironmentVariableA("MULLION_ENABLE_NVEXT", nullptr);
+  for (auto *variable : {"MULLION_ENABLE_NVEXT", "DXMT_ENABLE_NVEXT"})
+    SetEnvironmentVariableA(variable, nullptr);
   if (!ran)
     return false;
   DWORD status = 1;
@@ -104,8 +115,11 @@ set(const wchar_t *value) {
 
 int
 main(int argc, char **argv) {
-  if (argc > 1)
-    return report(strtoul(argv[1], nullptr, 10));
+  if (argc > 1) {
+    std::string value = argc > 2 ? argv[2] : "";
+    std::wstring wide(value.begin(), value.end());
+    return report(strtoul(argv[1], nullptr, 10), argc > 2 ? wide.c_str() : nullptr);
+  }
 
   wchar_t held[64];
   DWORD size = sizeof(held);
@@ -121,8 +135,7 @@ main(int argc, char **argv) {
                {L"32.0.16.1714", "0", 0}};
   for (auto &c : cases) {
     step("the device list's DriverVersion %ls, NVEXT %s", c.value ? c.value : L"none", c.nvext);
-    if (expect(set(c.value), "the device list cannot be written: %lu", GetLastError()))
-      expect(child(c.wanted, c.nvext), "the child failed");
+    expect(child(c.wanted, c.nvext, c.value), "the child failed");
   }
   step("the device list as it was");
   expect(set(had ? held : nullptr), "the device list cannot be put back");

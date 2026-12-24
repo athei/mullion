@@ -318,7 +318,8 @@ class MTLD3D12DeviceImpl : public MTLD3D12Object<ComObject<MTLD3D12Device, ID3DD
   uint64_t null_buffer_address_ = 0;
   WMTSparsePageSize sparse_page_size_ = {};
 
-  Com<IMTLDXGIAdapter> adapter_;
+  Com<IDXGIAdapter> adapter_;
+  WMT::Reference<WMT::Device> metal_device_;
   D3D11On12Source on12_source_{this};
 
   std::atomic<HRESULT> removed_ = S_OK;
@@ -461,11 +462,11 @@ class MTLD3D12DeviceImpl : public MTLD3D12Object<ComObject<MTLD3D12Device, ID3DD
 public:
   // the device as it answers what feature levels it reaches (CheckFeatureSupport of D3D12_FEATURE_FEATURE_LEVELS and
   // the options they are made of), which D3D12CreateDevice asks before anything is built; Initialize makes the rest
-  MTLD3D12DeviceImpl(IMTLDXGIAdapter *adapter)
-      : adapter_(adapter), command_library(adapter_->GetMTLDevice()),
-        metal_version_(SM50_SHADER_METAL_VERSION(ShaderMetalVersion(adapter_->GetMTLDevice()))),
-        shader_flags_(DeviceShaderFlags(adapter_->GetMTLDevice())) {
-    mesh_bytes_per_draw = MeshBytesPerDraw(adapter_->GetMTLDevice());
+  MTLD3D12DeviceImpl(IDXGIAdapter *adapter, WMT::Device metal_device)
+      : adapter_(adapter), metal_device_(metal_device), command_library(metal_device),
+        metal_version_(SM50_SHADER_METAL_VERSION(ShaderMetalVersion(metal_device))),
+        shader_flags_(DeviceShaderFlags(metal_device)) {
+    mesh_bytes_per_draw = MeshBytesPerDraw(metal_device);
     if (GetMTLDevice().supportsPlacementSparse())
       for (auto page : {WMTSparsePageSize16, WMTSparsePageSize64, WMTSparsePageSize256})
         if (GetMTLDevice().sparseTileSizeInBytes(page) == D3D12_TILED_RESOURCE_TILE_SIZE_IN_BYTES)
@@ -527,7 +528,7 @@ public:
   HRESULT
   Initialize() {
     WMT::Reference<WMT::Error> err;
-    residency_.set = adapter_->GetMTLDevice().newResidencySet(0, err);
+    residency_.set = GetMTLDevice().newResidencySet(0, err);
     if (!residency_.set) {
       ERR("Failed to create MTLResidencySet: ", err.description().getUTF8String());
       return E_FAIL;
@@ -972,7 +973,7 @@ public:
 
   WMT::Device
   GetMTLDevice() {
-    return adapter_->GetMTLDevice();
+    return metal_device_;
   };
 
   // the highest level the device supports, as D3D12_FEATURE_FEATURE_LEVELS answers it (the HUD shows it)
@@ -3125,11 +3126,6 @@ public:
         longest_pipeline_ms_, " ms longest"));
   }
 
-  void
-  PooledMemory(int64_t delta) override {
-    adapter_->PooledMemory(delta);
-  }
-
   HRESULT
   RegisterResidency(WMT::Allocation allocation) {
     residency_.Add(allocation);
@@ -3723,7 +3719,6 @@ MTLD3D12Device::TakeInputBuffer(uint64_t size) {
       if (input_buffers_.empty())
         input_buffers_oldest_.store(0, std::memory_order_relaxed);
       input_buffers_bytes_ -= taken.length;
-      PooledMemory(-int64_t(taken.length));
       return taken;
     }
   }
@@ -3746,7 +3741,6 @@ MTLD3D12Device::GiveInputBuffer(InputBuffer &&given) {
       try {
         input_buffers_.emplace_hint(input_buffers_.lower_bound(length), length, std::move(given));
         input_buffers_bytes_ += length;
-        PooledMemory(int64_t(length));
         if (!input_buffers_oldest_.load(std::memory_order_relaxed))
           input_buffers_oldest_.store(now, std::memory_order_relaxed);
         return;
@@ -3769,7 +3763,6 @@ MTLD3D12Device::AgeInputBuffers(uint64_t age) {
       const auto at = entry->second.at;
       if (!age || now - at > age) {
         input_buffers_bytes_ -= entry->first;
-        PooledMemory(-int64_t(entry->first));
         freed.insert(input_buffers_.extract(entry));
       } else {
         oldest = oldest ? std::min(oldest, at) : at;
@@ -3791,8 +3784,29 @@ AccelerationStructure::~AccelerationStructure() {
     device->FreeCompactedSize(compacted_size);
 }
 
+// the Metal device a DXGI adapter stands for, by what any DXGI says of it: the adapter may be another project's. each
+// Mac this runs on has one Metal device. with several, an adapter's LUID is the device's registry ID, as MoltenVK's
+// and DXMT's are where Wine has no GPU of its own for it, and else the adapter has the device's name
+static WMT::Reference<WMT::Device>
+MetalDeviceOf(const DXGI_ADAPTER_DESC &desc) {
+  auto devices = WMT::CopyAllDevices();
+  auto count = devices.count();
+  if (count == 1)
+    return devices.object(0);
+  for (uint64_t i = 0; i < count; i++)
+    if (__builtin_bswap64(devices.object(i).registryID()) == std::bit_cast<uint64_t>(desc.AdapterLuid))
+      return devices.object(i);
+  for (uint64_t i = 0; i < count; i++) {
+    WCHAR name[ARRAYSIZE(desc.Description)] = {};
+    devices.object(i).name().getCString((char *)name, sizeof(name), WMTUTF16StringEncoding);
+    if (!wcscmp(name, desc.Description))
+      return devices.object(i);
+  }
+  return {};
+}
+
 HRESULT
-CreateD3D12Device(IMTLDXGIAdapter *adapter, D3D_FEATURE_LEVEL MinimumFeatureLevel, const IID &riid, void **ppDevice) {
+CreateD3D12Device(IDXGIAdapter *adapter, D3D_FEATURE_LEVEL MinimumFeatureLevel, const IID &riid, void **ppDevice) {
   InitReturnPtr(ppDevice);
   DXGI_ADAPTER_DESC desc;
   HRESULT hr = adapter->GetDesc(&desc);
@@ -3811,7 +3825,12 @@ CreateD3D12Device(IMTLDXGIAdapter *adapter, D3D_FEATURE_LEVEL MinimumFeatureLeve
     if (FAILED(hr = device->GetDeviceRemovedReason()))
       return hr;
   } else {
-    device = Com(new MTLD3D12DeviceImpl(adapter));
+    auto metal_device = MetalDeviceOf(desc);
+    if (!metal_device) {
+      ERR("D3D12CreateDevice: no Metal device for the adapter");
+      return DXGI_ERROR_UNSUPPORTED;
+    }
+    device = Com(new MTLD3D12DeviceImpl(adapter, metal_device));
   }
   // the level is asked of a device that is not built yet: a level it does not reach builds nothing, and neither does
   // a call without ppDevice, which only tests whether the adapter supports the level (Microsoft Learn,

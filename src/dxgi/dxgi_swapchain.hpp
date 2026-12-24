@@ -1,6 +1,7 @@
 #pragma once
 
 #include "config/config.hpp"
+#include "d3d12_contract.hpp"
 #include "dxgi_interfaces.h"
 #include "dxgi_frame_latency.hpp"
 #include "dxgi_object.hpp"
@@ -172,12 +173,16 @@ public:
   }
 
   ~SwapChain() {
+    // first, so that the factory's Alt+Enter no longer finds this swap chain
+    Com<IMTLContractSwapChainRegistry> registry;
+    if (SUCCEEDED(factory_->QueryInterface(IID_PPV_ARGS(&registry))))
+      registry->UnregisterSwapChain(this);
     // a swap chain released in fullscreen mode puts the display mode and the
     // window back, as wined3d does. not when the process exits: its other
     // threads are gone, a new one would not run, and the system restores a
     // mode set with CDS_FULLSCREEN when its process exits
     if (!fullscreen_desc_.Windowed) {
-      static_cast<MTLDXGIOutput *>(target_.ptr())->SetFullscreen(this, false);
+      SetTarget(nullptr);
       if (!this_thread::isInModuleDetachment()) {
         RestoreDisplayMode(monitor_);
         if (wsi::isWindow(hWnd))
@@ -315,7 +320,7 @@ public:
       return LeaveFullscreenMode();
 
     if (target && !fullscreen_desc_.Windowed)
-      target_ = std::move(target);
+      SetTarget(std::move(target));
     return S_OK;
   };
 
@@ -363,9 +368,8 @@ public:
     }
     std::lock_guard<mullion::mutex> lock(mutex_);
     fullscreen_desc_.Windowed = FALSE;
-    static_cast<MTLDXGIOutput *>(output.ptr())->SetFullscreen(this, true);
     monitor_ = desc.Monitor;
-    target_ = std::move(output);
+    SetTarget(std::move(output));
     return S_OK;
   }
 
@@ -384,8 +388,7 @@ public:
     auto monitor = wsi::getWindowMonitor(hWnd);
     std::lock_guard<mullion::mutex> lock(mutex_);
     fullscreen_desc_.Windowed = TRUE;
-    static_cast<MTLDXGIOutput *>(target_.ptr())->SetFullscreen(this, false);
-    target_ = nullptr;
+    SetTarget(nullptr);
     monitor_ = monitor;
     presenter->changeGammaRamp(nullptr);
 
@@ -647,10 +650,23 @@ public:
     waitWindowVisible(hWnd, native_view_, ceil<milliseconds>(occluded_until_ - now).count());
   }
 
+  // the output of a fullscreen swap chain, null for a windowed one. an output of Mullion's DXGI counts its fullscreen
+  // swap chains, as only those have a gamma ramp
+  void
+  SetTarget(Com<IDXGIOutput1> target) {
+    Com<IMTLDXGIOutput> own;
+    if (target && SUCCEEDED(target->QueryInterface(IID_PPV_ARGS(&own))))
+      own->SetFullscreen(this, true);
+    if (own_target_)
+      own_target_->SetFullscreen(this, false);
+    target_ = std::move(target);
+    own_target_ = std::move(own);
+  }
+
   void
   ApplyGammaRamp() {
-    if (target_)
-      presenter->changeGammaRamp(static_cast<MTLDXGIOutput *>(target_.ptr())->GetGammaRamp());
+    if (own_target_)
+      presenter->changeGammaRamp(own_target_->GetGammaRamp());
   }
 
   HRESULT GetOutputFromMonitor(HMONITOR Monitor, IDXGIOutput1 **ppOutput) {
@@ -938,6 +954,8 @@ protected:
   HWND hWnd;
   HMONITOR monitor_;
   Com<IDXGIOutput1> target_;
+  // target_ where it is an output of Mullion's DXGI, null where it is another project's
+  Com<IMTLDXGIOutput> own_target_;
   wsi::MullionWindowState window_state_;
   // keep WineMetal callbacks ordered when the public UINT wraps.
   std::atomic<uint64_t> presentation_count_ = 0;

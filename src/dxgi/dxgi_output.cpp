@@ -138,7 +138,7 @@ MonitorState(HMONITOR monitor) {
   return ramp->second;
 }
 
-class MTLDXGIOutputImpl : public MTLDXGIOutput {
+class MTLDXGIOutputImpl : public MTLDXGIObject<IMTLDXGIOutput> {
 public:
   MTLDXGIOutputImpl(IMTLDXGIAdapter *adapter, HMONITOR monitor, DxgiOptions &options)
       : adapter_(adapter), monitor_(monitor), options_(options), monitor_state_(MonitorState(monitor)) {}

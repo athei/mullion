@@ -1,0 +1,12 @@
+# a multisampled flip swap chain is made
+--- a/src/d3d12/d3d12_swapchain.cpp
++++ b/src/d3d12/d3d12_swapchain.cpp
+@@ -465,8 +465,6 @@
+   Com<FlipWindow> window;
+   Com<IMTLContractSwapChainRegistry> registry;
+   if (SUCCEEDED(pFactory->QueryInterface(IID_PPV_ARGS(&registry)))) {
+-    if (pDesc->SampleDesc.Count != 1 || pDesc->SampleDesc.Quality)
+-      return FAIL(DXGI_ERROR_INVALID_CALL);
+     Com<IMTLSwapChainFactory> maker;
+     if (FAILED(pQueue->QueryInterface(IID_PPV_ARGS(&maker))))
+       return FAIL(E_FAIL);

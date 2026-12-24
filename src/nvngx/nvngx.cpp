@@ -4,7 +4,7 @@
 #include "log/log.hpp"
 #include "nvngx_feature.hpp"
 #include "nvngx_parameter.hpp"
-#include "../d3d11/d3d11_interfaces.hpp"
+#include "../dxgi/d3d12_contract.hpp"
 #include "../dxgi/dxgi_interfaces.h"
 #include "../winemetal/Metal.hpp"
 #include <algorithm>
@@ -25,32 +25,18 @@ SetTemporalScales(float min, float max) {
   max_scale = max;
 }
 
-// the scales of the device's context, where it has Mullion's extension (NGX starts as it did without one)
-static NVNGX_RESULT
-Start(ID3D11Device *device) {
-  Com<ID3D11DeviceContext> context;
-  Com<IMTLD3D11ContextExt1> ext;
-  MTL_FEATURE_METALFX_TEMPORAL_SCALES_DATA scales{};
-  if (device)
-    device->GetImmediateContext(&context);
-  if (context && SUCCEEDED(context->QueryInterface(IID_PPV_ARGS(&ext))) &&
-      SUCCEEDED(ext->CheckFeatureSupport(MTL_FEATURE_METALFX_TEMPORAL_SCALES, &scales, sizeof(scales))))
-    SetTemporalScales(scales.MinScale, scales.MaxScale);
-  return NVNGX_RESULT_OK;
-}
-
 NVNGX_API NVNGX_RESULT
 NVSDK_NGX_D3D11_Init_Ext(
     unsigned long long id, const wchar_t *path, ID3D11Device *device, unsigned int sdk_version, const void *feature_info
 ) {
-  return Start(device);
+  return NVNGX_RESULT_OK;
 }
 
 NVNGX_API NVNGX_RESULT
 NVSDK_NGX_D3D11_Init(
     unsigned long long id, const wchar_t *path, ID3D11Device *device, const void *feature_info, unsigned int sdk_version
 ) {
-  return Start(device);
+  return NVNGX_RESULT_OK;
 }
 
 NVNGX_API NVNGX_RESULT
@@ -58,7 +44,7 @@ NVSDK_NGX_D3D11_Init_ProjectID(
     const char *project, unsigned int engine_type, const char *engine_version, const wchar_t *path,
     ID3D11Device *device, unsigned int sdk_version, const void *feature_info
 ) {
-  return Start(device);
+  return NVNGX_RESULT_OK;
 }
 
 NVNGX_API NVNGX_RESULT
@@ -66,7 +52,7 @@ NVSDK_NGX_D3D11_Init_with_ProjectID(
     const char *project, unsigned int engine_type, const char *engine_version, const wchar_t *path,
     ID3D11Device *device, const void *feature_info, unsigned int sdk_version
 ) {
-  return Start(device);
+  return NVNGX_RESULT_OK;
 }
 
 NVNGX_API NVNGX_RESULT
@@ -74,14 +60,13 @@ NVSDK_NGX_D3D11_CreateFeature(
     ID3D11DeviceContext *context, unsigned int feature, NVNGXParameter *params, unsigned int **out_handle
 ) {
   auto parameters = static_cast<ParametersImpl *>(params);
-  Com<IMTLD3D11ContextExt1> pCtxExt = nullptr;
-  if (FAILED(context->QueryInterface(IID_PPV_ARGS(&pCtxExt))))
+  Com<IMTLContractD3D11Context> pCtxExt = nullptr;
+  if (FAILED(context->QueryInterface(IID_PPV_ARGS(&pCtxExt)))) {
+    ERR("NVSDK_NGX_D3D11_CreateFeature: the D3D11 does not have this build's upscaling interface");
     return NVNGX_RESULT_INVALID_PARAMETER;
+  }
   if (feature == NVNGX_FEATURE_SUPERSAMPLING) {
-    BOOL feature_supported = false;
-    if (FAILED(pCtxExt->CheckFeatureSupport(MTL_FEATURE_METALFX_TEMPORAL_SCALER, &feature_supported, sizeof(feature_supported))))
-      return NVNGX_RESULT_FEATURE_NOT_SUPPORTED;
-    if (!feature_supported)
+    if (!pCtxExt->SupportsTemporalUpscale())
       return NVNGX_RESULT_FEATURE_NOT_SUPPORTED;
 
     auto dlss = std::make_unique<DLSSFeature>();
@@ -118,7 +103,7 @@ NVSDK_NGX_D3D11_EvaluateFeature(
   case NVNGX_FEATURE_SUPERSAMPLING: {
     auto dlss = static_cast<DLSSFeature *>((void *)handle);
 
-    IMTLD3D11ContextExt *pCtxExt = nullptr;
+    IMTLContractD3D11Context *pCtxExt = nullptr;
     if (FAILED(context->QueryInterface(IID_PPV_ARGS(&pCtxExt))))
       return NVNGX_RESULT_INVALID_PARAMETER;
 
@@ -140,7 +125,7 @@ NVSDK_NGX_D3D11_EvaluateFeature(
     if (NVNGX_FAILED(parameters->Get(NVNGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, &height)))
       return NVNGX_RESULT_INVALID_PARAMETER;
 
-    MTL_TEMPORAL_UPSCALE_D3D11_DESC desc = {};
+    MTL_CONTRACT_TEMPORAL_UPSCALE_DESC desc = {};
     desc.InputContentWidth = width;
     desc.InputContentHeight = height;
 
@@ -152,7 +137,6 @@ NVSDK_NGX_D3D11_EvaluateFeature(
     desc.DepthReversed = bool(dlss->flag & NVNGX_DLSS_FLAG_DEPTH_INVERTED);
     desc.AutoExposure = bool(dlss->flag & NVNGX_DLSS_FLAG_AUTO_EXPOSURE);
     desc.MotionVectorInDisplayRes = !bool(dlss->flag & NVNGX_DLSS_FLAG_MV_LOWRES);
-    desc.MotionVectorJittered = bool(dlss->flag & NVNGX_DLSS_FLAG_MV_JITTERED);
 
     if (NVNGX_FAILED(parameters->Get(NVNGX_Parameter_Jitter_Offset_X, &desc.JitterOffsetX)))
       desc.JitterOffsetX = 0;
@@ -403,7 +387,7 @@ extern "C" BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason,
 
   DisableThreadLibraryCalls(instance);
 
-  if (FAILED(DXGIGetDebugInterface1(0, MULLION_NVEXT_GUID, nullptr))) {
+  if (FAILED(DXGIGetDebugInterface1(0, MTL_CONTRACT_NVEXT_GUID, nullptr))) {
     return FALSE;
   }
 
