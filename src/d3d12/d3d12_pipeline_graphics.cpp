@@ -876,7 +876,15 @@ protected:
   struct PipelineDescriptor {
     std::variant<WMTRenderPipelineInfo, WMTMeshRenderPipelineInfo> info;
     std::vector<WMT::Reference<WMT::Function>> functions;
-    // by RenderTargets' key and the formats of the pass's targets the pipeline does not write, two to a word
+    // by RenderTargets' key and the formats of the pass's targets the pipeline does not write, two to a word. kept for
+    // the pipeline's life, as pixel_shaders_ is, without eviction: the keys are finite. in a pass with a color attachment
+    // mapping a pipeline that writes k targets has at most 2^k sets of them, 3^k with views of the other encoding, each
+    // with and without the depth it outputs, statistics, late tests and coarse pixels, and its own set once more without
+    // the mapping, by the view's depth stencil format. only a pass over the mapping's size limit, or without Metal 4,
+    // tells the formats of the other targets apart too. pixel_shaders_ has at most 24 functions for each set of targets
+    // the shader blends. evicting would need a reference from every command list that holds a variant, and frees little:
+    // Metal kept 12 of a small pipeline's 17 KiB after its release (macOS 27.3.1). nor does it silence "exceeded
+    // compiled variants footprint limit", which counts the pipelines a process made, not those it holds
     std::map<std::array<uint64_t, 5>, WMT::Reference<WMT::RenderPipelineState>> variants;
     // the geometry shader that counts pipeline statistics, made when first used
     std::function<WMT::Reference<WMT::Function>()> statistics_geometry_shader;
