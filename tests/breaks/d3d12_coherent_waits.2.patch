@@ -1,0 +1,14 @@
+# a read whose value gets to the loop's branch through groupshared memory has no fence
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -856,7 +856,7 @@
+       if (I->isTerminator())
+         return true;
+       if (auto *Store = dyn_cast<StoreInst>(I); Store && Store->getPointerAddressSpace() != Device)
+-        return true;
++        continue;
+       if (auto *Call = dyn_cast<CallInst>(I)) {
+         auto *Called = Call->getCalledFunction();
+         if (!Called || !Called->isDeclaration() || Called->getName().starts_with("air.atomic.local."))

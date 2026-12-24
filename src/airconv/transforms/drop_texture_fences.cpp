@@ -61,6 +61,30 @@ IsRead(const CallInst &Call) {
   return Access && Access->equalsInt(Texture::acesss_readwrite);
 }
 
+// the type Metal's function has for the texture it is given, which the pointer of the IR does not say
+static Type *
+HandleType(const CallInst &Access) {
+  return mullion::air::typed::Signature(Access.getCalledFunction())->getParamType(0);
+}
+
+// puts texture.fence() before the access, on its texture
+static void
+TextureFenceBefore(CallInst *Access) {
+  auto Kind = Callee(*Access);
+  Kind = Kind.substr(Kind.find("texture")).split('.').first;
+  auto *Handle = Access->getArgOperand(0);
+  auto &Context = Access->getContext();
+  auto Attributes = AttributeList()
+                        .addParamAttribute(Context, 0, Attribute::getWithCaptureInfo(Context, CaptureInfo::none()))
+                        .addFnAttribute(Context, Attribute::MustProgress)
+                        .addFnAttribute(Context, Attribute::NoUnwind);
+  auto Declared = mullion::air::typed::GetOrInsertFunction(
+      *Access->getModule(), ("air.fence_" + Kind).str(),
+      FunctionType::get(Type::getVoidTy(Context), {HandleType(*Access)}, false), Attributes
+  );
+  CallInst::Create(Declared, {Handle}, "", Access->getIterator());
+}
+
 // whether the GPU starts the function itself, once for a thread. a visible function is a ray tracing shader, before and
 // after which other shaders run on the thread, or a dispatcher of them
 static bool
@@ -724,12 +748,6 @@ DropTextureFencesPass::run(Function &F, FunctionAnalysisManager &AM) {
   return Fences.empty() ? PreservedAnalyses::all() : Kept;
 }
 
-// the type Metal's function has for the texture it is given, which the pointer of the IR does not say
-static Type *
-HandleType(const CallInst &Access) {
-  return mullion::air::typed::Signature(Access.getCalledFunction())->getParamType(0);
-}
-
 // whether Metal has an atomic store in place of the write
 static bool
 HasAtomicStore(const CallInst &Write) {
@@ -857,6 +875,69 @@ OrderStoresAfterAtomicsPass::run(Function &F, FunctionAnalysisManager &AM) {
     AIRBuilder(Builder, nulls()).CreateAtomicFence(MemFlags::Device, ThreadScope::Device);
   }
   if (Ordered.empty())
+    return PreservedAnalyses::all();
+  PreservedAnalyses Kept;
+  Kept.preserveSet<CFGAnalyses>();
+  return Kept;
+}
+
+// whether what the read returns can decide a branch in the loop, so the loop can wait for it. it can also get there
+// through memory of the thread or its threadgroup, which is not followed. a loop that waits for a value it first wrote
+// to device memory itself is not seen
+static bool
+DecidesBranch(CallInst *Read, const Loop &L) {
+  constexpr unsigned Device = 1;
+  SmallPtrSet<Instruction *, 16> Seen{Read};
+  SmallVector<Instruction *, 16> Next{Read};
+  while (!Next.empty()) {
+    for (auto *User : Next.pop_back_val()->users()) {
+      auto *I = cast<Instruction>(User);
+      if (!L.contains(I) || !Seen.insert(I).second)
+        continue;
+      if (I->isTerminator())
+        return true;
+      if (auto *Store = dyn_cast<StoreInst>(I); Store && Store->getPointerAddressSpace() != Device)
+        return true;
+      if (auto *Call = dyn_cast<CallInst>(I)) {
+        auto *Called = Call->getCalledFunction();
+        if (!Called || !Called->isDeclaration() || Called->getName().starts_with("air.atomic.local."))
+          return true;
+      }
+      Next.push_back(I);
+    }
+  }
+  return false;
+}
+
+PreservedAnalyses
+FenceCoherentReadsPass::run(Function &F, FunctionAnalysisManager &AM) {
+  SmallVector<CallInst *, 8> Reads;
+  for (auto &I : instructions(F))
+    if (auto *Call = dyn_cast<CallInst>(&I);
+        Call && IsRead(*Call) && Callee(*Call).contains(".device_coherent") && !Call->use_empty())
+      Reads.push_back(Call);
+  if (Reads.empty() || LimitsLoops(*F.getParent()))
+    return PreservedAnalyses::all();
+
+  auto &LI = AM.getResult<LoopAnalysis>(F);
+  auto &DL = F.getParent()->getDataLayout();
+  ReversePostOrderTraversal<Function *> Blocks(&F);
+  if (!containsIrreducibleCFG<BasicBlock *>(Blocks, LI)) {
+    Texels Texels(AM.getResult<ScalarEvolutionAnalysis>(F), LI, nullptr, DL);
+    erase_if(Reads, [&](CallInst *Read) {
+      auto *L = LI.getLoopFor(Read->getParent());
+      return !L || !DecidesBranch(Read, *L->getOutermostLoop()) || Texels.Apart(Read, Read, L->getOutermostLoop());
+    });
+  }
+  bool Any = false;
+  for (auto *Read : Reads) {
+    auto *Before = dyn_cast_or_null<CallInst>(Read->getPrevNode());
+    if (Before && IsTextureFence(*Before) && SamePointer(Before->getArgOperand(0), Read->getArgOperand(0), DL))
+      continue;
+    TextureFenceBefore(Read);
+    Any = true;
+  }
+  if (!Any)
     return PreservedAnalyses::all();
   PreservedAnalyses Kept;
   Kept.preserveSet<CFGAnalyses>();
@@ -996,18 +1077,7 @@ private:
       AIRBuilder(Builder, nulls()).CreateAtomicFence(MemoryFor(*First), ThreadScope::Device);
       return;
     }
-    auto Kind = Callee(*Next);
-    Kind = Kind.substr(Kind.find("texture")).split('.').first;
-    auto *Handle = Next->getArgOperand(0);
-    auto &Context = Next->getContext();
-    auto Attributes = AttributeList()
-                          .addParamAttribute(Context, 0, Attribute::NoCapture)
-                          .addFnAttribute(Context, Attribute::MustProgress)
-                          .addFnAttribute(Context, Attribute::NoUnwind);
-    auto Declared = Next->getModule()->getOrInsertFunction(
-        ("air.fence_" + Kind).str(), FunctionType::get(Builder.getVoidTy(), {Handle->getType()}, false), Attributes
-    );
-    Builder.CreateCall(Declared, {Handle});
+    TextureFenceBefore(Next);
   }
 };
 } // namespace
