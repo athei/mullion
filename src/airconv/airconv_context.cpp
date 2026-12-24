@@ -448,6 +448,8 @@ runOptimizationPasses(llvm::Module &M, llvm::raw_ostream &Error) {
     // leaves a fence after every store to a texture one thread stores to more than once
     GlobalCleanupPM.addPass(llvm::air::DropTextureFencesPass(!skip || !strstr(skip, "drop-texture-fences")));
     GlobalCleanupPM.addPass(llvm::air::OrderStoresAfterAtomicsPass());
+    // behind the pass that removes fences, and before the one a fence can save another
+    GlobalCleanupPM.addPass(llvm::air::FenceCoherentReadsPass());
     GlobalCleanupPM.addPass(llvm::air::OrderReadsPass());
     if (!skip || !strstr(skip, "simdgroup-barrier"))
       GlobalCleanupPM.addPass(llvm::air::SimdgroupImplicitMemBarrierPass());

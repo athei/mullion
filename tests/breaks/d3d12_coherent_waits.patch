@@ -1,0 +1,14 @@
+# a loop that reads the same texel each turn is taken to read another one
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -885,7 +885,7 @@
+     Texels Texels(AM.getResult<ScalarEvolutionAnalysis>(F), LI, nullptr, DL);
+     erase_if(Reads, [&](CallInst *Read) {
+       auto *L = LI.getLoopFor(Read->getParent());
+-      return !L || !DecidesBranch(Read, *L->getOutermostLoop()) || Texels.Apart(Read, Read, L->getOutermostLoop());
++      return !L || !DecidesBranch(Read, *L->getOutermostLoop()) || !Texels.Apart(Read, Read, L->getOutermostLoop());
+     });
+   }
+   bool Any = false;

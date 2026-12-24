@@ -12,4 +12,4 @@
 +        AIRBuilder(Builder, nulls()).CreateAtomicFence(MemoryFor(*First), ThreadScope::Device);
        return;
      }
-     auto Kind = Callee(*Next);
+     TextureFenceBefore(Next);

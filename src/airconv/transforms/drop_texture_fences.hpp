@@ -55,6 +55,18 @@ public:
 };
 
 /**
+ * Puts a texture fence before a read of a globally coherent texture in a loop that can wait for its value: without one
+ * a loop that waits for another threadgroup's store may never see it, with a device-coherent read as well
+ * (docs/workarounds.md). A loop that reads another texel each turn, or in which no branch depends on what it read,
+ * waits for none and gets no fence. Neither does one in a vertex, object or mesh function, where a long loop of fences
+ * hangs the GPU, nor a read of a texture the shader does not write, which has no texture.fence().
+ */
+class FenceCoherentReadsPass : public PassInfoMixin<FenceCoherentReadsPass> {
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &AM);
+};
+
+/**
  * Orders a thread's reads of a texel, its atomics on it and its stores to it after a read, which Metal does not
  * (docs/workarounds.md). A read after one gets a fence over device and texture memory at device scope: a texture fence
  * does not help there. An atomic or store after a read, which can return what the later access leaves, gets a texture
