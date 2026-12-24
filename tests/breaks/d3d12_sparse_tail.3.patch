@@ -1,0 +1,12 @@
+# a texture of a single block with more than one mip stays sparse, and is not resident
+--- a/src/d3d12/d3d12_device.cpp
++++ b/src/d3d12/d3d12_device.cpp
+@@ -3259,8 +3259,6 @@
+   static bool
+   LosesMips(const WMTTextureInfo &Info) {
+     auto blocks = [](uint64_t texels, uint32_t mip) { return (std::max<uint64_t>(texels >> mip, 1) + 3) / 4; };
+-    if (Info.mipmap_level_count > 1 && blocks(Info.width, 0) == 1 && blocks(Info.height, 0) == 1)
+-      return true;
+     for (uint64_t side : {uint64_t(Info.width), uint64_t(Info.height)})
+       for (uint32_t mip = 1; mip < Info.mipmap_level_count && blocks(side, mip) > 1; mip++)
+         if (std::bit_ceil(blocks(side, mip)) << mip != std::bit_ceil(blocks(side, 0)))
