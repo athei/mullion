@@ -13,6 +13,9 @@
 // a list of texels, one value through one view needs no fence, and any other does. two views of a texture can make
 // other bits of one value, and count its slices from other ones. a downsampler's loops of few turns and masked
 // coordinates need a fence only where two stores meet
+// a typed buffer is a texture to Metal too, but loses a store only now and then, while another process keeps the GPU
+// busy: an M5 Max did in 53 to 114 of 20,000 dispatches of 256x256 threads in plain Metal, and in none without the
+// other process. such dispatches through Mullion lost none without the fence, so its fences are only counted
 #include "converted_library.hpp"
 
 static constexpr UINT size = 256, texels = 8, rounds = 8;
@@ -138,6 +141,23 @@ static const struct {
     {"two slices, each of another view", "TURNS(2) slices[i][uint3(id, 1 - i)] = i;", 1},
     {"two slices of two views", "slices[count][uint3(id, 1)] = 0; slices[value][uint3(id, 0)] = 1;", 1},
     {"two depths, each of another view", "TURNS(2) volumes[i][uint3(id, 1 - i)] = i;", 1},
+    {"a typed buffer, another value in each turn", "LOOP(i) typed[0][list[i].x] = i;", 1},
+    {"a typed buffer, a constant through one of two views", "LOOP(i) typed[value][list[i].x] = 1;", 0},
+    {"a typed buffer, a constant through two views", "typed[count][id.x] = 1; typed[value][id.x] = 1;", 1},
+    {"a typed buffer, elements that may be the same", "typed[0][id.x] = 0; typed[0][id.x + value] = 1;", 1},
+    {"a typed buffer, two elements in a turn", "LOOP(i) { typed[0][i * 2] = 0; typed[0][i * 2 + 1] = 1; }", 0},
+    // only the second store needs its fence, but the pass does not tell a later turn from an earlier one
+    {"a typed buffer, the next turn's element", "LOOP(i) { typed[0][i] = 0; typed[0][i + 1] = 1; }", 2},
+    {"a typed buffer, the next turn's element, after the loop",
+     "uint i = 0; [loop] for (; i < count; i++) typed[0][i + 1] = 0; typed[0][i] = 1;", 1},
+    {"a typed buffer, four elements in four turns", "TURNS(4) typed[0][id.x * 8 + i % 2 * 4 + i / 2] = i;", 0},
+    {"a typed buffer, elements half the mask apart",
+     "typed[0][id.x * 32 | (id.y & 31)] = 0; typed[0][id.x * 32 | ((id.y + 16) & 31)] = 1;", 0},
+    {"a typed buffer, elements the mask apart",
+     "typed[0][id.x * 32 | (id.y & 31)] = 0; typed[0][id.x * 32 | ((id.y + 32) & 31)] = 1;", 1},
+    {"a typed buffer, three elements of one view", "TURNS(3) typed[value][id.x * 3 + 2 - i] = i;", 0},
+    {"a typed buffer, two elements, each of another view", "TURNS(2) typed[i][id.x * 2 + 1 - i] = i;", 1},
+    {"a typed buffer, two elements of two views", "typed[count][id.x + 1] = 0; typed[value][id.x] = 1;", 1},
 };
 static const char counted_hlsl[] = R"hlsl(
 RWTexture2D<uint> image : register(u0);
@@ -146,6 +166,7 @@ RWStructuredBuffer<uint> seen : register(u2);
 RWTexture2D<float4> views[2] : register(u3);
 RWTexture2DArray<float4> slices[2] : register(u5);
 RWTexture3D<float4> volumes[2] : register(u7);
+RWBuffer<uint> typed[2] : register(u9);
 StructuredBuffer<uint2> list : register(t0);
 Texture2D<uint> source : register(t1);
 cbuffer Constants : register(b0) { uint count, value; float4 color; }
@@ -158,9 +179,9 @@ cbuffer Constants : register(b0) { uint count, value; float4 color; }
 // the fences of the stores in counted. the shaders do not run
 static void
 count_fences(ID3D12Device *device, Compiler &compiler) {
-  D3D12_DESCRIPTOR_RANGE ranges[] = {{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 9, 0, 0, 0},
-                                     {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 0, 0, 9},
-                                     {D3D12_DESCRIPTOR_RANGE_TYPE_CBV, 1, 0, 0, 11}};
+  D3D12_DESCRIPTOR_RANGE ranges[] = {{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 11, 0, 0, 0},
+                                     {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 0, 0, 11},
+                                     {D3D12_DESCRIPTOR_RANGE_TYPE_CBV, 1, 0, 0, 13}};
   D3D12_ROOT_PARAMETER table{D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE};
   table.DescriptorTable = {3, ranges};
   auto rs = root_signature(device, {1, &table});
@@ -436,7 +457,7 @@ main(int argc, char **argv) {
         expect(!got[0], "%s %s, shape %u: %u texels do not hold the last store", format.name, kinds[kind], shape,
                got[0]);
         readback->Unmap(0, nullptr);
-        if (shape >= 6 && kind < 2) {
+        if (shape >= 6) {
           auto [stores, fences] = converted_stores();
           const UINT last = shape == 7; // no store follows it
           expect(stores && fences + last == stores, "%s %s, shape %u: %u fences after %u stores, want %u without one",

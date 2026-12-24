@@ -3,7 +3,7 @@
 # family native-metal3
 --- a/src/airconv/transforms/drop_texture_fences.cpp
 +++ b/src/airconv/transforms/drop_texture_fences.cpp
-@@ -455,7 +455,7 @@
+@@ -468,7 +468,7 @@
        auto Below = [&](const SCEV *Low, const SCEV *High) {
          return SE.getUnsignedRangeMax(Low).getActiveBits() <= SE.getMinTrailingZeros(High);
        };
