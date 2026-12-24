@@ -402,6 +402,18 @@ number(const std::string &field) {
   return value;
 }
 
+// name=value, a statistic of the whole machine's GPU as its driver keeps it: with a sign, and now and then below zero
+static bool
+is_statistic(const std::string &field) {
+  const auto at = field.find('=');
+  if (!at || at == field.npos)
+    return false;
+  INT64 value;
+  const auto end = field.data() + field.size();
+  const auto parsed = std::from_chars(field.data() + at + 1, end, value);
+  return parsed.ec == std::errc{} && parsed.ptr == end;
+}
+
 int
 main(int argc, char **argv) {
   Compiler compiler;
@@ -559,8 +571,7 @@ main(int argc, char **argv) {
           // the driver's statistics at the frame's end, name=value each
           statistics++;
           for (size_t i = 1; i < row.size(); i++)
-            if (auto at = row[i].find('='); expect(at && at != row[i].npos, "malformed statistic %s", row[i].c_str()))
-              number(row[i].substr(at + 1));
+            expect(is_statistic(row[i]), "malformed statistic %s", row[i].c_str());
         } else if (row[0] == "call" && expect(row.size() == 3 && !row[2].empty(), "malformed call")) {
           expect(named.insert(number(row[1])).second, "call %s named twice", row[1].c_str());
         } else if (row[0] == "unix") {
