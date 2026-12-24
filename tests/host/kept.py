@@ -32,13 +32,13 @@ def main():
         files = {
             build / "src/d3d10/d3d10core.dll": pe("d3d11.dll"),
             build / "src/d3d11/d3d11.dll": pe("dxgi.dll"),
-            build / "src/dxgi/dxgi.dll": pe("winemetal.dll"),
-            build / "src/winemetal/winemetal.dll": pe(),
+            build / "src/dxgi/dxgi.dll": pe("mullionmetal.dll"),
+            build / "src/winemetal/mullionmetal.dll": pe(),
             build / "src/d3d12/d3d12.dll": pe(),
-            build / "src/winemetal/unix/winemetal.so": b"unix",
+            build / "src/winemetal/unix/mullionmetal.so": b"unix",
             # AppleDouble metadata on external drives has the library's extension, too.
             build / "src/d3d11/._d3d11.dll": b"metadata",
-            build / "src/winemetal/unix/._winemetal.so": b"metadata",
+            build / "src/winemetal/unix/._mullionmetal.so": b"metadata",
             build / "tests/d3d10.exe": pe("d3d10_1.dll"),
             build / "tests/d3d11.exe": pe("kernel32.dll", utf16=["d3d11.dll"]),
             wine / "bin/wine": b"wine",
@@ -62,13 +62,13 @@ def main():
         # A single runtime can ship Intel and ARM bridges side by side. Only replace the matching one.
         (wine / "lib/wine/x86_64-unix").mkdir()
         for arch in ("aarch64", "x86_64"):
-            bridge = wine / f"lib/dxmt/{arch}-unix/winemetal.so"
+            bridge = wine / f"lib/dxmt/{arch}-unix/mullionmetal.so"
             bridge.parent.mkdir(parents=True)
             bridge.write_bytes(arch.encode())
-        run.install(wine, prefix, unix, {libraries["winemetal.dll"]: "x86_64"})
-        if (wine / "lib/dxmt/aarch64-unix/winemetal.so").read_bytes() != b"aarch64":
+        run.install(wine, prefix, unix, {libraries["mullionmetal.dll"]: "x86_64"})
+        if (wine / "lib/dxmt/aarch64-unix/mullionmetal.so").read_bytes() != b"aarch64":
             failures.append("an Intel test replaced the ARM bridge")
-        if (wine / "lib/dxmt/x86_64-unix/winemetal.so").read_bytes() != b"unix":
+        if (wine / "lib/dxmt/x86_64-unix/mullionmetal.so").read_bytes() != b"unix":
             failures.append("the Intel runtime still holds its old bridge")
 
         # The same Wine can be reached through different paths and temporary directories.
@@ -99,9 +99,9 @@ def main():
 
         d3d10, d3d11 = key("d3d10.exe"), key("d3d11.exe")
         reached = run.loaded(build / "tests/d3d10.exe", libraries, wine)
-        if reached != {"d3d10core.dll", "d3d11.dll", "dxgi.dll", "winemetal.dll"}:
+        if reached != {"d3d10core.dll", "d3d11.dll", "dxgi.dll", "mullionmetal.dll"}:
             failures.append(f"d3d10.exe reaches {sorted(reached)}, not the build's libraries through Wine's d3d10_1.dll")
-        if run.loaded(build / "tests/d3d11.exe", libraries, wine) != {"d3d11.dll", "dxgi.dll", "winemetal.dll"}:
+        if run.loaded(build / "tests/d3d11.exe", libraries, wine) != {"d3d11.dll", "dxgi.dll", "mullionmetal.dll"}:
             failures.append("d3d11.exe does not reach d3d11.dll by its UTF-16 name")
         check("two settings of the same value", key("d3d11.exe", {"MULLION_A": "1"}), key("d3d11.exe", {"MULLION_B": "1"}), False)
         check("a setting by its DXMT_ name", key("d3d11.exe", {"DXMT_GPU_FAMILY": "7"}), d3d11, False)
@@ -117,7 +117,7 @@ def main():
         check("d3d10core.dll changed, for a test through Wine's d3d10_1.dll", key("d3d10.exe"), d3d10, False)
         check("d3d10core.dll changed, for a test that does not load it", key("d3d11.exe"), d3d11, True)
         d3d10 = key("d3d10.exe")
-        (unix["winemetal.so"]).write_bytes(b"unix changed")
+        (unix["mullionmetal.so"]).write_bytes(b"unix changed")
         check("a unix side changed", key("d3d10.exe"), d3d10, False)
         d3d10, d3d11 = key("d3d10.exe"), key("d3d11.exe")
 

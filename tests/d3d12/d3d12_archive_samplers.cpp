@@ -178,7 +178,7 @@ main(int argc, char **argv) {
     return verdict();
   }
 
-  auto winemetal = GetModuleHandleA("winemetal.dll");
+  auto winemetal = GetModuleHandleA("mullionmetal.dll");
   ((decltype(&WMTDiagTimeCalls))GetProcAddress(winemetal, "WMTDiagTimeCalls"))();
   auto totals = (decltype(&WMTDiagTakeCalls))GetProcAddress(winemetal, "WMTDiagTakeCalls");
   // the Metal pipelines made since the last count

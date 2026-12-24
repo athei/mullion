@@ -7,7 +7,7 @@
 
 inline unsigned
 stored_samples(unsigned samples) {
-  auto bridge = LoadLibraryA("winemetal.dll");
+  auto bridge = LoadLibraryA("mullionmetal.dll");
   auto devices = (UINT64 (*)())GetProcAddress(bridge, "WMTCopyAllDevices");
   auto object = (UINT64 (*)(UINT64, UINT64))GetProcAddress(bridge, "NSArray_object");
   auto supports = (bool (*)(UINT64, UINT8))GetProcAddress(bridge, "MTLDevice_supportsTextureSampleCount");

@@ -132,7 +132,7 @@ static int child(const char *directory, ComPtr<ID3DBlob> vs_code, const ComPtr<I
   ms_desc.BindFlags = 0;
   ms_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
   CHECK(device->CreateTexture2D(&ms_desc, nullptr, &color_staging));
-  auto bridge = LoadLibraryA("winemetal.dll");
+  auto bridge = LoadLibraryA("mullionmetal.dll");
   auto devices = (UINT64 (*)())GetProcAddress(bridge, "WMTCopyAllDevices");
   auto object = (UINT64 (*)(UINT64, UINT64))GetProcAddress(bridge, "NSArray_object");
   auto make = (UINT64 (*)(UINT64, UINT, bool))GetProcAddress(bridge, "MTLCounterSampleBuffer_newTimestampBuffer");

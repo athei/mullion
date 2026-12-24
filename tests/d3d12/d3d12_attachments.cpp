@@ -27,7 +27,7 @@ float4 vs(uint id : SV_VertexID) : SV_Position {
 template <typename Call>
 static Call
 bridge_call(const char *name) {
-  return reinterpret_cast<Call>(GetProcAddress(GetModuleHandleA("winemetal.dll"), name));
+  return reinterpret_cast<Call>(GetProcAddress(GetModuleHandleA("mullionmetal.dll"), name));
 }
 
 int
@@ -156,7 +156,7 @@ main(int argc, char **argv) {
   };
 
   bool mapped = false;
-  if (GetModuleHandleA("winemetal.dll")) {
+  if (GetModuleHandleA("mullionmetal.dll")) {
     auto devices = bridge_call<decltype(&WMTCopyAllDevices)>("WMTCopyAllDevices")();
     auto metal = bridge_call<decltype(&NSArray_object)>("NSArray_object")(devices, 0);
     mapped = bridge_call<decltype(&MTLDevice_supportsFamily)>("MTLDevice_supportsFamily")(metal, WMTGPUFamilyMetal4);

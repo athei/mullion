@@ -26,7 +26,7 @@ class Install(unittest.TestCase):
             (self.cx / path).parent.mkdir(parents=True, exist_ok=True)
             (self.cx / path).write_text("CrossOver's")
         self.release = self.home / "release"
-        for path in ["x86_64-windows/d3d12.dll", "x86_64-unix/winemetal.so", "aarch64-windows/d3d12.dll",
+        for path in ["x86_64-windows/d3d12.dll", "x86_64-unix/mullionmetal.so", "aarch64-windows/d3d12.dll",
                      "i386-windows/d3d11.dll"]:
             (self.release / path).parent.mkdir(parents=True, exist_ok=True)
             (self.release / path).write_text("Mullion's")
@@ -169,7 +169,7 @@ exec /bin/mv "$@"
                     self.assertEqual((root / linked).resolve(), (self.cx / linked).resolve())
                     self.assertTrue((root / linked).is_symlink())
                 self.assertEqual({str(path.relative_to(root / "lib/dxmt")) for path in (root / "lib/dxmt").rglob("*.*")},
-                                 {"x86_64-windows/d3d12.dll", "x86_64-unix/winemetal.so", "aarch64-windows/d3d12.dll",
+                                 {"x86_64-windows/d3d12.dll", "x86_64-unix/mullionmetal.so", "aarch64-windows/d3d12.dll",
                                   "i386-windows/d3d11.dll"})
                 self.assertEqual((root / "lib/dxmt/x86_64-windows/d3d12.dll").read_text(), "Mullion's")
                 self.assertEqual((self.cx / "lib/dxmt/x86_64-windows/d3d11.dll").read_text(), "CrossOver's")
@@ -188,7 +188,7 @@ exec /bin/mv "$@"
                                   env=self.env)
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertEqual({str(path.relative_to(wine / "lib/wine")) for path in (wine / "lib/wine").rglob("*.*")},
-                             {{"x86_64-windows": "x86_64-windows/d3d12.dll", "x86_64-unix": "x86_64-unix/winemetal.so",
+                             {{"x86_64-windows": "x86_64-windows/d3d12.dll", "x86_64-unix": "x86_64-unix/mullionmetal.so",
                                "i386-windows": "i386-windows/d3d11.dll"}[kind] for kind in kinds})
             windows = prefix / "drive_c/windows"
             self.assertEqual([path.name for path in (windows / "system32").iterdir()], ["d3d12.dll"])
@@ -202,17 +202,17 @@ exec /bin/mv "$@"
         windows.mkdir(parents=True)
         (wine / "lib/wine/x86_64-unix").mkdir()
         (windows / "d3d12.dll").write_text("original")
-        (self.release / "x86_64-windows/winemetal.dll").write_text("new bridge")
-        (self.release / "x86_64-unix/winemetal.so").unlink()
+        (self.release / "x86_64-windows/mullionmetal.dll").write_text("new bridge")
+        (self.release / "x86_64-unix/mullionmetal.so").unlink()
         status = subprocess.run(["sh", self.release / "install.sh", wine], capture_output=True, text=True, env=self.env)
         self.assertNotEqual(status.returncode, 0, status.stdout)
-        self.assertIn("winemetal.so", status.stderr)
+        self.assertIn("mullionmetal.so", status.stderr)
         self.assertEqual((windows / "d3d12.dll").read_text(), "original")
-        self.assertFalse((windows / "winemetal.dll").exists())
+        self.assertFalse((windows / "mullionmetal.dll").exists())
         conf = self.bottle("Steam", "[Bottle]\n")
         status = self.install("Steam", "CrossOver.app")
         self.assertNotEqual(status.returncode, 0, status.stdout)
-        self.assertIn("winemetal.so", status.stderr)
+        self.assertIn("mullionmetal.so", status.stderr)
         self.assertEqual(conf.read_text(), "[Bottle]\n")
         self.assertFalse((conf.parent / "cxbottle.conf.before-mullion").exists())
 
@@ -220,7 +220,7 @@ exec /bin/mv "$@"
         wine = self.home / "Wine"
         windows = wine / "lib/wine/x86_64-windows"
         windows.mkdir(parents=True)
-        (self.release / "x86_64-windows/winemetal.dll").write_text("bridge")
+        (self.release / "x86_64-windows/mullionmetal.dll").write_text("bridge")
         status = subprocess.run(["sh", self.release / "install.sh", wine], capture_output=True, text=True, env=self.env)
         self.assertNotEqual(status.returncode, 0, status.stdout)
         self.assertIn("x86_64-unix", status.stderr)
@@ -231,11 +231,11 @@ exec /bin/mv "$@"
         for kind in ["x86_64-windows", "i386-windows", "x86_64-unix"]:
             (wine / "lib/wine" / kind).mkdir(parents=True)
         for kind in ["x86_64-windows", "i386-windows"]:
-            (self.release / kind / "winemetal.dll").write_text(kind)
+            (self.release / kind / "mullionmetal.dll").write_text(kind)
         done = subprocess.run(["sh", self.release / "install.sh", wine], capture_output=True, text=True, env=self.env)
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual((wine / "lib/wine/x86_64-unix/winemetal.so").read_text(), "Mullion's")
-        self.assertEqual((wine / "lib/wine/i386-windows/winemetal.dll").read_text(), "i386-windows")
+        self.assertEqual((wine / "lib/wine/x86_64-unix/mullionmetal.so").read_text(), "Mullion's")
+        self.assertEqual((wine / "lib/wine/i386-windows/mullionmetal.dll").read_text(), "i386-windows")
 
     def test_refuses_a_path_for_a_name(self):
         # a name that leaves the bottles: "../Victim" has a bottle's file beside the bottles and a root beside the roots,

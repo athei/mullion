@@ -27,7 +27,7 @@ Mullion handles graphics only; Wine runs the rest of the game. It is a pre-relea
    ```
 
 4. For a prefix that already has an x86 emulator, the installer runs Wine’s `Wow64Install` if the 32-bit system files are missing. If you add the emulator later, run the installer again.
-5. Launch the game. On the first run, macOS blocks `winemetal.so`; allow it under System Settings > Privacy & Security, then launch the game again.
+5. Launch the game. On the first run, macOS blocks `mullionmetal.so`; allow it under System Settings > Privacy & Security, then launch the game again.
 
 The first launch of a game converts its shaders and builds Metal pipelines, which can take a minute in large titles. Both caches are saved to disk so later launches reuse them.
 

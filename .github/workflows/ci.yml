@@ -220,7 +220,7 @@ jobs:
           meson setup --cross-file build-win32.txt -Denable_d3d12=false -Dwine_build_path=toolchains/wine \
             build-win32 --buildtype release --prefix "$PWD/install-release" --strip
           meson install -C build-win32
-          test "$(lipo -archs install-release/aarch64-unix/winemetal.so)" = arm64
+          test "$(lipo -archs install-release/aarch64-unix/mullionmetal.so)" = arm64
           for dll in install-release/i386-windows/*.dll; do
             header=$("toolchains/$LLVM_MINGW_DIR/bin/llvm-readobj" --file-header "$dll")
             if ! grep -q '^Format: COFF-i386$' <<< "$header" || ! grep -q 'IMAGE_FILE_DLL' <<< "$header"; then
@@ -313,8 +313,8 @@ jobs:
           for f in \
             aarch64-windows/d3d9.dll aarch64-windows/d3d10core.dll aarch64-windows/d3d11.dll aarch64-windows/d3d12.dll \
             aarch64-windows/dxgi.dll aarch64-windows/nvapi64.dll aarch64-windows/nvngx.dll \
-            aarch64-windows/d3d12core.dll aarch64-windows/winemetal.dll aarch64-unix/winemetal.so \
-            i386-windows/d3d9.dll i386-windows/d3d10core.dll i386-windows/d3d11.dll i386-windows/dxgi.dll i386-windows/winemetal.dll; do
+            aarch64-windows/d3d12core.dll aarch64-windows/mullionmetal.dll aarch64-unix/mullionmetal.so \
+            i386-windows/d3d9.dll i386-windows/d3d10core.dll i386-windows/d3d11.dll i386-windows/dxgi.dll i386-windows/mullionmetal.dll; do
             test -s "$dir/$f" || { echo "::error::missing or empty $f in package"; exit 1; }
           done
           for arch in "$dir"/*-unix "$dir"/*-windows; do

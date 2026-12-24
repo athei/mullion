@@ -66,7 +66,7 @@ main(int argc, char **argv) {
     auto vs = compiler.compile(hlsl, "vs", "vs"), ps = compiler.compile(hlsl, "ps", "ps");
     if (vs.empty() || ps.empty())
       return printf("failed: HLSL did not compile\n"), 1;
-    auto winemetal = LoadLibraryA("winemetal.dll");
+    auto winemetal = LoadLibraryA("mullionmetal.dll");
     auto time_calls = (decltype(&WMTDiagTimeCalls))GetProcAddress(winemetal, "WMTDiagTimeCalls");
     auto totals = (decltype(&WMTDiagTakeCalls))GetProcAddress(winemetal, "WMTDiagTakeCalls");
     CHECK(time_calls && totals ? S_OK : E_FAIL);

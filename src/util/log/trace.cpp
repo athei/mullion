@@ -49,14 +49,14 @@ ThreadId() {
 }
 
 // the lines, through winemetal's bridge to the process's one log; stderr where there is no bridge (native builds).
-// winemetal.dll is already loaded wherever Mullion is (every Mullion DLL imports it): the first check may come while a
+// mullionmetal.dll is already loaded wherever Mullion is (every Mullion DLL imports it): the first check may come while a
 // DLL initializes, where loading one is not safe
 void
 Send(const std::string &lines, const Mask &mask) {
 #ifdef _WIN32
   using WriteFunction = bool (*)(const char *, const char *, uint64_t, bool, bool);
   static const WriteFunction write = [] {
-    HMODULE winemetal = GetModuleHandleA("winemetal.dll");
+    HMODULE winemetal = GetModuleHandleA("mullionmetal.dll");
     return winemetal ? reinterpret_cast<WriteFunction>(GetProcAddress(winemetal, "WMTTraceWrite")) : nullptr;
   }();
   if (write && write(Directory().c_str(), lines.data(), lines.size(), mask.heavy & Gpu, mask.on & Memory))

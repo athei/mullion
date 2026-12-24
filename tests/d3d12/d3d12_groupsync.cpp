@@ -65,7 +65,7 @@ main(int argc, char **argv) {
       }
   ComPtr<ID3D12Device> device;
   CHECK(make_device(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)));
-  auto bridge = GetModuleHandleA("winemetal.dll");
+  auto bridge = GetModuleHandleA("mullionmetal.dll");
   CHECK(bridge ? S_OK : E_FAIL);
   auto initialize = reinterpret_cast<decltype(&SM50Initialize)>(GetProcAddress(bridge, "SM50Initialize"));
   auto compile = reinterpret_cast<decltype(&SM50Compile)>(GetProcAddress(bridge, "SM50Compile"));

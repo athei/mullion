@@ -9,7 +9,7 @@ set -e
 here=$(cd "$(dirname "$0")" && pwd)
 # the i386 DLLs use the host's Unix bridge. matching only i386 would install them into an incompatible Wine.
 check_host() {
-  if [ -f "$here/aarch64-unix/winemetal.so" ] &&
+  if [ -f "$here/aarch64-unix/mullionmetal.so" ] &&
      { [ ! -d "$1/lib/wine/aarch64-unix" ] || [ ! -d "$1/lib/wine/aarch64-windows" ]; }; then
     echo "$1 needs ARM64 Wine for this release" >&2
     exit 1
@@ -19,8 +19,8 @@ owned() { [ "$(stat -f %u "$1")" = "$(id -u)" ]; }
 # A bridge has two halves. Validate the release before touching a prefix or replacing any DLLs.
 # The i386 DLL uses its WoW64 host's Unix library.
 for arch in x86_64 aarch64; do
-  if [ -f "$here/$arch-windows/winemetal.dll" ] && [ ! -s "$here/$arch-unix/winemetal.so" ]; then
-    echo "incomplete Mullion release: missing $arch-unix/winemetal.so" >&2; exit 1
+  if [ -f "$here/$arch-windows/mullionmetal.dll" ] && [ ! -s "$here/$arch-unix/mullionmetal.so" ]; then
+    echo "incomplete Mullion release: missing $arch-unix/mullionmetal.so" >&2; exit 1
   fi
 done
 # the DLLs a Wine would take need the bridge of its own architecture, the i386 ones too: they call their 64-bit host's
@@ -28,10 +28,10 @@ check_bridge() {
   # ARM64 Wine may also ship x86_64-windows; its x64 programs load the ARM64X DLLs.
   native=x86_64
   [ ! -d "$1/lib/wine/aarch64-windows" ] || native=aarch64
-  if { [ -f "$here/$native-windows/winemetal.dll" ] && [ -d "$1/lib/wine/$native-windows" ]; } ||
-     { [ -f "$here/i386-windows/winemetal.dll" ] && [ -d "$1/lib/wine/i386-windows" ]; }; then
-    if [ ! -d "$1/lib/wine/$native-unix" ] || [ ! -s "$here/$native-unix/winemetal.so" ]; then
-      echo "cannot install the native bridge: need $native-unix/winemetal.so and $1/lib/wine/$native-unix" >&2
+  if { [ -f "$here/$native-windows/mullionmetal.dll" ] && [ -d "$1/lib/wine/$native-windows" ]; } ||
+     { [ -f "$here/i386-windows/mullionmetal.dll" ] && [ -d "$1/lib/wine/i386-windows" ]; }; then
+    if [ ! -d "$1/lib/wine/$native-unix" ] || [ ! -s "$here/$native-unix/mullionmetal.so" ]; then
+      echo "cannot install the native bridge: need $native-unix/mullionmetal.so and $1/lib/wine/$native-unix" >&2
       exit 1
     fi
   fi
