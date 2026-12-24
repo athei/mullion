@@ -1,0 +1,12 @@
+# the bridge's call counts end where the old export's did, so later calls are never seen
+--- a/src/winemetal/winemetal_thunks.c
++++ b/src/winemetal/winemetal_thunks.c
+@@ -79,7 +79,7 @@
+ 
+ WINEMETAL_API uint32_t
+ WMTDiagTakeCalls(struct WMTDiagCall *calls, uint32_t capacity) {
+-  uint32_t count = capacity < WMTUnixCallCount ? capacity : WMTUnixCallCount;
++  uint32_t count = capacity < WMTLegacyDiagCallCount ? capacity : WMTLegacyDiagCallCount;
+   for (uint32_t code = 0; code < count; code++) {
+     calls[code].count = InterlockedExchange64((LONG64 *)&diag_calls[code].count, 0);
+     calls[code].ticks = InterlockedExchange64((LONG64 *)&diag_calls[code].ticks, 0);
