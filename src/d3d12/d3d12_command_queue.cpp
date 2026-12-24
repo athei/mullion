@@ -28,6 +28,7 @@
 #include "d3d12_device.hpp"
 #include "mullion_scaler.hpp"
 #include "d3d12_pageable.hpp"
+#include "d3d12_contract.hpp"
 #include "dxgi_interfaces.h"
 #include "dxgi_frame_latency.hpp"
 #include "log/log.hpp"
@@ -90,7 +91,8 @@ const GUID kD3D12CommandQueueDownlevelUUID = {
 };
 
 template <bool Metal4>
-class MTLD3D12CommandQueueImpl : public MTLD3D12Pageable<MTLD3D12CommandQueue, IMTLSwapChainFactory> {
+class MTLD3D12CommandQueueImpl
+    : public MTLD3D12Pageable<MTLD3D12CommandQueue, IMTLSwapChainFactory, IMTLContractSwapChainFactory> {
 
   D3D12_COMMAND_QUEUE_DESC desc_;
 
@@ -1659,7 +1661,7 @@ public:
   }
 
   MTLD3D12CommandQueueImpl(MTLD3D12Device *pDevice) :
-      MTLD3D12Pageable<MTLD3D12CommandQueue, IMTLSwapChainFactory>(pDevice),
+      MTLD3D12Pageable<MTLD3D12CommandQueue, IMTLSwapChainFactory, IMTLContractSwapChainFactory>(pDevice),
       inflight_cmdbuf_wait_thread_([this]() { this->CommandBufferWaitingThread(); }),
       watch_thread_([this] { Watch(); }) {}
 
@@ -1771,6 +1773,11 @@ public:
 
     if (riid == __uuidof(IMTLSwapChainFactory)) {
       *ppvObject = ref_and_cast<IMTLSwapChainFactory>(this);
+      return S_OK;
+    }
+
+    if (riid == __uuidof(IMTLContractSwapChainFactory)) {
+      *ppvObject = ref_and_cast<IMTLContractSwapChainFactory>(this);
       return S_OK;
     }
 

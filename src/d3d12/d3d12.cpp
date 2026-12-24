@@ -59,7 +59,6 @@ D3D12CreateDevice(IUnknown *pAdapter, D3D_FEATURE_LEVEL MinimumFeatureLevel, REF
 
   Com<IDXGIAdapter> dxgi_adapter = nullptr;
   Com<IDXGIFactory4> dxgi_factory = nullptr;
-  Com<IMTLDXGIAdapter> dxgi_adapter_mtl = nullptr;
 
   if (MinimumFeatureLevel < D3D_FEATURE_LEVEL_11_0)
     return FAIL(E_INVALIDARG);
@@ -92,12 +91,7 @@ D3D12CreateDevice(IUnknown *pAdapter, D3D_FEATURE_LEVEL MinimumFeatureLevel, REF
     }
   }
 
-  if (FAILED(hr = dxgi_adapter->QueryInterface(IID_PPV_ARGS(&dxgi_adapter_mtl)))) {
-    ERR("D3D12CreateDevice: Not a Mullion adapter");
-    return hr;
-  }
-
-  return mullion::CreateD3D12Device(dxgi_adapter_mtl.ptr(), MinimumFeatureLevel, riid, ppDevice);
+  return mullion::CreateD3D12Device(dxgi_adapter.ptr(), MinimumFeatureLevel, riid, ppDevice);
 }
 
 // D3D12Core.dll exports the Agility SDK version it implements, as Microsoft's redistributable and VKD3D-Proton's

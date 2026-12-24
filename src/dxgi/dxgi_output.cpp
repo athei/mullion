@@ -135,7 +135,7 @@ MonitorState(HMONITOR monitor) {
   return ramp->second;
 }
 
-class MTLDXGIOutputImpl : public MTLDXGIOutput {
+class MTLDXGIOutputImpl : public MTLDXGIObject<IMTLDXGIOutput> {
 public:
   MTLDXGIOutputImpl(IMTLDXGIAdapter *adapter, HMONITOR monitor, DxgiOptions &options)
       : adapter_(adapter), monitor_(monitor), options_(options), monitor_state_(MonitorState(monitor)) {}
@@ -168,7 +168,7 @@ public:
         riid == __uuidof(IDXGIOutput) || riid == __uuidof(IDXGIOutput1) ||
         riid == __uuidof(IDXGIOutput2) || riid == __uuidof(IDXGIOutput3) ||
         riid == __uuidof(IDXGIOutput4) || riid == __uuidof(IDXGIOutput5) ||
-        riid == __uuidof(IDXGIOutput6)) {
+        riid == __uuidof(IDXGIOutput6) || riid == __uuidof(IMTLDXGIOutput)) {
       *ppvObject = ref(this);
       return S_OK;
     }

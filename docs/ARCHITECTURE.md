@@ -187,6 +187,25 @@ on the main queue without waiting for it, since a synchronous wait there can dea
 window without a layer gets its frames through GDI: each frame is copied to a buffer and drawn into the window once
 the GPU has completed it.
 
+**On another project's DXGI.** `d3d12core.dll`, `nvngx.dll` and `nvapi64.dll` run on DXMT's `dxgi.dll`, beside DXMT's
+Direct3D 11 in one process. [`d3d12_contract.hpp`](../src/dxgi/d3d12_contract.hpp) has what the two projects ask of each
+other. DXMT has the same file, byte for byte, and a change to an interface in it needs a new ID in both.
+
+- The factory asks the command queue for the swap chain (`IMTLContractSwapChainFactory`), which is Mullion's own. The
+  swap chain leaves the factory's Alt+Enter list through `IMTLContractSwapChainRegistry`. The queue checks the
+  description, and that the window has no other flip swap chain of this Direct3D 12: DXMT's factory does neither.
+- The queue also answers Mullion's own factory (`IMTLSwapChainFactory`), so Direct3D 12 presents with either
+  `dxgi.dll`. DXMT has a private interface of that name too. The IDs differ, so DXMT's factory cannot take Mullion's
+  for its own and pass by the contract.
+- Mullion's `d3d11.dll` does not have the contract's Direct3D 11 half: NGX and NVAPI get nothing from it.
+- Textures cannot be shared between DXMT's Direct3D 11 and this Direct3D 12, and there is no `D3D11On12CreateDevice`
+  for them. A shared fence that is set back to a lower value is not followed across the two.
+- `QueryVideoMemoryInfo` counts the memory of pooled textures as used, and the gamma ramp of an output does not reach a
+  Direct3D 12 swap chain.
+- The bridge is `mullionmetal.dll`: a process has one module of a name, and DXMT's bridge is `winemetal.dll`. Its
+  unix half exports only what Wine looks up. Both halves link LLVM, in different versions, and dyld would otherwise
+  give one of them the other's weak functions.
+
 ## 8. Capabilities
 
 What Mullion reports is decided in four steps, which a change follows in order:

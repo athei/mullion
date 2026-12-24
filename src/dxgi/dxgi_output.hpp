@@ -5,6 +5,12 @@
 #include "log/log.hpp"
 #include "util_string.hpp"
 
+// an output of Mullion's DXGI: another project's, which Direct3D 12 also runs on, does not have it
+DEFINE_COM_INTERFACE("4086854f-24db-4f20-8953-9463fce047e0", IMTLDXGIOutput) : public IDXGIOutput6 {
+  virtual const mullion::MullionGammaRamp *STDMETHODCALLTYPE GetGammaRamp() = 0;
+  virtual void STDMETHODCALLTYPE SetFullscreen(bool fullscreen) = 0;
+};
+
 namespace mullion {
 
 /*
@@ -31,10 +37,5 @@ inline uint32_t GetMonitorFormatBpp(DXGI_FORMAT Format) {
     return 32;
   }
 }
-
-struct MTLDXGIOutput : public MTLDXGIObject<IDXGIOutput6> {
-  virtual const MullionGammaRamp *STDMETHODCALLTYPE GetGammaRamp() = 0;
-  virtual void STDMETHODCALLTYPE SetFullscreen(bool fullscreen) = 0;
-};
 
 } // namespace mullion

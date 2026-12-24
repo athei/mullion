@@ -1,0 +1,15 @@
+# a Direct3D 12 queue does not answer the interface of the contract, which DXMT's factory makes swap chains with: under dxgi = dxmt-mullion no swap chain is made
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -1550,11 +1550,6 @@
+       return S_OK;
+     }
+ 
+-    if (riid == __uuidof(IMTLContractSwapChainFactory)) {
+-      *ppvObject = ref_and_cast<IMTLContractSwapChainFactory>(this);
+-      return S_OK;
+-    }
+-
+     if (riid == __uuidof(ID3D10Device) || riid == __uuidof(ID3D10Device1))
+       return E_NOINTERFACE;
+ 
