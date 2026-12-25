@@ -115,6 +115,7 @@ A wait ends long before that, so fragment functions have the fence. Not covered 
   the fence out of the loop with the read. At 4 samples no wait saw the store in 4096 turns, in all loops tried but one
 
 The test is [`d3d12_coherent_waits`](../tests/d3d12/d3d12_coherent_waits.cpp).
+[`host_coherent_waits`](../tests/host/coherent_waits.cpp) checks which functions get the fence.
 
 Metal runs a fragment function that writes memory once for each covered sample, where Direct3D runs a pixel shader once
 for the pixel. The converter lets the run of the first covered sample write. In the others

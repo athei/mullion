@@ -11,7 +11,22 @@
 #include <vector>
 
 // the module's bitcode, out of the library its bitcode wrapper (0x0B17C0DE: magic, version, offset, size, cputype)
-// places it in; empty when the kernel does not convert. `next`: further compilation arguments, such as a root signature
+// places it in; empty when it has none
+inline std::string
+module_of(const std::string &library, std::string &message) {
+  auto wrapper = library.find("\xde\xc0\x17\x0b");
+  uint32_t header[5];
+  if (wrapper == std::string::npos || wrapper + sizeof(header) > library.size()) {
+    if (message.empty())
+      message = "converts to a library without a bitcode wrapper";
+    return "";
+  }
+  memcpy(header, library.data() + wrapper, sizeof(header));
+  return library.substr(wrapper + header[2], header[3]);
+}
+
+// the bitcode of the shader's module; empty when the shader does not convert. `next`: further compilation arguments,
+// such as a root signature
 inline std::string
 convert(
     const std::vector<uint8_t> &bytecode, SM50_SHADER_METAL_VERSION version, std::string &message, void *next = nullptr
@@ -42,15 +57,7 @@ convert(
     message = std::string("does not convert: ") + text;
   }
   SM50Destroy(shader);
-  auto wrapper = library.find("\xde\xc0\x17\x0b");
-  uint32_t header[5];
-  if (wrapper == std::string::npos || wrapper + sizeof(header) > library.size()) {
-    if (message.empty())
-      message = "converts to a library without a bitcode wrapper";
-    return "";
-  }
-  memcpy(header, library.data() + wrapper, sizeof(header));
-  return library.substr(wrapper + header[2], header[3]);
+  return module_of(library, message);
 }
 
 // the command that runs Apple's verifier, to which a caller adds its arguments

@@ -165,6 +165,12 @@ test('host_skipped_writes',
                 dependencies : airconv_host_dep,
                 cpp_args : ['-w'], override_options : ['cpp_std=c++20'], native : true),
      suite : 'host', timeout : 120)
+# which functions get a texture fence in a loop that waits, in the converted module: on a GPU a fence too many is a hang
+test('host_coherent_waits',
+     executable('host_coherent_waits', 'coherent_waits.cpp', include_directories : llvm_include_path_darwin,
+                dependencies : airconv_host_dep,
+                cpp_args : ['-w'], override_options : ['cpp_std=c++20'], native : true),
+     suite : 'host', timeout : 120)
 test('host_air_opt',
      executable('host_air_opt', 'air_opt.cpp', dependencies : airconv_host_dep,
                 cpp_args : ['-w'], override_options : ['cpp_std=c++20'], native : true),

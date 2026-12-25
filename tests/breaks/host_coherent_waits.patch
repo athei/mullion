@@ -1,0 +1,12 @@
+# a wait in a vertex, object or mesh function has a fence in each turn
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -916,7 +916,7 @@
+     if (auto *Call = dyn_cast<CallInst>(&I);
+         Call && IsRead(*Call) && Callee(*Call).contains(".device_coherent") && !Call->use_empty())
+       Reads.push_back(Call);
+-  if (Reads.empty() || LimitsLoops(*F.getParent()))
++  if (Reads.empty())
+     return PreservedAnalyses::all();
+ 
+   auto &LI = AM.getResult<LoopAnalysis>(F);

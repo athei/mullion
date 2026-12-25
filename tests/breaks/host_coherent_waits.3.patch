@@ -1,0 +1,12 @@
+# a pixel shader's wait has no fence
+--- a/src/airconv/transforms/drop_texture_fences.cpp
++++ b/src/airconv/transforms/drop_texture_fences.cpp
+@@ -100,7 +100,7 @@
+ // whether long loops of fenced stores hang the GPU in the module's functions
+ static bool
+ LimitsLoops(const Module &M) {
+-  constexpr const char *Stages[] = {"air.vertex", "air.object", "air.mesh"};
++  constexpr const char *Stages[] = {"air.vertex", "air.object", "air.mesh", "air.fragment"};
+   return any_of(Stages, [&](auto *Stage) {
+     auto *Entries = M.getNamedMetadata(Stage);
+     return Entries && Entries->getNumOperands();
