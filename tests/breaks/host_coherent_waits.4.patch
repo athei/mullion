@@ -1,0 +1,12 @@
+# a pixel shader with early tests whose loop reads what it may store keeps its stores
+--- a/src/airconv/dxbc_converter_cfg.cpp
++++ b/src/airconv/dxbc_converter_cfg.cpp
+@@ -177,7 +177,7 @@
+                   Inst.OpCode() == D3D11_SB_OPCODE_STORE_STRUCTURED;
+     for (unsigned i = 0; i < Inst.m_NumOperands && !bb_continue_target.empty() && !stores; i++)
+       if (Inst.m_Operands[i].m_Type == D3D11_SB_OPERAND_TYPE_UNORDERED_ACCESS_VIEW) {
+-        shader_info.loop_reads_uav = true;
++        shader_info.loop_reads_uav = false;
+         if (auto uav = shader_info.uavMap.find(Inst.m_Operands[i].m_Index[0].m_RegIndex);
+             uav != shader_info.uavMap.end())
+           sm50_shader->groups_work_together |= uav->second.global_coherent;

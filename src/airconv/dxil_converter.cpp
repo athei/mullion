@@ -1081,6 +1081,7 @@ if (auto resources = M.getNamedMetadata("dx.resources")) {
                : nullptr;
   };
   std::map<uint32_t, SmallVector<CallInst *, 2>> stores;
+  SmallVector<CallInst *, 8> uav_reads;
   for (auto &F : M) {
     if (!F.getName().starts_with("dx.op."))
       continue;
@@ -1111,6 +1112,8 @@ if (auto resources = M.getNamedMetadata("dx.resources")) {
         } else if (cls == UAV) {
           info.uavMap[id].read |= read;
           info.uavMap[id].written |= written;
+          if (read)
+            uav_reads.push_back(consumer);
           if (how == TextureStore || how == TextureStoreSample ||
               (how == BufferStore && info.uavMap[id].resource_type == shader::common::ResourceType::TextureBuffer))
             stores[id].push_back(consumer);
@@ -1161,6 +1164,7 @@ if (auto resources = M.getNamedMetadata("dx.resources")) {
       return isPotentiallyReachable(store, call);
     });
   };
+  info.loop_reads_uav = stage == "ps" && llvm::any_of(uav_reads, [&](auto read) { return follows(read, read); });
   // two stores that follow each other share a loop, or a function that is called
   for (auto &[id, calls] : stores)
     info.uavMap[id].stores_again = llvm::any_of(calls, [&](auto from) {

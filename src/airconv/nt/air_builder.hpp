@@ -239,6 +239,9 @@ public:
       const Texture &Texture, Value *Handle, Value *Pos, Value *ArrayIndex, Value *CubeFace, Value *Level,
       Value *ValVec4, bool DeviceCoherent = false
   );
+  // an integer texel's store as an atomic, which the texture must be made for (WMTTextureUsageShaderAtomic). no texture
+  // fence orders an access after it: OrderReadsPass and OrderStoresAfterAtomicsPass put those that do
+  void CreateAtomicStore(const Texture &Texture, Value *Handle, Value *Pos, Value *ArrayIndex, Value *ValVec4);
 
   std::pair<Value *, Value *> CreateAtomicCmpXchg(
       const Texture &Texture, Value *Handle, Value *Pos, Value *CmpVec4, Value *NewVec4, Value *ArrayIndex = nullptr
