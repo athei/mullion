@@ -1,0 +1,12 @@
+# nothing but the program's own folder is looked at in the tree of older builds
+--- a/src/winemetal/unix/cache.c
++++ b/src/winemetal/unix/cache.c
+@@ -667,7 +667,7 @@
+   if ([tree.lastPathComponent isEqualToString:@"mullion"])
+     return @[ tree ];
+   if ([tree.lastPathComponent isEqualToString:@"dxmt"])
+-    return @[ tree, [[tree stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"mullion"] ];
++    return @[ tree ];
+   return @[]; // not the folders a DXGI names
+ }
+ 

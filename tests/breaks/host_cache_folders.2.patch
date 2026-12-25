@@ -1,0 +1,12 @@
+# a folder without DXMT's lock is taken for one that no process uses
+--- a/src/winemetal/unix/cache.c
++++ b/src/winemetal/unix/cache.c
+@@ -732,7 +732,7 @@
+           break;
+         NSString *folder = entry[0], *path = entry[3];
+         // only an old Mullion's folder can be without its own lock; one without DXMT's may be in use by a DXMT without it
+-        int create = [path.lastPathComponent isEqualToString:@"mullion.lock"] ? O_CREAT : 0;
++        int create = O_CREAT;
+         int lock = open(path.fileSystemRepresentation, O_RDWR | create | O_CLOEXEC, 0666);
+         if (lock < 0)
+           continue;

@@ -1,12 +1,14 @@
 // contract: the working folders Metal keeps for a program's pipeline archives do not stay after its runs. Metal makes
 // one ("gpuarchiver-" and six digits) in its cache folder for every archive a pipeline is added to and never removes
-// it; Mullion removes those that are there when a process starts and no other process of that cache folder lives
-// (WMTSetMetalShaderCachePath). every step is a process of its own (`child <step> <folder>`):
+// it; Mullion removes those that are there when a process makes its first device and no other process of that cache
+// folder has one (WMTCleanMetalShaderCache). the folder is the one the DXGI beside Mullion names, DXMT's or its own, and
+// the test never names one itself. every step is a process of its own (`child <step> <directory> <folder>`), of a copy
+// of the program: Mullion's DXGI holds the folder of the test's own name for as long as the test lives. the steps:
 // - `make` creates a pipeline through the archive and ends: its folder is left;
-// - `start` starts after it and does nothing else: the folders that were there go;
+// - `start` makes a device after it and nothing else: the folders that were there go, and so does Metal's record of
+//   the archives (archiveUsage.db) when it is nearly full, and the size of all programs' folders is checked;
 // - `hold` creates a pipeline and lives on, and a process that starts `beside` it leaves its folder alone.
 #include "d3d12_test.hpp"
-#include "../../src/winemetal/winemetal.h"
 
 static const char hlsl[] = R"hlsl(
 float4 vs(uint id : SV_VertexID) : SV_Position { return float4(id == 1 ? 3 : -1, id == 2 ? -3 : 1, 0.5, 1); }
@@ -24,6 +26,51 @@ folders(const std::string &metal) {
   return count;
 }
 
+// the trees of cache folders, in the user's cache folder, which macOS makes beside the one for temporary files. empty
+// without that one, whose variable Wine gives another name
+static std::string
+cache_trees() {
+  char temporary[MAX_PATH];
+  auto length = GetEnvironmentVariableA("WINE_HOST_TMPDIR", temporary, sizeof(temporary));
+  std::string path(temporary, length < sizeof(temporary) ? length : 0);
+  while (path.ends_with('/'))
+    path.pop_back();
+  if (!path.ends_with("/T"))
+    return "";
+  return "Z:" + path.substr(0, path.size() - 1) + "C/app.mach9/";
+}
+
+static INT64
+bytes(const std::string &path) {
+  WIN32_FILE_ATTRIBUTE_DATA data;
+  return GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &data)
+             ? INT64(data.nFileSizeHigh) << 32 | data.nFileSizeLow
+             : -1;
+}
+
+static INT64
+written(const std::string &path) {
+  WIN32_FILE_ATTRIBUTE_DATA data;
+  return GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &data)
+             ? INT64(data.ftLastWriteTime.dwHighDateTime) << 32 | data.ftLastWriteTime.dwLowDateTime
+             : 0;
+}
+
+// a file of `size` bytes, last written `days` ago
+static void
+plant(const std::string &path, DWORD size, INT64 days) {
+  auto file = CreateFileA(path.c_str(), GENERIC_WRITE, 7, nullptr, CREATE_ALWAYS, 0, nullptr);
+  std::string data(size, 'Z');
+  DWORD done;
+  WriteFile(file, data.data(), size, &done, nullptr);
+  FILETIME time;
+  GetSystemTimeAsFileTime(&time);
+  INT64 then = (INT64(time.dwHighDateTime) << 32 | time.dwLowDateTime) - days * 24 * 3600 * 10000000;
+  time = {DWORD(then), DWORD(then >> 32)};
+  SetFileTime(file, nullptr, nullptr, &time);
+  CloseHandle(file);
+}
+
 int
 main(int argc, char **argv) {
   Compiler compiler;
@@ -38,15 +85,14 @@ main(int argc, char **argv) {
   char temporary[MAX_PATH], directory[MAX_PATH], exe[MAX_PATH];
   GetModuleFileNameA(nullptr, exe, sizeof(exe));
 
-  if (argc > 4 && !strcmp(argv[2], "child")) {
-    std::string step = argv[3], metal = std::string(argv[4]) + "\\metal";
+  if (argc > 5 && !strcmp(argv[2], "child")) {
+    std::string step = argv[3], metal = argv[5];
     unsigned before = folders(metal);
-    auto set = (decltype(&WMTSetMetalShaderCachePath))GetProcAddress(GetModuleHandleA("mullionmetal.dll"), "WMTSetMetalShaderCachePath");
-    if (!set(unix_path(metal).c_str()))
-      return printf("failed: the Metal cache folder was not taken\n"), 100;
+    ComPtr<ID3D12Device> device;
     // the folders that were there are removed off the starting thread: `start` waits for them to go, `beside` for
     // long enough that they would have
     if (step == "start" || step == "beside") {
+      CHECK(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)));
       for (unsigned waited = 0; before && folders(metal) && waited < (step == "start" ? 10000 : 1000); waited += 50)
         Sleep(50);
       return folders(metal);
@@ -54,7 +100,6 @@ main(int argc, char **argv) {
     SetEnvironmentVariableA("MULLION_SHADER_CACHE", "1");
     SetEnvironmentVariableA("MULLION_SHADER_CACHE_PATH", unix_path(std::string(argv[4]) + "\\cache").c_str());
     SetEnvironmentVariableA("MULLION_D3D12_DEFER_PIPELINES", "0");
-    ComPtr<ID3D12Device> device;
     CHECK(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)));
     auto rs = root_signature(device.Get(), {});
     auto vs = compiler.compile(hlsl, "vs", "vs"), ps = compiler.compile(hlsl, "ps", "ps");
@@ -76,17 +121,29 @@ main(int argc, char **argv) {
     return 0;
   }
 
+  // the test makes the check of all programs' folders due, which empties real ones past the limit. Mullion reads the
+  // limit from the Unix environment, so it has to come from there: run.py sets it far above what a Mac holds
+  char limit[32];
+  auto length = GetEnvironmentVariableA("MULLION_METAL_CACHE_LIMIT", limit, sizeof(limit));
+  if (!length || length >= sizeof(limit) || strtoull(limit, nullptr, 10) < 100000000)
+    return printf("skipped: MULLION_METAL_CACHE_LIMIT is not what tests/run.py sets, programs' caches could go\n"), 77;
   GetTempPathA(sizeof(temporary), temporary);
   if (!temporary_directory(temporary, "af", directory))
     return printf("failed: no temporary directory\n"), 1;
-  // the processes take the test's folder as Metal's cache folder themselves, where a program's own is taken as its
-  // libraries load
-  SetEnvironmentVariableA("MULLION_USE_DEFAULT_METAL_CACHE", "1");
-  std::string metal = std::string(directory) + "\\metal";
+  auto trees = cache_trees();
+  if (trees.empty())
+    return printf("failed: TMPDIR does not name the user's folder for temporary files\n"), 1;
+  auto child = std::string(directory) + "\\archive_folders.exe";
+  if (!CopyFileA(exe, child.c_str(), TRUE))
+    return printf("failed: no copy of the program\n"), 1;
+  // DXMT's DXGI has DXMT's bridge, and names the folder in its tree
+  auto tree = trees + (GetModuleHandleA("winemetal.dll") ? "dxmt/" : "mullion/");
+  auto metal = tree + "archive_folders.exe/com.apple.metal", record = metal + "/archiveUsage.db/data.mdb",
+       checked = tree + ".limited";
   auto start = [&](const char *step, PROCESS_INFORMATION &process) {
-    std::string command = std::string("\"") + exe + "\" " + (argc > 1 ? argv[1] : "dxil") + " child " + step + " \"" + directory + "\"";
+    std::string command = "\"" + child + "\" " + (argc > 1 ? argv[1] : "dxil") + " child " + step + " \"" + directory + "\" \"" + metal + "\"";
     STARTUPINFOA startup{sizeof(startup)};
-    return CreateProcessA(exe, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process);
+    return CreateProcessA(child.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process);
   };
   auto ended = [&](PROCESS_INFORMATION &process) -> DWORD {
     DWORD status = ~0u;
@@ -109,8 +166,15 @@ main(int argc, char **argv) {
     return printf("skipped: Metal left no working folder\n"), 77;
 
   step("a process that starts after it");
+  CreateDirectoryA((metal + "/archiveUsage.db").c_str(), nullptr);
+  plant(record, 900 << 10, 0);
+  plant(checked, 0, 2);
+  auto before = written(checked);
   auto left = run("start");
   expect(!left, "%lu working folders left", left);
+  if (!expect(bytes(record) < 768 << 10, "the nearly full record of the archives was removed"))
+    DeleteFileA(record.c_str()); // not one Metal can read
+  expect(written(checked) > before, "the size of all programs' folders was checked");
 
   step("a process that starts while another lives");
   auto made = CreateEventA(nullptr, TRUE, FALSE, "mullion_archive_folders_made"),

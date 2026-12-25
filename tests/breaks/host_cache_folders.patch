@@ -1,0 +1,12 @@
+# a running program's folder is told by Mullion's lock with DXMT's DXGI too, which one that runs D3D11 alone does not hold
+--- a/src/winemetal/unix/cache.c
++++ b/src/winemetal/unix/cache.c
+@@ -673,7 +673,7 @@
+ 
+ static NSString *
+ folder_lock(NSString *folder, NSString *tree) {
+-  bool dxmt = [tree.lastPathComponent isEqualToString:@"dxmt"];
++  bool dxmt = false;
+   return [folder stringByAppendingPathComponent:dxmt ? @"dxmt.lock" : @"mullion.lock"];
+ }
+ 

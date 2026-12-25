@@ -320,6 +320,7 @@ static void metal4_render_pass(const struct unixcall_generic_metal4_render_pass 
 static void metal4_age_pools(id queue, bool drain);
 static void metal4_commit_and_signal(obj_handle_t handle);
 static struct WMTMetal4Segment metal4_commit_segment(obj_handle_t buffer);
+void clean_metal_shader_cache(void);
 
 #define WMT_UNPACK_GET(name, type, block, parameters, inputs, unix)                                                    \
   static NTSTATUS _##name(void *obj) {                                                                                 \
