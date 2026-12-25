@@ -1,0 +1,12 @@
+# a run whose writes do not count takes a lock and does not release it
+--- a/src/airconv/dxil_converter.cpp
++++ b/src/airconv/dxil_converter.cpp
+@@ -2929,8 +2929,6 @@
+       );
+       if (passes)
+         writes = ir.CreateLoad(ir.getInt1Ty(), air.Live);
+-      else if (air.Live)
+-        lane = ir.CreateAnd(lane, ir.CreateLoad(ir.getInt1Ty(), air.Live));
+       if (skipped)
+         unlocked = skipped;
+     }

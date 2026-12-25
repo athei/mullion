@@ -1,0 +1,12 @@
+# a 64-bit compare-exchange of a second sample's run returns 0, and a loop around it does not end
+--- a/src/airconv/dxil_converter.cpp
++++ b/src/airconv/dxil_converter.cpp
+@@ -2931,8 +2931,6 @@
+         writes = ir.CreateLoad(ir.getInt1Ty(), air.Live);
+       else if (air.Live)
+         lane = ir.CreateAnd(lane, ir.CreateLoad(ir.getInt1Ty(), air.Live));
+-      if (skipped)
+-        unlocked = skipped;
+     }
+     if (word.exists) {
+       lane = ir.CreateAnd(lane, word.exists);

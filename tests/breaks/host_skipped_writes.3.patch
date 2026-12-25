@@ -1,0 +1,34 @@
+# a run writes after its discard, of a coarse pixel as well
+--- a/src/airconv/dxbc_converter_vrs.cpp
++++ b/src/airconv/dxbc_converter_vrs.cpp
+@@ -334,7 +334,7 @@
+     for (auto user : make_early_inc_range(marker->users()))
+       if (auto call = dyn_cast<CallInst>(user); call && call->getFunction() == function_) {
+         IRBuilder<> ir(call);
+-        call->replaceAllUsesWith(ir.CreateAnd(leads_, ir.CreateNot(ir.CreateLoad(ir.getInt1Ty(), discarded_))));
++        call->replaceAllUsesWith(leads_);
+         call->eraseFromParent();
+       }
+   for (auto [argument, value] : centered_)
+@@ -408,7 +408,7 @@
+   for (auto write : writes) {
+     IRBuilder<> ir(write);
+     auto head = write->getParent();
+-    auto writes = ir.CreateAnd(leads_, ir.CreateNot(ir.CreateLoad(i1, discarded_)));
++    Value *writes = leads_;
+     auto then = SplitBlockAndInsertIfThen(writes, write, false);
+     auto tail = write->getParent();
+     write->moveBefore(then->getIterator());
+--- a/src/airconv/nt/air_builder.cpp
++++ b/src/airconv/nt/air_builder.cpp
+@@ -999,10 +999,6 @@
+ 
+ CallInst *
+ AIRBuilder::CreateDiscard() {
+-  if (Live)
+-    builder.CreateStore(builder.getFalse(), Live);
+-  if (Helper)
+-    builder.CreateStore(builder.getTrue(), Helper);
+   auto Attrs = AirAttributes({});
+ 
+   return AirCall("air.discard_fragment", getVoidTy(), {}, Attrs);

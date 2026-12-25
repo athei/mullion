@@ -114,6 +114,29 @@ A wait ends long before that, so fragment functions have the fence. Not covered 
 
 The test is [`d3d12_coherent_waits`](../tests/d3d12/d3d12_coherent_waits.cpp).
 
+Metal runs a fragment function that writes memory once for each covered sample, where Direct3D runs a pixel shader once
+for the pixel. The converter lets the run of the first covered sample write. In the others
+
+- a store is left out, and an atomic is too and returns 0
+- a compare-exchange on a typed buffer or a texture is left out and returns the value it compares with
+- a 64-bit atomic takes no lock and changes nothing. Its compare-exchange returns the value it compares with
+- a 32-bit compare-exchange on a buffer, and a 16-bit store to a `globallycoherent` one, are done, after a discard too
+
+These stay wrong with it:
+
+- An add made of 32-bit compare-exchanges on a buffer is there once for each covered sample.
+- A run can take a lock with such an exchange, and its release is left out.
+- A loop that waits for what a left-out atomic returns, or for a turn it did not draw, does not end.
+- A loop that waits for a 64-bit compare-exchange to return another value than it compares with does not end:
+  `do InterlockedCompareExchange64(flag[0], 0, 0, old); while (old == 0);`. When such a run still took the lock, it could
+  end at 2 samples, with the flag already set and a word for each pixel: the run read the flag and kept the lock. The next
+  atomic on that lock waited until it gave up, which removes the device. At 4 samples one 64-bit compare-exchange on a
+  buffer hung an M5 Max.
+- With `[earlydepthstencil]`, a pixel whose first covered sample fails the tests writes nothing. Metal has no run for that
+  sample, but the coverage it gives the others still has it.
+
+The test of the 64-bit ones is [`host_skipped_writes`](../tests/host/skipped_writes.cpp).
+
 Not worked around: the same 16-bit view of a sign-extended bool also reaches `min` and `max` of two such values and a
 third (`min(min(v1, v2), a)` is `0xffff`). Doing so would cost every integer `min` and `max` an operation, and the
 values only come from comparisons a shader stores as integers; `tests/fuzz.py` still finds it in about one program in
