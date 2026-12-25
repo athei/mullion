@@ -122,10 +122,20 @@ public:
   }
 
   ~MTLD3D12SwapChain() override {
+    // the queues HoldsWork asks go before the reservation
+    if (window_reservation_)
+      window_reservation_->Released(nullptr);
     if (async_presenter_) {
       async_presenter_->syncBarrier();
       async_presenter_ = nullptr;
     }
+  }
+
+  BOOL STDMETHODCALLTYPE
+  HoldsWork() final {
+    return queue_->HoldsWork() || (presentation_queue_ && presentation_queue_->HoldsWork()) ||
+           (!present_queues_.empty() &&
+            static_cast<MTLD3D12CommandQueue *>(present_queues_[current_buffer_].queue.ptr())->HoldsWork());
   }
 
   void
@@ -351,11 +361,7 @@ public:
       return S_OK;
     auto began = diag::profile ? diag::Now() : 0;
     const bool no_wait = PresentFlags & DXGI_PRESENT_DO_NOT_WAIT;
-    if (!latency_->reserve(no_wait, [&] {
-          return queue_->HoldsWork() || (presentation_queue_ && presentation_queue_->HoldsWork()) ||
-                 (!present_queues_.empty() &&
-                  static_cast<MTLD3D12CommandQueue *>(present_queues_[current_buffer_].queue.ptr())->HoldsWork());
-        }))
+    if (!latency_->reserve(no_wait, [&] { return HoldsWork(); }))
       return DXGI_ERROR_WAS_STILL_DRAWING;
     // a window the picture keeps its size in may have another size by now
     if (settings_.Update(desc_, fullscreen_desc_.Windowed, hWnd, *presenter))
@@ -448,10 +454,7 @@ CreateSwapChain(
   if (SUCCEEDED(pFactory->QueryInterface(IID_PPV_ARGS(&registry)))) {
     if (pDesc->SampleDesc.Count != 1 || pDesc->SampleDesc.Quality)
       return FAIL(DXGI_ERROR_INVALID_CALL);
-    Com<IMTLSwapChainFactory> maker;
-    if (FAILED(pQueue->QueryInterface(IID_PPV_ARGS(&maker))))
-      return FAIL(E_FAIL);
-    window = FlipWindow::Take(hWnd, maker.ptr());
+    window = FlipWindow::Take(hWnd);
     // Windows' error, measured: the documentation has the rule and names no error for it
     if (!window)
       return FAIL(E_ACCESSDENIED);

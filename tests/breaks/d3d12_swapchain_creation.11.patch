@@ -1,0 +1,13 @@
+# a window still taken by a released chain is not asked for again after the queue's held presents
+--- a/src/dxgi/dxgi_flip_window.hpp
++++ b/src/dxgi/dxgi_flip_window.hpp
+@@ -62,8 +62,7 @@
+         return taken;
+       auto &reservation = *owner->second;
+       const auto now = std::chrono::steady_clock::now();
+-      if (!reservation.released_ || now - began >= kReleasedWait)
+-        return nullptr;
++      return nullptr;
+       if (!reservation.swapchain_ || !reservation.swapchain_->HoldsWork())
+         runs = now;
+       else if (now - runs >= kFenceWait)
