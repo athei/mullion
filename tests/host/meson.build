@@ -133,6 +133,15 @@ test('host_shader_store',
                              '-lsqlite3'],
                 native : true),
      suite : 'host', timeout : 120)
+# what a program that starts removes from Metal's cache folders, built the same way
+test('host_cache_folders',
+     executable('host_cache_folders', ['cache_folders.c', '../../src/winemetal/unix/cache.c', airconv_salt_header],
+                include_directories : [mullion_include_path, include_directories('../../src/winemetal', '../../src/airconv')],
+                c_args : ['-ObjC', '-w'],
+                link_args : ['-arch', native_compiler_arch, '-framework', 'Foundation', '-framework', 'Metal',
+                             '-lsqlite3'],
+                native : true),
+     suite : 'host', timeout : 60)
 # converted texture reads and atomics through Apple's verifier, which xcrun finds beside Metal's compiler
 test('host_texel_forms',
      executable('host_texel_forms', 'texel_forms.cpp',

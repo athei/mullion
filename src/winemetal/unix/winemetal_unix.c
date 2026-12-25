@@ -288,6 +288,7 @@ wake_cpu_waiters(void *address) {
 }
 
 void cache_index_archive(const struct unixcall_generic_index_archive *params);
+void clean_metal_shader_cache(void);
 
 #define WMT_UNPACK_GET(name, type, block, parameters, inputs, unix)                                                    \
   static NTSTATUS _##name(void *obj) {                                                                                 \

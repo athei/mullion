@@ -863,6 +863,10 @@ def environment(args):
     prefix = (args.prefix or builds[0] / "tests-prefix").resolve()
     unix, pe = libraries(builds)
     base = dict(os.environ, WINEPREFIX=str(prefix), WINEDEBUG=os.environ.get("WINEDEBUG", "-all"), MULLION_SHADER_CACHE="0")
+    # tests run in the user's cache folder, beside the caches of real programs: past its limit Mullion empties those. it
+    # reads the limit from the Unix environment, which a test cannot change. this one is far above what a Mac holds, so
+    # d3d12_archive_folders sees the check run, and no test empties a folder
+    base["MULLION_METAL_CACHE_LIMIT"] = "100000000"
     # the tests are of the complete implementation: the work mullion.conf leaves out by default is done
     base.setdefault("MULLION_CONFIG", COMPLETE)
     if getattr(args, "benchmark", False):

@@ -1,0 +1,14 @@
+# a program that starts waits for a lock that another process never gives up
+--- a/src/winemetal/unix/cache.c
++++ b/src/winemetal/unix/cache.c
+@@ -626,8 +626,8 @@
+       [[NSFileManager defaultManager] removeItemAtPath:usage error:nil];
+   }
+   // another process has it alone for moments only. one that is stuck with it does not keep this one from starting
+-  for (int tries = 0; tries < 100 && flock(lock, LOCK_SH | LOCK_NB) && (errno == EWOULDBLOCK || errno == EINTR); tries++)
+-    usleep(10000);
++  while (flock(lock, LOCK_SH) && errno == EINTR)
++    ;
+   if (ended.count)
+     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+       for (NSString *folder in ended)

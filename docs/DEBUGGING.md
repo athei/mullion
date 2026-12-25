@@ -183,7 +183,10 @@ anisotropy. `MULLION_TRACE_SHADER=1` names the samplers that need either path.
 pipelines, which `MULLION_USE_DEFAULT_METAL_CACHE=1` leaves at Metal's default ([`dxgi.cpp`](../src/dxgi/dxgi.cpp)).
 Each program's Metal cache is a folder of its own, and together they are held to `MULLION_METAL_CACHE_LIMIT` MB
 (default 8192, `0` for no limit): past it, the folders of the programs launched longest ago and not running are
-emptied, in the background at a program's start ([`cache.c`](../src/winemetal/unix/cache.c)). Metal's record of
+emptied, in the background when a program makes its first D3D12 device
+([`cache.c`](../src/winemetal/unix/cache.c)). With DXMT's DXGI the folders are DXMT's (`app.mach9/dxmt/<exe>`), and
+only those of programs that ran Mullion count. DXMT holds `dxmt.lock` in the folder of every running program, with
+D3D11 alone too, and a folder without that file is left alone. Metal's record of
 which archive entries a program used (`archiveUsage.db` in that folder) has a fixed size of 1 MB and is never trimmed:
 it is removed at a start that finds it nearly full, before Metal logs `MDB_MAP_FULL` at every write to it.
 

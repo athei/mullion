@@ -254,6 +254,7 @@ main(int argc, char **argv) {
   SetEnvironmentVariableA("MULLION_SHADER_CACHE_PATH", cache_unix.c_str());
   SetEnvironmentVariableA("MULLION_D3D12_DEFER_PIPELINES", "0");
   SetEnvironmentVariableA("MULLION_USE_DEFAULT_METAL_CACHE", "1");
+  SetEnvironmentVariableA("DXMT_USE_DEFAULT_METAL_CACHE", "1");
 
   auto run = [&](const std::string &args) {
     std::string cmd = std::string("\"") + exe + "\" " + (argc > 1 ? argv[1] : "dxil") + " " + args;

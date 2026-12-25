@@ -310,7 +310,8 @@
       (writer, {keys}, stride, count, file),                                                                           \
       cache_index_archive(params))                                                                                    \
   G(MTLResource_allocatedSize, uint64_t, obj_uint64_ret, (obj_handle_t resource), (resource),                          \
-      [(id<MTLResource>)params->handle allocatedSize])
+      [(id<MTLResource>)params->handle allocatedSize])                                                                 \
+  D(WMTCleanMetalShaderCache, obj_noret, (void), (.handle = NULL_OBJECT_HANDLE), clean_metal_shader_cache())
 
 #define WMT_UNPAREN(...) __VA_ARGS__
 #define WMT_UNIX_CALL_CODE(name, ...) WMTUnix_##name,

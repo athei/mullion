@@ -509,6 +509,8 @@ public:
 
   HRESULT
   Initialize() {
+    // before Metal opens an archive, which makes a working folder in its cache folder
+    WMTCleanMetalShaderCache();
     WMT::Reference<WMT::Error> err;
     residency_set_ = GetMTLDevice().newResidencySet(0, err);
     if (!residency_set_) {

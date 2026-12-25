@@ -625,8 +625,9 @@ remove_archive_folders(NSString *cache) {
         st.st_size >= (768 << 10))
       [[NSFileManager defaultManager] removeItemAtPath:usage error:nil];
   }
-  while (flock(lock, LOCK_SH) && errno == EINTR)
-    ;
+  // another process has it alone for moments only. one that is stuck with it does not keep this one from starting
+  for (int tries = 0; tries < 100 && flock(lock, LOCK_SH | LOCK_NB) && (errno == EWOULDBLOCK || errno == EINTR); tries++)
+    usleep(10000);
   if (ended.count)
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
       for (NSString *folder in ended)
@@ -651,23 +652,49 @@ folder_bytes(NSString *folder) {
   return total;
 }
 
-// each program keeps its Metal cache in a folder of its own ("app.mach9/mullion/<exe>/com.apple.metal"), which grows
-// by every pipeline it compiles, and nothing removed a program's once it was no longer played (2.9 GB for one game here). the
-// folders of all programs are held to MULLION_METAL_CACHE_LIMIT MB (default 8192; 0: no limit), checked at most once a
-// day: past it, the folders of the programs launched longest ago are emptied, off this thread, but never one a running process holds
-// (its lock), nor this process's own. a launch is recorded as its lock file's time
+// each program keeps its Metal cache in a folder of its own ("app.mach9/<tree>/<exe>/com.apple.metal"), which grows by
+// every pipeline it compiles, and nothing removed a program's once it was no longer played (2.9 GB for one game here).
+// the folders of all programs that ran Mullion are held to MULLION_METAL_CACHE_LIMIT MB (default 8192; 0: no limit),
+// checked at most once a day: past it, the folders of the programs launched longest ago are emptied, off this thread,
+// but never one a running process holds (its lock), nor this process's own. a launch is recorded as its lock's time.
+//
+// the tree is that of the DXGI that names the folder. with DXMT's it is "dxmt", and "mullion" has what older builds
+// left. a program can also run Direct3D 11 alone, which loads none of Mullion: every process of DXMT's DXGI holds
+// "dxmt.lock", so that one, not Mullion's, tells there whether a folder is in use. a folder without it is left alone
+//
+// a program that starts tries for the lock for a second, so what goes is only moved aside under it, and deleted after
+static NSArray<NSString *> *
+cache_trees(NSString *tree) {
+  if ([tree.lastPathComponent isEqualToString:@"mullion"])
+    return @[ tree ];
+  if ([tree.lastPathComponent isEqualToString:@"dxmt"])
+    return @[ tree, [[tree stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"mullion"] ];
+  return @[]; // not the folders a DXGI names
+}
+
+static NSString *
+folder_lock(NSString *folder, NSString *tree) {
+  bool dxmt = [tree.lastPathComponent isEqualToString:@"dxmt"];
+  return [folder stringByAppendingPathComponent:dxmt ? @"dxmt.lock" : @"mullion.lock"];
+}
+
+static NSString *
+moved_aside(NSString *folder) {
+  return [[folder stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"removed"];
+}
+
 static void
 limit_cache_folders(NSString *cache) {
   const char *given = getenv("MULLION_METAL_CACHE_LIMIT");
   uint64_t limit = (given && *given ? strtoull(given, NULL, 10) : 8192) << 20;
-  NSString *lock_path = [cache stringByAppendingPathComponent:@"mullion.lock"];
-  utimes(lock_path.fileSystemRepresentation, NULL);
+  utimes([cache stringByAppendingPathComponent:@"mullion.lock"].fileSystemRepresentation, NULL);
   if (!limit)
     return;
   NSString *programs = [[cache stringByDeletingLastPathComponent] stringByDeletingLastPathComponent];
   NSString *metal = cache.lastPathComponent;
-  if (![programs.lastPathComponent isEqualToString:@"mullion"])
-    return; // not the folders dxgi names
+  NSArray<NSString *> *trees = cache_trees(programs);
+  if (!trees.count)
+    return;
   // sizing every program's folder walks thousands of files, CPU time a game or a test pays at its start: once a day
   NSString *stamp = [programs stringByAppendingPathComponent:@".limited"];
   struct stat st;
@@ -675,44 +702,50 @@ limit_cache_folders(NSString *cache) {
     return;
   close(open(stamp.fileSystemRepresentation, O_WRONLY | O_CREAT | O_CLOEXEC, 0666));
   utimes(stamp.fileSystemRepresentation, NULL);
-  [cache retain];
-  [programs retain];
-  [metal retain];
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_BACKGROUND, 0), ^{
     @autoreleasepool {
-      NSMutableArray<NSArray *> *folders = [NSMutableArray array]; // [path, last launch, bytes]
+      NSMutableArray<NSArray *> *folders = [NSMutableArray array]; // [path, last launch, bytes, lock]
       uint64_t total = 0;
-      for (NSString *name in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:programs error:nil]) {
-        NSString *folder = [[programs stringByAppendingPathComponent:name] stringByAppendingPathComponent:metal];
-        BOOL directory = NO;
-        if (![[NSFileManager defaultManager] fileExistsAtPath:folder isDirectory:&directory] || !directory)
-          continue;
-        uint64_t bytes = folder_bytes(folder);
-        total += bytes;
-        if ([folder isEqualToString:cache])
-          continue;
-        struct stat st;
-        NSString *lock = [folder stringByAppendingPathComponent:@"mullion.lock"];
-        double launched = !stat(lock.fileSystemRepresentation, &st) ? st.st_mtimespec.tv_sec
-                          : !stat(folder.fileSystemRepresentation, &st) ? st.st_mtimespec.tv_sec : 0;
-        [folders addObject:@[ folder, @(launched), @(bytes) ]];
-      }
+      for (NSString *tree in trees)
+        for (NSString *name in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:tree error:nil]) {
+          NSString *folder = [[tree stringByAppendingPathComponent:name] stringByAppendingPathComponent:metal];
+          NSString *ran = [folder stringByAppendingPathComponent:@"mullion.lock"], *lock = folder_lock(folder, tree);
+          BOOL directory = NO;
+          if (![[NSFileManager defaultManager] fileExistsAtPath:folder isDirectory:&directory] || !directory ||
+              (![ran isEqualToString:lock] && ![[NSFileManager defaultManager] fileExistsAtPath:ran]))
+            continue;
+          // of a process that ended before it had deleted them
+          [[NSFileManager defaultManager] removeItemAtPath:moved_aside(folder) error:nil];
+          uint64_t bytes = folder_bytes(folder);
+          total += bytes;
+          if ([folder isEqualToString:cache])
+            continue;
+          struct stat st;
+          double launched = !stat(lock.fileSystemRepresentation, &st) ? st.st_mtimespec.tv_sec
+                            : !stat(folder.fileSystemRepresentation, &st) ? st.st_mtimespec.tv_sec : 0;
+          [folders addObject:@[ folder, @(launched), @(bytes), lock ]];
+        }
       [folders sortUsingComparator:^NSComparisonResult(NSArray *a, NSArray *b) {
         return [a[1] compare:b[1]];
       }];
       for (NSArray *entry in folders) {
         if (total <= limit)
           break;
-        NSString *folder = entry[0];
-        int lock = open([folder stringByAppendingPathComponent:@"mullion.lock"].fileSystemRepresentation,
-                        O_RDWR | O_CREAT | O_CLOEXEC, 0666);
+        NSString *folder = entry[0], *path = entry[3];
+        // only an old Mullion's folder can be without its own lock; one without DXMT's may be in use by a DXMT without it
+        int create = [path.lastPathComponent isEqualToString:@"mullion.lock"] ? O_CREAT : 0;
+        int lock = open(path.fileSystemRepresentation, O_RDWR | create | O_CLOEXEC, 0666);
         if (lock < 0)
           continue;
-        // a program that starts meanwhile waits for its folder to be emptied (remove_archive_folders), and keeps it
         if (!flock(lock, LOCK_EX | LOCK_NB)) {
+          NSString *removed = moved_aside(folder);
+          mkdir(removed.fileSystemRepresentation, 0777);
           for (NSString *name in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:folder error:nil])
-            if (![name isEqualToString:@"mullion.lock"])
-              [[NSFileManager defaultManager] removeItemAtPath:[folder stringByAppendingPathComponent:name] error:nil];
+            if (![@[ @"mullion.lock", @"dxmt.lock" ] containsObject:name])
+              rename([folder stringByAppendingPathComponent:name].fileSystemRepresentation,
+                     [removed stringByAppendingPathComponent:name].fileSystemRepresentation);
+          flock(lock, LOCK_UN);
+          [[NSFileManager defaultManager] removeItemAtPath:removed error:nil];
           NSLog(@"[mullion] the Metal caches past %llu MB: emptied %@ (%llu MB)", limit >> 20, folder,
                 [entry[2] unsignedLongLongValue] >> 20);
           total -= [entry[2] unsignedLongLongValue];
@@ -720,10 +753,27 @@ limit_cache_folders(NSString *cache) {
         close(lock);
       }
     }
-    [cache release];
-    [programs release];
-    [metal release];
   });
+}
+
+// once a process: it keeps the lock for as long as it lives, so a second time would find its own folder in use
+static void
+clean_cache_folder(NSString *cache) {
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    remove_archive_folders(cache);
+    limit_cache_folders(cache);
+  });
+}
+
+void
+clean_metal_shader_cache(void) {
+  @autoreleasepool {
+    NSString *cache = MTLGetShaderCachePath();
+    NSString *tree = [[cache stringByDeletingLastPathComponent] stringByDeletingLastPathComponent];
+    if ([[tree stringByDeletingLastPathComponent].lastPathComponent isEqualToString:@"app.mach9"])
+      clean_cache_folder(cache);
+  }
 }
 
 int
@@ -733,10 +783,8 @@ _WMTSetMetalShaderCachePath(void *obj) {
   NSString *resolved_path = resolve_cache_dir(path, false);
   MTLSetShaderCachePath(resolved_path);
   params->ret_success = [MTLGetShaderCachePath() isEqualToString:resolved_path];
-  if (params->ret_success) {
-    remove_archive_folders(resolved_path);
-    limit_cache_folders(resolved_path);
-  }
+  if (params->ret_success)
+    clean_cache_folder(resolved_path);
   [path release];
   return 0;
 };
@@ -749,5 +797,8 @@ WMTSetMetalShaderCachePath(void *obj) {
   params->ret_success = 0;
   return 0;
 }
+
+void
+clean_metal_shader_cache(void) {}
 
 #endif
