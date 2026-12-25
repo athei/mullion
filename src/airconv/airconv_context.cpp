@@ -54,7 +54,7 @@
 
 // dxbc_converter.hpp
 namespace mullion::dxbc {
-void FinishLaneWrites(llvm::Module &module, llvm::Value *live);
+void FinishLaneWrites(llvm::Module &module, llvm::Value *live, bool samples);
 }
 
 using namespace llvm;
@@ -331,7 +331,7 @@ ContractOutsidePosition(llvm::Module &M) {
 bool
 runOptimizationPasses(llvm::Module &M, llvm::raw_ostream &Error) {
   // a pixel shader that was not shaded coarsely keeps every lane's writes
-  mullion::dxbc::FinishLaneWrites(M, nullptr);
+  mullion::dxbc::FinishLaneWrites(M, nullptr, false);
   // Metal says of ill-formed IR only "Failed to materializeAll"
   if (verifyModule(M, &Error))
     return false;

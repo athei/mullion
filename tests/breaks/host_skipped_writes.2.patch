@@ -1,0 +1,12 @@
+# a 64-bit compare-exchange of a second sample's run returns 0, and a loop around it does not end
+--- a/src/airconv/dxil_converter.cpp
++++ b/src/airconv/dxil_converter.cpp
+@@ -4504,7 +4504,7 @@
+           auto left_out = ctx.module.getOrInsertFunction(kLeftOut, FunctionType::get(ir.getInt1Ty(), false));
+           auto multisampled = ir.CreateICmpUGT(air.CreateGetNumSamples(), ir.getInt32(1));
+           auto skips = ir.CreateAnd(ir.CreateCall(left_out), ir.CreateAnd(ir.CreateNot(is_helper()), multisampled));
+-          ret = ir.CreateSelect(skips, operand(5), ret);
++          ret = ir.CreateSelect(skips, ir.getInt64(0), ret);
+         }
+         if (float_texel)
+           ret = ir.CreateBitCast(ir.CreateTrunc(ret, ir.getInt32Ty()), ty);
