@@ -111,6 +111,8 @@ A wait ends long before that, so fragment functions have the fence. Not covered 
 - a texture the shader only reads through the descriptor of the loop, which has no `texture.fence()`: a store through
   another descriptor stays unseen
 - a read in a function that is called in the loop and not inlined
+- a fragment function that runs once for each sample, if the texel is the same for all samples: Metal's compiler moves
+  the fence out of the loop with the read. At 4 samples no wait saw the store in 4096 turns, in all loops tried but one
 
 The test is [`d3d12_coherent_waits`](../tests/d3d12/d3d12_coherent_waits.cpp).
 
@@ -132,6 +134,12 @@ These stay wrong with it:
   end at 2 samples, with the flag already set and a word for each pixel: the run read the flag and kept the lock. The next
   atomic on that lock waited until it gave up, which removes the device. At 4 samples one 64-bit compare-exchange on a
   buffer hung an M5 Max.
+- A 64-bit atomic on a typed buffer or a texture reads the texel under its lock, and at more than one sample Metal does
+  not read it again there: 256 adds of 1 to a texel left it at 1, at 4 samples. In a shader that runs once for each
+  sample adds are lost too. Raw and structured buffers count right.
+- After a discard a 64-bit compare-exchange does nothing, and what it returns is undefined. A loop that loads the word
+  and repeats the exchange until it returns what was loaded may not end in such a run: on an M5 Max none did, with a
+  word of 5.
 - With `[earlydepthstencil]`, a pixel whose first covered sample fails the tests writes nothing. Metal has no run for that
   sample, but the coverage it gives the others still has it.
 
