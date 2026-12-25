@@ -1,6 +1,5 @@
 # the resolvers of a pass that goes on in another's encoder do not run
 # family native
-# family 7-metal3
 --- a/src/d3d12/d3d12_command_queue.cpp
 +++ b/src/d3d12/d3d12_command_queue.cpp
 @@ -2046,8 +2046,6 @@
