@@ -41,5 +41,6 @@ int main() {
       ++failed;
     }
   }
+  std::printf("%s: %d wrong results\n", failed ? "failed" : "passed", failed);
   return failed != 0;
 }
