@@ -1,0 +1,13 @@
+# the folders of programs that never ran Mullion count and go
+--- a/src/winemetal/unix/cache.c
++++ b/src/winemetal/unix/cache.c
+@@ -710,8 +710,7 @@
+           NSString *folder = [[tree stringByAppendingPathComponent:name] stringByAppendingPathComponent:metal];
+           NSString *ran = [folder stringByAppendingPathComponent:@"mullion.lock"], *lock = folder_lock(folder, tree);
+           BOOL directory = NO;
+-          if (![[NSFileManager defaultManager] fileExistsAtPath:folder isDirectory:&directory] || !directory ||
+-              (![ran isEqualToString:lock] && ![[NSFileManager defaultManager] fileExistsAtPath:ran]))
++          if (![[NSFileManager defaultManager] fileExistsAtPath:folder isDirectory:&directory] || !directory)
+             continue;
+           // of a process that ended before it had deleted them
+           [[NSFileManager defaultManager] removeItemAtPath:moved_aside(folder) error:nil];

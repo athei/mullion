@@ -317,6 +317,7 @@ void cache_index_archive(const struct unixcall_generic_index_archive *params);
 static void metal4_render_pass(const struct unixcall_generic_metal4_render_pass *params);
 
 static void metal4_age_pools(id queue, bool drain);
+void clean_metal_shader_cache(void);
 
 #define WMT_UNPACK_GET(name, type, block, parameters, inputs, unix)                                                    \
   static NTSTATUS _##name(void *obj) {                                                                                 \

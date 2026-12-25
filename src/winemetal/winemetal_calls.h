@@ -320,6 +320,7 @@
       (buffer, {render}, {samples}, {commands}, update), metal4_render_pass(params))                   \
   D(MTL4CommandQueue_agePools, obj_uint64_noret, (obj_handle_t queue, bool drain), (queue, drain),                    \
       metal4_age_pools((id)params->handle, params->arg))                                                    \
+  D(WMTCleanMetalShaderCache, obj_noret, (void), (.handle = NULL_OBJECT_HANDLE), clean_metal_shader_cache())           \
   G(WMTDiagNow, uint64_t, uint64_ret, (void), (), clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW))                          \
   X(CacheWriter_finish)
 

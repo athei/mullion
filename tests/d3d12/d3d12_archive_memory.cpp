@@ -173,8 +173,10 @@ main(int argc, char **argv) {
   GetTempPathA(sizeof(temporary), temporary);
   if (!temporary_directory(temporary, "am", directory))
     return printf("failed: no temporary directory\n"), 1;
-  // the processes take their own folder as Metal's cache folder, where a program's own is taken as its libraries load
+  // the processes take their own folder as Metal's cache folder, where a program's own is taken as its libraries load:
+  // Mullion's DXGI and DXMT's each have a variable to leave that to the process
   SetEnvironmentVariableA("MULLION_USE_DEFAULT_METAL_CACHE", "1");
+  SetEnvironmentVariableA("DXMT_USE_DEFAULT_METAL_CACHE", "1");
   auto run = [&](const char *arm) {
     std::string command =
         std::string("\"") + exe + "\" " + (argc > 1 ? argv[1] : "dxil") + " child " + arm + " \"" + directory + "\"";
