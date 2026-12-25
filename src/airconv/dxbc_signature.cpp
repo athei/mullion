@@ -454,13 +454,18 @@ void handle_signature_ps(
     auto siv = Inst.m_InputPSDeclSIV.Name;
     auto interpolation =
       to_air_interpolation(Inst.m_InputPSDeclSIV.InterpolationMode);
-    uint32_t assigned_index, sample_index_at = ~0u;
+    uint32_t assigned_index, sample_index_at = ~0u, centroid_coverage_at = ~0u;
     sm50_shader->ps_fine_shading |=
         interpolation == Interpolation::sample_perspective || interpolation == Interpolation::sample_no_perspective;
     switch (siv) {
     case D3D10_SB_NAME_POSITION:
       if (interpolation == Interpolation::sample_no_perspective) {
         sample_index_at = func_signature.DefineInput(InputSampleIndex{});
+        interpolation = Interpolation::center_no_perspective;
+      } else if (interpolation == Interpolation::centroid_perspective ||
+                 interpolation == Interpolation::centroid_no_perspective) {
+        // Metal gives the position at the pixel's center whatever it is declared with
+        centroid_coverage_at = func_signature.DefineInput(InputInputCoverage{});
         interpolation = Interpolation::center_no_perspective;
       }
       // assert(
@@ -496,7 +501,7 @@ void handle_signature_ps(
     }
     signature_handlers.push_back([=](SignatureContext &ctx) {
       ctx.prologue.push_back(init_input_reg(
-        assigned_index, reg, mask, siv == D3D10_SB_NAME_POSITION, sample_index_at
+        assigned_index, reg, mask, siv == D3D10_SB_NAME_POSITION, sample_index_at, centroid_coverage_at
       ));
     });
     max_input_register = std::max(reg + 1, max_input_register);

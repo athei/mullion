@@ -3,6 +3,8 @@
 // 16.3.2: "The InputCoverage bitfield is not affected by depth/stencil tests, but it is ANDed with the SampleMask
 // Rasterizer state." source: D3D11_3_FunctionalSpec.htm; DXIL.rst operations 75,76,77,90,91.
 // 3.5.5: "Else the attribute is evaluated at the first covered sample, in increasing order of sample index".
+// the SampleMask counts for a pixel covered whole too, whose centroid is then the mask's first sample: observed on
+// Windows 26100.34034 with WARP 26100.33648, D3D11 and D3D12, for SV_Position and other inputs.
 // 3.5.6.4: "The SampleMask Rasterizer State does not affect rasterization behavior at all here."
 // 3.5.6.2: "Shader invocation happens for a candidate pixel if any of the output sample locations is in the SampleMask".
 // 15.16.1: "Rasterization rules must remain stable for vertex positions up to and including" 3.4e34 pixels.
@@ -10,6 +12,7 @@
 // positions below are transcribed from the specification's ordered pattern diagrams, not from the implementation.
 #pragma once
 #include "raster.hpp"
+#include <bit>
 #include <numeric>
 #include <random>
 #include <set>
@@ -46,7 +49,10 @@ enum Pass {
   Wireframe,
   // a forced sample count with a target bound and the shader writing only memory: invoked where the sample mask has
   // one of the target's samples (3.5.6.2)
-  ForcedMemory
+  ForcedMemory,
+  PositionCentroid,
+  // the forced samples', whatever the sample mask, which is the target's (3.5.6.2)
+  ForcedPositionCentroid
 };
 inline std::vector<std::array<int, 2>> pattern(unsigned count) {
   switch (count) {
@@ -100,6 +106,7 @@ float4 ps_centroid(float4 p : SV_Position, INTERPOLATION centroid float2 uv : TE
   return float4(uv,p.xy);
 }
 float4 ps_depth(sample float4 p : SV_Position) : SV_Target { return float4(p.zw,p.xy); }
+float4 ps_position_centroid(noperspective centroid float4 p : SV_Position) : SV_Target { return float4(p.zw,p.xy); }
 float4 ps_query(float4 p : SV_Position) : SV_Target {
   uint n = uint(p.x) + uint(p.y) * WIDTH;
   int index = n < COUNT ? int(n) : n == COUNT ? COUNT : n == COUNT+1 ? -1 : COUNT+1;
@@ -266,6 +273,28 @@ inline std::vector<Job> jobs(unsigned count, bool centered = false) {
   out.push_back({0, ~0u, Unbound});
   return out;
 }
+// SV_Position at the centroid under sample masks, also where w differs between the corners, and of every shape
+inline std::vector<Job> position_centroid_jobs(unsigned count, bool forced = false) {
+  std::vector<Job> out;
+  auto geometry = cases();
+  const size_t unequal_w = 1 + sample_grid;
+  for (size_t i : {size_t(0), size_t(1), unequal_w}) {
+    if (forced) {
+      out.push_back({i, ~0u, ForcedPositionCentroid});
+      out.push_back({i, 1, ForcedPositionCentroid});
+      continue;
+    }
+    out.push_back({i, 0xc, PositionCentroid});
+    for (unsigned sid = 0; sid < count; sid++) {
+      out.push_back({i, 1u << sid, PositionCentroid});
+      out.push_back({i, ~(1u << sid), PositionCentroid});
+    }
+  }
+  for (size_t i = 0; !forced && i < geometry.size(); i++)
+    if (geometry[i].shape != Line && !far_cornered(geometry[i]) && !wire_only(geometry[i]))
+      out.push_back({i, ~0u, PositionCentroid});
+  return out;
+}
 inline std::vector<Job> forced_jobs(unsigned storage = 1) {
   std::vector<Job> out;
   auto geometry = cases();
@@ -362,8 +391,12 @@ inline void compare(const Color *got, const Case &c, unsigned count, unsigned ma
     for (unsigned n : {1u, 2u, 4u, 8u, 16u})
       for (auto p : pattern(n))
         inside.push_back(expected(c, double(p[0]) / sample_grid, double(p[1]) / sample_grid));
+  std::vector<Color> centers;
+  const bool position_centroid = pass == PositionCentroid || pass == ForcedPositionCentroid;
+  if (position_centroid)
+    centers = expected(c);
   const bool interior = pass == UavInterior;
-  const bool single = pass == Forced || pass == Uav || interior || pass == ForcedMemory;
+  const bool single = pass == Forced || pass == Uav || interior || pass == ForcedMemory || pass == ForcedPositionCentroid;
   unsigned wrong = 0;
   for (unsigned y = 0; y < height; y++)
     for (unsigned x = 0; x < width; x++) {
@@ -373,19 +406,26 @@ inline void compare(const Color *got, const Case &c, unsigned count, unsigned ma
           bits |= 1u << sid;
       if (pass != ForcedMsaa && !single)
         bits &= mask;
+      const bool whole = bits == (1u << count) - 1;
       if (interior && !std::all_of(inside.begin(), inside.end(), [&](auto &v) { return v[pixel][0] != 0; }))
         continue;
       unsigned storage = single ? 1 : count;
       for (unsigned sid = 0; sid < storage; sid++) {
         Color want{};
         bool written = pass == Uav || pass == UavInterior          ? bits != 0
-                       : pass == Forced || pass == ForcedMemory    ? bits && (mask & 1)
+                       : pass == Forced || pass == ForcedMemory ||
+                               pass == ForcedPositionCentroid      ? bits && (mask & 1)
                        : pass == ForcedMsaa ? bits && (mask >> sid & 1)
                                             : bits >> sid & 1;
         if (pass == Export || pass == LegacyExport)
           written &= (export_mask(pixel, count) >> sid & 1) != 0;
         if (written) {
-          if (pass == ForcedMsaa || single)
+          if (position_centroid) {
+            const unsigned first = std::countr_zero(bits);
+            const auto &at = whole ? centers[pixel] : coverage[first][pixel];
+            const auto offset = whole ? std::array<int, 2>{} : positions[first];
+            want = {at[1], at[2], x + 0.5f + float(offset[0]) / sample_grid, y + 0.5f + float(offset[1]) / sample_grid};
+          } else if (pass == ForcedMsaa || single)
             want = {float(bits), x + 0.5f, y + 0.5f, 1};
           else if (pass == Shading || pass == IndexOnly || pass == ModifierOnly || pass == LegacyShading ||
                    pass == LegacyIndex || pass == LegacyModifier)
@@ -404,7 +444,7 @@ inline void compare(const Color *got, const Case &c, unsigned count, unsigned ma
             unsigned selected = sid;
             bool center = false;
             if (pass == Centroid || pass == PerspectiveCentroid) {
-              center = bits == (1u << count) - 1;
+              center = whole;
               if (!center) {
                 selected = 0;
                 while (!(bits >> selected & 1))

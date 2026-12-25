@@ -341,7 +341,7 @@ void store_at_vec4_array_masked(
 
 IREffect init_input_reg(
   uint32_t with_fnarg_at, uint32_t to_reg, uint32_t mask,
-  bool fix_w_component = false, uint32_t sample_index_at = ~0u
+  bool fix_w_component = false, uint32_t sample_index_at = ~0u, uint32_t centroid_coverage_at = ~0u
 );
 
 IREffect init_input_reg_with_interpolation(
