@@ -688,6 +688,24 @@ AIRBuilder::CreateWrite(
   return Write;
 }
 
+void
+AIRBuilder::CreateAtomicStore(const Texture &Texture, Value *Handle, Value *Pos, Value *ArrayIndex, Value *ValVec4) {
+  if (DiscardWrites)
+    return;
+  auto &TexInfo = TextureInfo[Texture.kind];
+  SmallVector<Value *> Ops{Handle, ValVec4, Pos};
+  if (TexInfo.is_array)
+    Ops.push_back(ArrayIndex ? ArrayIndex : getInt(0));
+  PushTexelOffset(Texture, Ops);
+  Ops.push_back(getInt(0)); // memory order relaxed
+  Ops.push_back(getInt(Texture::acesss_readwrite));
+  AirCall(
+      std::string("air.atomic_store_explicit_") + TexInfo.air_symbol_suffix +
+          getTypeOverloadSuffix(getTexelType(Texture), getTexelSign(Texture)),
+      getVoidTy(), Ops, AirAttributes({{1, Attribute::Captures}}), {getTextureHandleType(Texture)}
+  );
+}
+
 std::pair<Value *, Value *>
 AIRBuilder::CreateGather(
     const Texture &Texture, Value *Handle, Value *Sampler, Value *Coord, Value *ArrayIndex, Value *Offset,

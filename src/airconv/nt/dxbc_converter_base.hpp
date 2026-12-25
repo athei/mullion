@@ -673,6 +673,9 @@ public:
   void WriteTexel(
       const TextureResourceHandle &Tex, llvm::Value *Address, llvm::Value *ArrayIndex, llvm::Value *Value
   );
+  void WriteTextureTexel(
+      const TextureResourceHandle &Tex, llvm::Value *Address, llvm::Value *ArrayIndex, llvm::Value *Value
+  );
   llvm::Value *ReadSparseTexelBuffer(const TextureResourceHandle &Tex, llvm::Value *Address);
   void WriteSparseTexelBuffer(const TextureResourceHandle &Tex, llvm::Value *Address, llvm::Value *Value);
   // a raw or structured view's descriptor in a typed slot (DecodeTextureBufferRaw), read and written as texels of its

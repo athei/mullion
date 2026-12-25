@@ -196,7 +196,8 @@ read_control_flow(
     bool stores = Inst.OpCode() == D3D11_SB_OPCODE_STORE_UAV_TYPED || Inst.OpCode() == D3D11_SB_OPCODE_STORE_RAW ||
                   Inst.OpCode() == D3D11_SB_OPCODE_STORE_STRUCTURED;
     for (unsigned i = 0; i < Inst.m_NumOperands && !bb_continue_target.empty() && !stores; i++)
-      if (Inst.m_Operands[i].m_Type == D3D11_SB_OPERAND_TYPE_UNORDERED_ACCESS_VIEW)
+      if (Inst.m_Operands[i].m_Type == D3D11_SB_OPERAND_TYPE_UNORDERED_ACCESS_VIEW) {
+        shader_info.loop_reads_uav = true;
         if (auto uav = shader_info.uavMap.find(Inst.m_Operands[i].m_Index[0].m_RegIndex);
             uav != shader_info.uavMap.end())
           if (uav->second.global_coherent) {
@@ -204,6 +205,10 @@ read_control_flow(
             for (auto &loop : loops)
               loop.reads_coherent = true;
           }
+      }
+    // what a function that is called does is not looked at
+    shader_info.loop_reads_uav |= !bb_continue_target.empty() && (Inst.OpCode() == D3D10_SB_OPCODE_CALL ||
+                                                                  Inst.OpCode() == D3D10_SB_OPCODE_CALLC);
 
     if (Inst.OpCode() == D3D11_SB_OPCODE_SYNC && Inst.m_SyncFlags.bThreadsInGroup)
       for (auto &loop : loops)

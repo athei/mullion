@@ -146,6 +146,27 @@ These stay wrong with it:
 
 The test of the 64-bit ones is [`host_skipped_writes`](../tests/host/skipped_writes.cpp).
 
+Metal drops every `texture.write()` of a fragment function with `[[early_fragment_tests]]` at more than one sample, to
+textures and texture buffers alike. In plain Metal a triangle of 1714 pixels stored 1714 texels at 1 sample and none at
+2, 4 and 8, on an M5 Max, macOS 27.3. Its stores to device memory and its texture atomics are there, and only where the
+tests passed. For a pixel shader with `[earlydepthstencil]` that stores texels, at more than one sample
+
+- the attribute is left out if the pipeline tests neither depth nor stencil and nothing can take a sample away after the
+  tests, which an occlusion query would then miss: a discard, `SV_Coverage`, alpha to coverage, a sample mask, a clip or
+  cull distance
+- otherwise a store is `atomic_store()` in an `R32_UINT` or `R32_SINT` view, if the texture is made for atomics
+  (`SM50_UAV_ATOMIC_STORE`). Like `write()`, it changes nothing outside of the texture
+
+Still lost are such a shader's stores to texels of other formats, which Metal has no atomic store for. In `R32G32_UINT`
+it has a 64-bit `atomic_min()` and `atomic_max()` alone. A store of 0 with one and of the value with the other is not one
+write: another thread can see the 0 in between.
+
+A shader with a loop that reads or changes an unordered access view keeps the attribute and loses its stores as before:
+the loop may wait for the shader's own store, and one that ends because the store is lost could then run for ever.
+
+The tests are [`d3d12_early_stores`](../tests/d3d12/d3d12_early_stores.cpp) and, for the loops,
+[`host_coherent_waits`](../tests/host/coherent_waits.cpp).
+
 Not worked around: the same 16-bit view of a sign-extended bool also reaches `min` and `max` of two such values and a
 third (`min(min(v1, v2), a)` is `0xffff`). Doing so would cost every integer `min` and `max` an operation, and the
 values only come from comparisons a shader stores as integers; `tests/fuzz.py` still finds it in about one program in

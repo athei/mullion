@@ -1,0 +1,12 @@
+# a pipeline with nothing to test keeps the early tests of a pixel shader that stores texels
+--- a/src/d3d12/d3d12_pipeline_graphics.cpp
++++ b/src/d3d12/d3d12_pipeline_graphics.cpp
+@@ -2126,7 +2126,7 @@
+                            pDesc->BlendState.AlphaToCoverageEnable || (sample_mask & samples_mask) != samples_mask ||
+                            clips || culls || conservative || forced;
+       data_ps.early_stores = ref_ps.PixelShader.EarlyStores && samples > 1 && (tests || takes_samples);
+-      data_ps.late_tests = ref_ps.PixelShader.EarlyStores && samples > 1 && !data_ps.early_stores;
++      data_ps.late_tests = false;
+       data_ps.conservative = conservative;
+       data_ps.conservative_hull = conservative_hull;
+       data_ps.forced_samples = forced ? pDesc->RasterizerState.ForcedSampleCount : 0;
