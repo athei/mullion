@@ -1,0 +1,12 @@
+# SV_Position at the centroid stays at the pixel's center, where Metal gives it.
+--- a/src/airconv/dxbc_converter_basicblock.cpp
++++ b/src/airconv/dxbc_converter_basicblock.cpp
+@@ -135,7 +135,7 @@
+       return;
+     }
+     // a coarse pixel's position is at its center (VariableRateShading.md), and so is one's its pipeline shades at 1x1
+-    const bool centroid = ~centroid_coverage_at && !ctx.resource.shading_rate;
++    const bool centroid = false;
+     if (~sample_index_at || centroid) {
+       // Metal's position is the pixel center. x, y, z and 1/w are all affine in screen space, so one step along
+       // each derivative moves the whole position to the sample

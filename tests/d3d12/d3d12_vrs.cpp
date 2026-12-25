@@ -5,7 +5,9 @@
 // pixels, an output coverage's bits to each pixel's samples, and a discard drops the coarse pixel. the rate is
 // RSSetShadingRate's combined with the primitive's (SV_ShadingRate, from the vertex shader) and then the shading rate
 // image's (a D3D12_SHADING_RATE for each 16x16 tile; 1x1 beyond it), by passthrough, override, min, max or sum. a
-// shader that outputs depth shades every pixel at any rate.
+// shader that outputs depth shades every pixel at any rate. "SV_Position is always interpolated at center of the coarse
+// pixel region" (DirectX-Specs, VariableRateShading.md): at the centroid too, as on Windows (WARP 26100.33648). under a
+// sample mask that leaves out samples WARP takes that centroid elsewhere, which is not checked.
 #include "d3d12_test.hpp"
 #include <cmath>
 #include <functional>
@@ -72,6 +74,13 @@ struct MaskOut {
 };
 MaskOut ps_mask(V v) {
   MaskOut o = {float4(v.position.xy, v.a, v.n), uint2(0, 0), 1};
+  return o;
+}
+// its position at the centroid. a center is on half pixels, a 4x pattern's samples are not: one of those counts at
+// (0, 0), which no coarse pixel has as its center
+Out ps_centroid(noperspective centroid float4 position : SV_Position) {
+  count(any(frac(position.xy * 2) != 0) ? 0 : position);
+  Out o = {position, uint2(0, 0)};
   return o;
 }
 )hlsl";
@@ -141,14 +150,15 @@ main(int argc, char **argv) {
 
   const UINT size = 32, tile = 16;
   auto vs = compiler.compile(hlsl, "vs", "vs"), ps = compiler.compile(hlsl, "ps", "ps"),
-       ps_depth = compiler.compile(hlsl, "ps_depth", "ps"), ps_mask = compiler.compile(hlsl, "ps_mask", "ps");
+       ps_depth = compiler.compile(hlsl, "ps_depth", "ps"), ps_mask = compiler.compile(hlsl, "ps_mask", "ps"),
+       ps_centroid = compiler.compile(hlsl, "ps_centroid", "ps");
   std::string vs_rate, gs_rate, ps_rate;
   if (dxil) {
     vs_rate = compiler.compile(hlsl_rate, "vs_rate", "vs_6_4");
     gs_rate = compiler.compile(hlsl_rate, "gs_rate", "gs_6_4");
     ps_rate = compiler.compile(hlsl_rate, "ps_rate", "ps_6_4");
   }
-  if (vs.empty() || ps.empty() || ps_depth.empty() || ps_mask.empty() ||
+  if (vs.empty() || ps.empty() || ps_depth.empty() || ps_mask.empty() || ps_centroid.empty() ||
       (dxil && (vs_rate.empty() || gs_rate.empty() || ps_rate.empty()))) {
     printf("failed: HLSL did not compile\n");
     return 1;
@@ -182,10 +192,10 @@ main(int argc, char **argv) {
     return pso;
   };
   auto shaded = pipeline(vs, ps), depth = pipeline(vs, ps_depth), masked = pipeline(vs, ps_mask),
-       shaded4 = pipeline(vs, ps, 4);
+       shaded4 = pipeline(vs, ps, 4), centroid4 = pipeline(vs, ps_centroid, 4);
   ComPtr<ID3D12PipelineState> primitive_rate = dxil ? pipeline(vs_rate, ps_rate) : nullptr,
                               geometry_rate = dxil ? pipeline(vs_rate, ps_rate, 1, gs_rate) : nullptr;
-  if (!shaded || !depth || !masked || !shaded4 || (dxil && (!primitive_rate || !geometry_rate)))
+  if (!shaded || !depth || !masked || !shaded4 || !centroid4 || (dxil && (!primitive_rate || !geometry_rate)))
     return 1;
 
   D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_DEFAULT};
@@ -535,6 +545,21 @@ main(int argc, char **argv) {
         uint32_t want = (1u << (4 * c.width * c.height)) - 1;
         if (covered[y * size + x] != want || ran[y * size + x] < 1)
           report(names[i], x, y, "SV_Coverage there", covered[y * size + x], want);
+      }
+  }
+
+  // a coarse pixel the edge crosses runs at its center too, not at a covered sample
+  for (UINT i = 1; i < 4; i++) {
+    failures_before = failures;
+    step("%s at 4x over the edge, SV_Position at the centroid", names[i]);
+    CHECK(draw(centroid4.Get(), 3, rates[i], pass, pass, false, 4));
+    for (UINT y = 0; y < size; y++)
+      for (UINT x = 0; x < size; x++) {
+        auto c = coarse(x, y, rates[i]);
+        const bool center = x == UINT(c.cx) && y == UINT(c.cy),
+                   whole = c.cx + c.cy - (c.width + c.height) / 2.0f > 48.25f;
+        if (center ? whole && !ran[y * size + x] : ran[y * size + x] != 0)
+          report(names[i], x, y, "runs there", ran[y * size + x], center);
       }
   }
 
