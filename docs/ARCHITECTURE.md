@@ -198,8 +198,8 @@ other. DXMT has the same file, byte for byte, and a change to an interface in it
   `dxgi.dll`. DXMT has a private interface of that name too. The IDs differ, so DXMT's factory cannot take Mullion's
   for its own and pass by the contract.
 - Mullion's `d3d11.dll` does not have the contract's Direct3D 11 half: NGX and NVAPI get nothing from it.
-- Textures cannot be shared between DXMT's Direct3D 11 and this Direct3D 12, and there is no `D3D11On12CreateDevice`
-  for them. A shared fence that is set back to a lower value is not followed across the two.
+- Neither textures nor fences can be shared between DXMT's Direct3D 11 and this Direct3D 12, and there is no
+  `D3D11On12CreateDevice` for them.
 - `QueryVideoMemoryInfo` counts the memory of pooled textures as used, and the gamma ramp of an output does not reach a
   Direct3D 12 swap chain.
 - The bridge is `mullionmetal.dll`: a process has one module of a name, and DXMT's bridge is `winemetal.dll`. Its
