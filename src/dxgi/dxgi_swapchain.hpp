@@ -224,7 +224,8 @@ public:
     return E_NOINTERFACE;
   };
 
-  HRESULT STDMETHODCALLTYPE SetWindowReservation(IUnknown *reservation) final {
+  HRESULT STDMETHODCALLTYPE
+  SetWindowReservation(IMTLWindowReservation *reservation) final {
     if (!reservation || window_reservation_)
       return DXGI_ERROR_INVALID_CALL;
     window_reservation_ = reservation;
@@ -256,6 +257,8 @@ public:
       // Remove the registry entry while the object is still alive. A callback holding the registry lock
       // can acquire only a nonzero public count; deletion waits until that lock has been released.
       window_hook_ = nullptr;
+      if (window_reservation_)
+        window_reservation_->Released(this);
       this->ReleasePrivate();
     }
     return count;
@@ -998,7 +1001,7 @@ protected:
   bool handle_alt_tab_;
   ModeSetGuard modeset_guard_;
   mullion::mutex mutex_;
-  Com<IUnknown> window_reservation_;
+  Com<IMTLWindowReservation> window_reservation_;
   Com<IUnknown> window_hook_;
 };
 

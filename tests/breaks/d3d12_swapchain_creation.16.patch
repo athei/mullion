@@ -1,0 +1,12 @@
+# the wait for a window does not end at once where the application still has the swap chain
+--- a/src/dxgi/dxgi_flip_window.hpp
++++ b/src/dxgi/dxgi_flip_window.hpp
+@@ -62,7 +62,7 @@
+         return taken;
+       auto &reservation = *owner->second;
+       const auto now = std::chrono::steady_clock::now();
+-      if (!reservation.released_ || now - began >= kReleasedWait)
++      if (now - began >= kReleasedWait)
+         return nullptr;
+       if (!reservation.swapchain_ || !reservation.swapchain_->HoldsWork())
+         runs = now;

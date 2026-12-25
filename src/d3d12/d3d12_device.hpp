@@ -39,6 +39,7 @@
 #include "mullion_memory.hpp"
 #include "mullion_shader_cache.hpp"
 #include "mullion_texture.hpp"
+#include "com/com_object.hpp"
 #include "com/com_pointer.hpp"
 #include "log/log.hpp"
 #include "sha1/sha1_util.hpp"
@@ -184,8 +185,8 @@ public:
   // `previous` onto every slice of `backbuffer` first; `view` of it is shown, upscaled into `upscaled` by `scaler`
   // (MetalFX) where they are given
   virtual HRESULT Present(
-      IUnknown *swapchain, Presenter *presenter, ID3D12Resource *backbuffer, TextureViewKey view,
-      HANDLE hLantecyWaitable, double after, uint64_t id, uint64_t number, ID3D12Resource *previous = nullptr,
+      ComObjectWithInitialRef<IMTLDXGISwapChain> *swapchain, Presenter *presenter, ID3D12Resource *backbuffer,
+      TextureViewKey view, HANDLE hLantecyWaitable, double after, uint64_t id, uint64_t number, ID3D12Resource *previous = nullptr,
       std::vector<PresentCopy> copies = {}, SpatialScaler *scaler = nullptr, WMT::Texture upscaled = {},
       bool occluded = false
   ) = 0;

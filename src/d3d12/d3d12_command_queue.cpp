@@ -3138,18 +3138,10 @@ public:
     return mullion::CreateSwapChain(pFactory, device_, this, hWnd, pDesc, pFullscreenDesc, ppSwapChain);
   }
 
-  // the presents the queue holds back keep their swap chains: they are run first, unless the queue waits for a fence,
-  // which only the application ends
-  void STDMETHODCALLTYPE
-  ReleasedSwapChains() override {
-    std::unique_lock<mullion::mutex> lock(held_mutex_);
-    held_changed_.wait(lock, [&] { return held_.empty() || gate_->closed; });
-  }
-
   HRESULT
   Present(
-      IUnknown *swapchain, Presenter *presenter, ID3D12Resource *backbuffer, TextureViewKey view,
-      HANDLE hLantecyWaitable, double after, uint64_t id, uint64_t number, ID3D12Resource *previous,
+      ComObjectWithInitialRef<IMTLDXGISwapChain> *swapchain, Presenter *presenter, ID3D12Resource *backbuffer,
+      TextureViewKey view, HANDLE hLantecyWaitable, double after, uint64_t id, uint64_t number, ID3D12Resource *previous,
       std::vector<PresentCopy> copies, SpatialScaler *scaler, WMT::Texture upscaled, bool occluded
   ) override {
     if (device_->NamesPasses()) {
@@ -3158,10 +3150,11 @@ public:
     }
     auto state = presenter->synchronizeLayerProperties(number + 1);
     state.layer_props.display_sync_enabled = after > 0;
-    // a held present keeps its buffers through private references: the application holds no reference of its own to
-    // them, and ResizeBuffers refuses to retire buffers that have one
+    // a held present keeps its swap chain and buffers through private references: the application holds no reference
+    // of its own to them. a swap chain without one is released (FlipWindow), and ResizeBuffers refuses to retire
+    // buffers that have one
     if (Holding() &&
-        Hold([this, swapchain = Com(swapchain), presenter,
+        Hold([this, swapchain = Com<ComObjectWithInitialRef<IMTLDXGISwapChain>, false>(swapchain), presenter,
               backbuffer = Com<MTLD3D12Resource, false>(static_cast<MTLD3D12Resource *>(backbuffer)), view,
               hLantecyWaitable, after, id, number, state,
               previous = Com<MTLD3D12Resource, false>(static_cast<MTLD3D12Resource *>(previous)), copies,

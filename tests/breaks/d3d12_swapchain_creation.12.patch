@@ -1,0 +1,12 @@
+# a held present keeps its swap chain as the application does, so that it does not count as released
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -3154,7 +3154,7 @@
+     // of its own to them. a swap chain without one is released (FlipWindow), and ResizeBuffers refuses to retire
+     // buffers that have one
+     if (Holding() &&
+-        Hold([this, swapchain = Com<ComObjectWithInitialRef<IMTLDXGISwapChain>, false>(swapchain), presenter,
++        Hold([this, swapchain = Com(swapchain), presenter,
+               backbuffer = Com<MTLD3D12Resource, false>(static_cast<MTLD3D12Resource *>(backbuffer)), view,
+               hLantecyWaitable, after, id, number, state,
+               previous = Com<MTLD3D12Resource, false>(static_cast<MTLD3D12Resource *>(previous)), copies,

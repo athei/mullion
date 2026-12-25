@@ -305,7 +305,7 @@ public:
     try {
       Com<FlipWindow> window;
       if (hWnd && (desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL || desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD)) {
-        window = FlipWindow::Take(hWnd, swapchain_factory.ptr());
+        window = FlipWindow::Take(hWnd);
         // Windows' error, measured: the documentation has the rule and names no error for it
         if (!window)
           return E_ACCESSDENIED;

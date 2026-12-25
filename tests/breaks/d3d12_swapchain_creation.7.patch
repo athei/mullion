@@ -1,9 +1,9 @@
 # a second flip swap chain is made for a window that has one
 --- a/src/d3d12/d3d12_swapchain.cpp
 +++ b/src/d3d12/d3d12_swapchain.cpp
-@@ -472,8 +472,6 @@
-       return FAIL(E_FAIL);
-     window = FlipWindow::Take(hWnd, maker.ptr());
+@@ -478,8 +478,6 @@
+       return FAIL(DXGI_ERROR_INVALID_CALL);
+     window = FlipWindow::Take(hWnd);
      // Windows' error, measured: the documentation has the rule and names no error for it
 -    if (!window)
 -      return FAIL(E_ACCESSDENIED);

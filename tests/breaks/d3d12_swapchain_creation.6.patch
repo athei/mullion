@@ -1,7 +1,7 @@
 # a swap chain is made for a destroyed window
 --- a/src/d3d12/d3d12_swapchain.cpp
 +++ b/src/d3d12/d3d12_swapchain.cpp
-@@ -457,8 +457,6 @@
+@@ -466,8 +466,6 @@
    if (pDesc->SwapEffect != DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL && pDesc->SwapEffect != DXGI_SWAP_EFFECT_FLIP_DISCARD)
      return FAIL(DXGI_ERROR_INVALID_CALL);
    // a destroyed window is refused as a NULL one is, not given the windowed swap chain of an unavailable fullscreen

@@ -114,6 +114,19 @@ public:
       backbuffer_desc_.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
   }
 
+  ~MTLD3D12SwapChain() {
+    // the queues HoldsWork asks go before the reservation
+    if (window_reservation_)
+      window_reservation_->Released(nullptr);
+  }
+
+  BOOL STDMETHODCALLTYPE
+  HoldsWork() final {
+    return queue_->HoldsWork() || (presentation_queue_ && presentation_queue_->HoldsWork()) ||
+           (!present_queues_.empty() &&
+            static_cast<MTLD3D12CommandQueue *>(present_queues_[current_buffer_].queue.ptr())->HoldsWork());
+  }
+
   void
   LayerChanged() final {
     // TODO(d3d12): flush command queue
@@ -346,17 +359,13 @@ public:
       // the counts of frames that went ahead without one: taken back as their frames give them
       while (latency_owed_ && WaitForSingleObject(present_semaphore_, 0) == WAIT_OBJECT_0)
         latency_owed_--;
-      auto held = [&] {
-        return queue_->HoldsWork() || (presentation_queue_ && presentation_queue_->HoldsWork()) ||
-               (!present_queues_.empty() && static_cast<MTLD3D12CommandQueue *>(present_queues_[current_buffer_].queue.ptr())->HoldsWork());
-      };
       for (uint64_t start = GetTickCount64(), held_since = 0;;) {
         if (WaitForSingleObject(present_semaphore_, 4) == WAIT_OBJECT_0) {
           took = true;
           break;
         }
         uint64_t now = GetTickCount64();
-        held_since = !held() ? 0 : held_since ? held_since : now;
+        held_since = !HoldsWork() ? 0 : held_since ? held_since : now;
         if ((held_since && now - held_since >= 50) || now - start >= 1000) {
           latency_owed_++;
           break;
@@ -467,10 +476,7 @@ CreateSwapChain(
   if (SUCCEEDED(pFactory->QueryInterface(IID_PPV_ARGS(&registry)))) {
     if (pDesc->SampleDesc.Count != 1 || pDesc->SampleDesc.Quality)
       return FAIL(DXGI_ERROR_INVALID_CALL);
-    Com<IMTLSwapChainFactory> maker;
-    if (FAILED(pQueue->QueryInterface(IID_PPV_ARGS(&maker))))
-      return FAIL(E_FAIL);
-    window = FlipWindow::Take(hWnd, maker.ptr());
+    window = FlipWindow::Take(hWnd);
     // Windows' error, measured: the documentation has the rule and names no error for it
     if (!window)
       return FAIL(E_ACCESSDENIED);
