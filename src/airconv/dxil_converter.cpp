@@ -2886,6 +2886,10 @@ convert_dxil(
     // device (MTLD3D12Device::CheckAtomicLocks). a word that changes is a lock passing between other lanes: under
     // contention (every thread of a large dispatch on one word) a lane may lose to them many times, and still waits
     constexpr uint32_t kSpins = 1u << 24;
+    auto takes_lock = [&](llvm::Instruction *exchange) {
+      if (ctx.shader_type == D3D10_SB_PIXEL_SHADER)
+        exchange->setMetadata(kTakesLock, MDNode::get(ir.getContext(), {}));
+    };
     ir.SetInsertPoint(loop);
     auto pending = ir.CreatePHI(ir.getInt1Ty(), 2), old = ir.CreatePHI(ir.getInt64Ty(), 2);
     auto spins = ir.CreatePHI(ir.getInt32Ty(), 2), last = ir.CreatePHI(ir.getInt32Ty(), 2);
@@ -2907,6 +2911,7 @@ convert_dxil(
     auto expected = ir.CreateAnd(last, ir.getInt32(~1u));
     auto exchange = ir.CreateAtomicCmpXchg(lock, expected, ir.CreateOr(expected, ir.getInt32(1)), {},
                                            AtomicOrdering::Monotonic, AtomicOrdering::Monotonic);
+    takes_lock(exchange);
     auto seen = ir.CreateExtractValue(exchange, 0), taken = ir.CreateExtractValue(exchange, 1);
     ir.CreateCondBr(taken, held, retry);
     ir.SetInsertPoint(retry);
@@ -2969,6 +2974,7 @@ convert_dxil(
     auto spin_expected = ir.CreateAnd(spin_last, ir.getInt32(~1u));
     auto spin_exchange = ir.CreateAtomicCmpXchg(lock, spin_expected, ir.CreateOr(spin_expected, ir.getInt32(1)), {},
                                                 AtomicOrdering::Monotonic, AtomicOrdering::Monotonic);
+    takes_lock(spin_exchange);
     auto spin_seen = ir.CreateExtractValue(spin_exchange, 0);
     ir.CreateCondBr(ir.CreateExtractValue(spin_exchange, 1), spin_held, spin_retry);
     ir.SetInsertPoint(spin_retry);
@@ -4491,6 +4497,15 @@ convert_dxil(
                               : buildAtomicRMWValue(atomic_op(code), ir, old, operand(6));
             },
             exchange ? std::nullopt : std::optional(atomic_op(code)), operand(6));
+        // the run of another sample than the pixel's first exchanges nothing: with the compared value a loop that
+        // repeats the exchange ends, though not one that waits for another value. a helper lane, a discarded run and
+        // a coarse pixel's other lanes take no lock they would keep, and get what the lock's loop leaves
+        if (exchange && ctx.shader_type == D3D10_SB_PIXEL_SHADER) {
+          auto left_out = ctx.module.getOrInsertFunction(kLeftOut, FunctionType::get(ir.getInt1Ty(), false));
+          auto multisampled = ir.CreateICmpUGT(air.CreateGetNumSamples(), ir.getInt32(1));
+          auto skips = ir.CreateAnd(ir.CreateCall(left_out), ir.CreateAnd(ir.CreateNot(is_helper()), multisampled));
+          ret = ir.CreateSelect(skips, operand(5), ret);
+        }
         if (float_texel)
           ret = ir.CreateBitCast(ir.CreateTrunc(ret, ir.getInt32Ty()), ty);
         break;

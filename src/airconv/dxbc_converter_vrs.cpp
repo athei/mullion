@@ -300,10 +300,8 @@ CoarseShading::Leave(IRBuilder<> &ir, llvm::air::AIRBuilder &air, io_binding_map
   ir.SetInsertPoint(kept);
 }
 
-// what a lane that is not the leader, or after the leader's discard, makes of a write it does not do: an exchange
-// succeeds (so a lock's loop ends), the others read 0
-static Value *
-skipped(IRBuilder<> &ir, llvm::Instruction *write) {
+Value *
+SkippedWrite(IRBuilder<> &ir, llvm::Instruction *write) {
   if (auto exchange = dyn_cast<AtomicCmpXchgInst>(write))
     return ir.CreateInsertValue(
         ir.CreateInsertValue(UndefValue::get(write->getType()), exchange->getCompareOperand(), {0}), ir.getTrue(), {1}
@@ -315,23 +313,29 @@ skipped(IRBuilder<> &ir, llvm::Instruction *write) {
 }
 
 void
-FinishLaneWrites(llvm::Module &module, Value *live) {
-  auto marker = module.getFunction(kLaneWrites);
-  if (!marker)
-    return;
-  for (auto user : make_early_inc_range(marker->users())) {
-    auto call = cast<CallInst>(user);
-    IRBuilder<> ir(call);
-    call->replaceAllUsesWith(live ? (Value *)ir.CreateLoad(ir.getInt1Ty(), live) : ir.getTrue());
-    call->eraseFromParent();
+FinishLaneWrites(llvm::Module &module, Value *live, bool samples) {
+  for (bool left_out : {false, true}) {
+    auto marker = module.getFunction(left_out ? kLeftOut : kLaneWrites);
+    if (!marker)
+      continue;
+    for (auto user : make_early_inc_range(marker->users())) {
+      auto call = cast<CallInst>(user);
+      IRBuilder<> ir(call);
+      Value *writes = live && (samples || !left_out) ? (Value *)ir.CreateLoad(ir.getInt1Ty(), live) : ir.getTrue();
+      call->replaceAllUsesWith(left_out ? ir.CreateNot(writes) : writes);
+      call->eraseFromParent();
+    }
+    marker->eraseFromParent();
   }
-  marker->eraseFromParent();
 }
 
 void
 CoarseShading::Finish() {
   // the lanes whose writes are kept: the leader, until it discards. FinishLaneWrites has its say after this
-  if (auto marker = function_->getParent()->getFunction(kLaneWrites)) {
+  for (auto name : {kLaneWrites, kLeftOut}) {
+    auto marker = function_->getParent()->getFunction(name);
+    if (!marker)
+      continue;
     SmallVector<CallInst *, 4> calls;
     for (auto user : marker->users())
       if (auto call = dyn_cast<CallInst>(user); call && call->getFunction() == function_)
@@ -421,7 +425,7 @@ CoarseShading::Finish() {
     if (write->getType()->isVoidTy())
       continue;
     IRBuilder<> before_branch(head->getTerminatorOrNull());
-    auto otherwise = skipped(before_branch, write);
+    auto otherwise = SkippedWrite(before_branch, write);
     auto phi = PHINode::Create(write->getType(), 2, "", tail->begin());
     write->replaceAllUsesWith(phi);
     phi->addIncoming(write, then->getParent());

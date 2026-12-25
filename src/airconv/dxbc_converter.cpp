@@ -352,11 +352,16 @@ component_type_from_pixel_format(air::MTLPixelFormat format) {
 }
 
 // each write to memory runs only while `live` holds; an atomic skipped returns 0, as one after a discard may
-// (D3D11.3 16.13)
+// (D3D11.3 16.13). a 32-bit compare-exchange on a buffer, and a 16-bit store to a globallycoherent one, are not among
+// them and run always: a loop of the shader may wait for what they do, or for what one returns
 static void
 gate_writes(llvm::Function &function, llvm::Value *live) {
   std::vector<llvm::Instruction *> writes;
   for (auto &i : llvm::instructions(function)) {
+    if (i.hasMetadata(kTakesLock)) {
+      i.setMetadata(kTakesLock, nullptr);
+      writes.push_back(&i);
+    }
     if (auto store = llvm::dyn_cast<llvm::StoreInst>(&i); store && store->getPointerAddressSpace() == 1)
       writes.push_back(store);
     if (auto call = llvm::dyn_cast<llvm::CallInst>(&i); call && call->getCalledFunction()) {
@@ -377,7 +382,12 @@ gate_writes(llvm::Function &function, llvm::Value *live) {
     auto phi = llvm::PHINode::Create(write->getType(), 2, "", then->getSuccessor(0)->begin());
     write->replaceAllUsesWith(phi);
     phi->addIncoming(write, then->getParent());
-    phi->addIncoming(llvm::Constant::getNullValue(write->getType()), head);
+    llvm::IRBuilder<> otherwise(head->getTerminator());
+    phi->addIncoming(
+        llvm::isa<llvm::AtomicCmpXchgInst>(write) ? SkippedWrite(otherwise, write)
+                                                  : llvm::Constant::getNullValue(write->getType()),
+        head
+    );
   }
 }
 
@@ -1318,7 +1328,7 @@ llvm::Error convert_dxbc_pixel_shader(
   }
   if (coarse)
     coarse->Finish();
-  FinishLaneWrites(module, air.Live);
+  FinishLaneWrites(module, air.Live, !forced && !(pso_data && pso_data->single_raster_sample));
   // the shader reads the conservative rasterizer's inputs, and divides what it evaluates of one over w by 1/w's there
   for (auto [input, value] : conservative_inputs)
     input->replaceUsesWithIf(value, [&](llvm::Use &use) {

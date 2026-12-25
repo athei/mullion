@@ -1,0 +1,15 @@
+# a run whose writes do not count takes a lock and does not release it
+--- a/src/airconv/dxbc_converter.cpp
++++ b/src/airconv/dxbc_converter.cpp
+@@ -358,10 +358,8 @@
+ gate_writes(llvm::Function &function, llvm::Value *live) {
+   std::vector<llvm::Instruction *> writes;
+   for (auto &i : llvm::instructions(function)) {
+-    if (i.hasMetadata(kTakesLock)) {
++    if (i.hasMetadata(kTakesLock))
+       i.setMetadata(kTakesLock, nullptr);
+-      writes.push_back(&i);
+-    }
+     if (auto store = llvm::dyn_cast<llvm::StoreInst>(&i); store && store->getPointerAddressSpace() == 1)
+       writes.push_back(store);
+     if (auto call = llvm::dyn_cast<llvm::CallInst>(&i); call && call->getCalledFunction()) {

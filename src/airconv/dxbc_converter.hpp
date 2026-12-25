@@ -719,8 +719,20 @@ void declare_dispatch_origin(SM50ShaderInternal *sm50_shader);
 // leader that has not discarded (CoarseShading::Finish), and in a shader with AIRBuilder::Live those while it holds
 // (FinishLaneWrites). sampler feedback's lanes put their writes together only among such lanes
 constexpr const char *kLaneWrites = "mullion.lane_writes";
-// puts the value of `live`, or true if it is null, where kLaneWrites stands, and removes it
-void FinishLaneWrites(llvm::Module &module, llvm::Value *live);
+// stands for whether AIRBuilder::Live alone leaves out the lane's writes: false under coarse shading for a lane that is
+// not the leader or has discarded, and always where the rasterizer has one sample for the pixel whatever the targets have
+constexpr const char *kLeftOut = "mullion.left_out";
+// puts the value of `live`, or true if it is null, where kLaneWrites stands, and its opposite where kLeftOut does if
+// `samples` holds, false otherwise. removes both
+void FinishLaneWrites(llvm::Module &module, llvm::Value *live, bool samples);
+
+// on the compare-exchange that takes the lock of a 64-bit atomic. a run whose writes are left out may not take it, as it
+// leaves out the release as well
+constexpr const char *kTakesLock = "mullion.takes_lock";
+
+// what a write that is left out returns to its shader: a compare-exchange the value it compares with, as if it had taken
+// place, so that a lock's loop ends, and the others 0 (after a discard it is undefined, D3D11.3 22.17.23)
+llvm::Value *SkippedWrite(llvm::IRBuilder<> &builder, llvm::Instruction *write);
 
 // a pixel shader of coarse pixels, two wide or high at most (SM50_SHADER_PSO_PIXEL_SHADER_DATA's coarse_shading). a
 // coarse pixel is in one quad, whose lanes it covers run the shader with their inputs where the coarse pixel's center

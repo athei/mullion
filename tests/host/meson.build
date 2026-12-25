@@ -159,6 +159,12 @@ test('host_texel_residency',
      executable('host_texel_residency', 'texel_residency.cpp', dependencies : airconv_host_dep,
                 cpp_args : ['-w'], override_options : ['cpp_std=c++20'], native : true),
      suite : 'host', timeout : 120)
+# the writes that a multisampled pixel's other runs leave out, in the converted module: on a GPU the fault hangs it
+test('host_skipped_writes',
+     executable('host_skipped_writes', 'skipped_writes.cpp', include_directories : llvm_include_path_darwin,
+                dependencies : airconv_host_dep,
+                cpp_args : ['-w'], override_options : ['cpp_std=c++20'], native : true),
+     suite : 'host', timeout : 120)
 test('host_air_opt',
      executable('host_air_opt', 'air_opt.cpp', dependencies : airconv_host_dep,
                 cpp_args : ['-w'], override_options : ['cpp_std=c++20'], native : true),
