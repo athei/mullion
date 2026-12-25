@@ -1949,13 +1949,46 @@ Converter::WriteTexel(
     ir.CreateBr(Done);
 
     ir.SetInsertPoint(HWBB);
-    air.CreateWrite(Tex.Texture, Tex.Handle, Address, ArrayIndex, nullptr, ir.getInt32(0), Value, Tex.GlobalCoherent);
+    WriteTextureTexel(Tex, Address, ArrayIndex, Value);
     ir.CreateBr(Done);
 
     ir.SetInsertPoint(Done, Done->begin());
     return;
   }
-  air.CreateWrite(Tex.Texture, Tex.Handle, Address, ArrayIndex, nullptr, ir.getInt32(0), Value, Tex.GlobalCoherent);
+  WriteTextureTexel(Tex, Address, ArrayIndex, Value);
+}
+
+// a write, or for a pixel shader whose writes Metal drops an atomic store where the descriptor says the texture takes one
+void
+Converter::WriteTextureTexel(
+    const TextureResourceHandle &Tex, llvm::Value *Address, llvm::Value *ArrayIndex, llvm::Value *Value
+) {
+  using llvm::air::Texture;
+  auto Write = [&] {
+    air.CreateWrite(Tex.Texture, Tex.Handle, Address, ArrayIndex, nullptr, ir.getInt32(0), Value, Tex.GlobalCoherent);
+  };
+  bool Integer = Tex.Texture.sample_type == Texture::sample_uint || Tex.Texture.sample_type == Texture::sample_int;
+  if (!ctx.pso_early_stores || !Integer || !Tex.Range || air.DiscardWrites)
+    return Write();
+  auto I64 = ir.getInt64Ty();
+  auto Word = ir.CreateLoad(I64, ir.CreateConstGEP1_32(I64, Tex.Range, Tex.Logical == Texture::texture_buffer ? 0 : 1));
+  auto Atomic = ir.CreateICmpNE(ir.CreateAnd(Word, SM50_UAV_ATOMIC_STORE), ir.getInt64(0));
+  auto From = ir.GetInsertBlock();
+  auto Done = SplitAtInsertPoint(ir, From);
+  auto Store = llvm::BasicBlock::Create(ctx.llvm, "store_atomic", From->getParent(), Done);
+  auto Plain = llvm::BasicBlock::Create(ctx.llvm, "store_write", From->getParent(), Done);
+  ir.SetInsertPoint(From);
+  ir.CreateCondBr(Atomic, Store, Plain);
+
+  ir.SetInsertPoint(Store);
+  air.CreateAtomicStore(Tex.Texture, Tex.Handle, Address, ArrayIndex, Value);
+  ir.CreateBr(Done);
+
+  ir.SetInsertPoint(Plain);
+  Write();
+  ir.CreateBr(Done);
+
+  Done->empty() ? ir.SetInsertPoint(Done) : ir.SetInsertPoint(Done, Done->getFirstInsertionPt());
 }
 
 std::pair<llvm::Value *, llvm::Value *>

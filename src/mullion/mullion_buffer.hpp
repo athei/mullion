@@ -85,6 +85,8 @@ struct BufferView {
   uint64_t gpu_resource_id;
   uint64_t suballocation_texel;
   MULLION_RESOURCE_RESIDENCY_STATE residency{};
+  // made for a shader's atomic functions
+  bool atomic = false;
   // the windows after this one, of an allocation wider than kTextureBufferWidth texels
   std::vector<std::unique_ptr<BufferView>> windows;
 

@@ -130,6 +130,8 @@ public:
   bool discards = false;
   // the shader reads SV_InnerCoverage
   bool use_inner_coverage = false;
+  // a loop loads from an unordered access view or changes one with an atomic, so it may wait for what the shader stores
+  bool loop_reads_uav = false;
 };
 
 Instruction readInstruction(
@@ -319,6 +321,8 @@ struct context {
   bool pso_single_raster_sample = false;
   // the coverage is a target-independent rasterizer's forced samples, which the sample mask does not select
   bool pso_forced_samples = false;
+  // Metal drops the shader's texture writes (SM50_SHADER_PSO_PIXEL_SHADER_DATA's early_stores)
+  bool pso_early_stores = false;
   microsoft::D3D10_SB_TOKENIZED_PROGRAM_TYPE shader_type;
   SM50_SHADER_METAL_VERSION metal_version;
   uint32_t simd_width = 0; // the device's SIMD-group width, which vertex functions have no input for; 0 when unknown

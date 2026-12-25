@@ -1,0 +1,12 @@
+# a pixel shader that discards loses its early tests where nothing is tested, and an occlusion query its samples
+--- a/src/d3d12/d3d12_pipeline_graphics.cpp
++++ b/src/d3d12/d3d12_pipeline_graphics.cpp
+@@ -2125,7 +2125,7 @@
+       bool takes_samples = ref_ps.PixelShader.Discards || ref_ps.PixelShader.HasCoverageOutput ||
+                            pDesc->BlendState.AlphaToCoverageEnable || (sample_mask & samples_mask) != samples_mask ||
+                            clips || culls || conservative || forced;
+-      data_ps.early_stores = ref_ps.PixelShader.EarlyStores && samples > 1 && (tests || takes_samples);
++      data_ps.early_stores = ref_ps.PixelShader.EarlyStores && samples > 1 && tests;
+       data_ps.late_tests = ref_ps.PixelShader.EarlyStores && samples > 1 && !data_ps.early_stores;
+       data_ps.conservative = conservative;
+       data_ps.conservative_hull = conservative_hull;

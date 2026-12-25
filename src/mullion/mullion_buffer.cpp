@@ -194,6 +194,7 @@ Buffer::prepareAllocationViews(BufferAllocation *allocation) {
         auto window = std::make_unique<BufferView>(
             std::move(view), info.gpu_resource_id, allocation->suballocation_size_ / texel_size
         );
+        window->atomic = usage & WMTTextureUsageShaderAtomic;
         first ? (void)first->windows.push_back(std::move(window)) : (void)(first = std::move(window));
       }
     }

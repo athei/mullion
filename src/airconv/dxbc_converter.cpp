@@ -1266,6 +1266,7 @@ llvm::Error convert_dxbc_pixel_shader(
       .pso_sample_mask = pso_sample_mask,
       .pso_single_raster_sample = pso_data && pso_data->single_raster_sample,
       .pso_forced_samples = forced != 0,
+      .pso_early_stores = pso_data && pso_data->early_stores && !pso_data->late_tests,
       .shader_type = pShaderInternal->shader_type,
       .metal_version = metal_version,
       .simd_width = sm50_common ? sm50_common->simd_width : 0,
@@ -2292,6 +2293,11 @@ static int SM50InitializeUncached(
       pRefl->PixelShader.Barycentrics = sm50_shader->shader_info.use_barycentrics;
       pRefl->PixelShader.DepthOutput = sm50_shader->ps_depth_output;
       pRefl->PixelShader.EarlyTests = sm50_shader->func_signature.EarlyFragmentTests();
+      pRefl->PixelShader.EarlyStores =
+          pRefl->PixelShader.EarlyTests && !sm50_shader->shader_info.loop_reads_uav &&
+          std::ranges::any_of(sm50_shader->shader_info.uavMap, [](auto &uav) {
+            return uav.second.written && uav.second.resource_type != mullion::shader::common::ResourceType::NonApplicable;
+          });
       pRefl->PixelShader.Discards = sm50_shader->shader_info.discards;
       pRefl->PixelShader.VertexValues = sm50_shader->shader_info.vertex_value_reg_mask != 0;
       pRefl->PixelShader.InnerCoverage = sm50_shader->shader_info.use_inner_coverage;

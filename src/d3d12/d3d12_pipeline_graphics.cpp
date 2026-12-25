@@ -682,10 +682,10 @@ CompileFunction(
     }
     case SM50_SHADER_PSO_PIXEL_SHADER: {
       auto &[next, type, mask, dual, depth, unorm, formats, statistics, coverage, centered, single, paired, clips,
-             culls, cull_depth, blend, bounds, late, conservative, coarse, rate, quads, diamonds, biased, hull,
+             culls, cull_depth, blend, bounds, late, early, conservative, coarse, rate, quads, diamonds, biased, hull,
              forced, unorm24] = *(SM50_SHADER_PSO_PIXEL_SHADER_DATA *)arg;
       hash(mask, dual, depth, unorm, formats, statistics, coverage, centered, single, paired, clips, culls, cull_depth,
-           blend, bounds, late, conservative, coarse, rate, quads, diamonds, biased, hull, forced, unorm24);
+           blend, bounds, late, early, conservative, coarse, rate, quads, diamonds, biased, hull, forced, unorm24);
       break;
     }
     case SM50_SHADER_IA_INPUT_LAYOUT: {
@@ -2115,7 +2115,18 @@ public:
           data_ps.single_raster_sample || pDesc->SampleDesc.Quality == DXGI_CENTER_MULTISAMPLE_QUALITY_PATTERN;
       data_ps.paired_samples = paired_samples;
       data_ps.depth_bounds = depth_bounds_emulated;
-      data_ps.late_tests = false;
+      // Metal drops the texture stores of a shader that forces early tests at more than one sample. with nothing to test
+      // it need not force them, unless samples can be taken out after the tests: an occlusion query counts those
+      auto &ds = pDesc->DepthStencilState;
+      bool tests = (pDesc->DSVFormat != DXGI_FORMAT_UNKNOWN || dsv_any_format) &&
+                   (ds.DepthEnable || ds.StencilEnable || depth_bounds || depth_bounds_emulated);
+      uint32_t samples = mesh ? mesh_info.raster_sample_count : info.raster_sample_count;
+      uint32_t samples_mask = samples >= 32 ? ~0u : (1u << samples) - 1;
+      bool takes_samples = ref_ps.PixelShader.Discards || ref_ps.PixelShader.HasCoverageOutput ||
+                           pDesc->BlendState.AlphaToCoverageEnable || (sample_mask & samples_mask) != samples_mask ||
+                           clips || culls || conservative || forced;
+      data_ps.early_stores = ref_ps.PixelShader.EarlyStores && samples > 1 && (tests || takes_samples);
+      data_ps.late_tests = ref_ps.PixelShader.EarlyStores && samples > 1 && !data_ps.early_stores;
       data_ps.conservative = conservative;
       data_ps.conservative_hull = conservative_hull;
       data_ps.forced_samples = forced ? pDesc->RasterizerState.ForcedSampleCount : 0;
@@ -2157,7 +2168,7 @@ public:
             SM50Shader shader;
             auto data = data_ps;
             data.pipeline_statistics = statistics;
-            data.late_tests = late;
+            data.late_tests |= late;
             data.coarse_shading = coarse;
             // Metal refuses a pipeline whose shader outputs depth without a depth format: the shader's depth is kept
             // only for a variant that has one (RenderTargets), and a draw without a depth stencil view goes without

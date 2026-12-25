@@ -672,6 +672,9 @@ public:
   void WriteTexel(
       const TextureResourceHandle &Tex, llvm::Value *Address, llvm::Value *ArrayIndex, llvm::Value *Value
   );
+  void WriteTextureTexel(
+      const TextureResourceHandle &Tex, llvm::Value *Address, llvm::Value *ArrayIndex, llvm::Value *Value
+  );
   // the texel, and the residency of the element it reads as BufferResidency gives it; with no `Feedback`, mapped
   std::pair<llvm::Value *, llvm::Value *>
   ReadSparseTexelBuffer(const TextureResourceHandle &Tex, llvm::Value *Address, bool Feedback);

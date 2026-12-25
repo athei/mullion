@@ -72,6 +72,14 @@ ResidencyTile(WMT::Device device, Texture *texture) {
          (depth >> 2 & 1) << SM50_TEXTURE_VIEW_METADATA_RESIDENCY_DEPTH2;
 }
 
+// SM50_UAV_ATOMIC_STORE for a view whose texels an atomic store takes, `atomic` if its texture is made for atomics
+static uint64_t
+AtomicStore(WMTPixelFormat format, bool atomic) {
+  static_assert(!(SM50_UAV_ATOMIC_STORE & SM50_TEXEL_BUFFER_RAW));
+  auto pixel = ORIGINAL_FORMAT(format);
+  return atomic && (pixel == WMTPixelFormatR32Uint || pixel == WMTPixelFormatR32Sint) ? SM50_UAV_ATOMIC_STORE : 0;
+}
+
 using UAVTextureGPUStorage = SRVTextureGPUStorage;
 
 // a typed buffer view: its texture, then (element count << 32) | its first element in the texture. padding[1] is
@@ -330,14 +338,15 @@ public:
       gpu_storage.UAVTexture.padding[0] = texture_view.allocation->gpuResourceID;
       gpu_storage.UAVTexture.padding[1] = std::bit_cast<uint64_t>(
           std::array<uint32_t, 2>{uint32_t(View.array_start), uint32_t(View.mip_start)}
-      );
+      ) | AtomicStore(Texture->pixelFormat(View), Texture->usage() & WMTTextureUsageShaderAtomic);
     }
     return S_OK;
   }
 
   // a typed buffer view's descriptor (UAVTexelBufferGPUStorage). padding[0] is the buffer's address, which keys a
   // 64-bit or float atomic's lock, with log2 of the view's Metal texel size in the low bits that address leaves 0
-  // (SM50_TEXEL_BUFFER_TEXEL_SIZE), for a shader that declares the slot raw or structured.
+  // (SM50_TEXEL_BUFFER_TEXEL_SIZE), for a shader that declares the slot raw or structured, and in bit 62 whether
+  // an atomic store takes the texels (SM50_UAV_ATOMIC_STORE).
   // a view that does not fit in the texture buffer window it starts in, of more elements than Metal's texture buffer
   // width less that start (kTextureBufferWidth; Direct3D 12 promises 2^27 elements, which always fit, and AMD's and
   // NVIDIA's drivers take more), is read and written through its memory as a sparse buffer's view is. an R32G32B32
@@ -356,10 +365,11 @@ public:
     uint32_t low = memory ? (SM50_TEXEL_BUFFER_METADATA_SPARSE | uint32_t(ORIGINAL_FORMAT(format))) : uint32_t(first);
     auto address = Buffer->current()->gpuAddress();
     auto texel_size = std::countr_zero(MTLGetTexelSize(format));
-    assert(!(address & SM50_TEXEL_BUFFER_TEXEL_SIZE) && !(texel_size & ~SM50_TEXEL_BUFFER_TEXEL_SIZE));
+    assert(!(address & (SM50_TEXEL_BUFFER_TEXEL_SIZE | SM50_UAV_ATOMIC_STORE)) &&
+           !(texel_size & ~SM50_TEXEL_BUFFER_TEXEL_SIZE));
     gpu_storage.resource_id = memory ? 0 : buffer_view.gpu_resource_id;
     gpu_storage.metadata = ((uint64_t)Slice.elementCount << 32) | low;
-    gpu_storage.padding[0] = address | texel_size;
+    gpu_storage.padding[0] = address | texel_size | AtomicStore(format, !memory && buffer_view.atomic);
     gpu_storage.padding[1] = address + Slice.byteOffset;
   }
 

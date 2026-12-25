@@ -196,6 +196,7 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
     std::copy(variant.blend.begin(), variant.blend.end(), data.blend);
     data.depth_bounds = false;
     data.late_tests = false;
+    data.early_stores = false;
     data.conservative = variant.forced_samples != 0;
     data.conservative_hull = variant.forced_hull;
     data.forced_samples = variant.forced_samples;

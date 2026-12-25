@@ -191,6 +191,10 @@ struct MTL_PIXEL_SHADER_REFLECTION {
   uint32_t DepthOutput;
   /* the depth and stencil tests run before the shader ([earlydepthstencil]): its discards leave them done */
   uint32_t EarlyTests;
+  /* and it stores to textures or typed buffers, which Metal drops with early tests at more than one sample. not set for
+     a shader with a loop that reads or changes an unordered access view: it may wait for its own store, and a loop that
+     ends today because the store is lost could then run for ever */
+  uint32_t EarlyStores;
   /* the shader may discard */
   uint32_t Discards;
   /* the shader reads inputs at each vertex (GetAttributeAtVertex), which only a primitive of the original vertices has */
@@ -517,7 +521,8 @@ enum SM50_SHADER_METAL_VERSION {
 #define SM50_TEXEL_BUFFER_TEXEL_SIZE 7u
 /* the upper half of the last qword of a raw or structured buffer view's descriptor (its first qword the view's address,
    its second its byte length), null ones included. no typed view's or texture's descriptor writes it there: a typed
-   view's last qword is an address, below 2^63, and a texture's holds no more than 16 bits above bit 47. a constant
+   view's last qword is an address, below 2^63, and a texture's holds no more than 16 bits above bit 47, or for an
+   unordered access view a mip and SM50_UAV_ATOMIC_STORE above bit 31. a constant
    buffer or acceleration structure view written over a raw one leaves it: a typed slot then reads that view's memory
    to the byte length in its second qword (a constant buffer's size, 0 for an acceleration structure), which is no
    harm. a typed slot reads such a view as texels of 32-bit components (Direct3D leaves it undefined): as many as the
@@ -529,6 +534,13 @@ enum SM50_SHADER_METAL_VERSION {
 // a texture's or texel buffer's metadata: its texture stands for an unbound one, and what it answers is dropped. the
 // bit is above every array length, W slice and element count the metadata holds
 #define SM50_TEXTURE_METADATA_UNBOUND (1ull << 62)
+
+/* an unordered access view whose texels Metal's atomic_store() takes (R32Uint, R32Sint): a pixel shader's stores that
+   are lost as writes go through it (SM50_SHADER_PSO_PIXEL_SHADER_DATA's early_stores). in the descriptor's last qword
+   for a texture, above the mip, and in its third for a typed buffer, above the address. those words also key the lock
+   of a 64-bit or float atomic, whose views are never of these formats. not the bit of SM50_TEXEL_BUFFER_RAW, for which
+   a shader that declares the slot a typed buffer would take the texture's descriptor */
+#define SM50_UAV_ATOMIC_STORE (1ull << 62)
 
 /* the sampler metadata qword that shaders read next to the sampler states: MipLODBias as a signed 16-bit LOD in
    bits 0-15, then whether the minification, magnification and mip filters are linear and MaxAnisotropy (1 unless the
@@ -719,8 +731,12 @@ struct SM50_SHADER_PSO_PIXEL_SHADER_DATA {
      the others keep only those samples */
   bool depth_bounds;
   /* the depth and stencil tests after the shader, whatever it declares: a discard then takes a sample out of an
-     occlusion query, which the test of depth_bounds must do */
+     occlusion query, which the test of depth_bounds must do. and a pipeline that tests nothing keeps the shader's
+     texture stores (MTL_PIXEL_SHADER_REFLECTION's EarlyStores) */
   bool late_tests;
+  /* Metal drops the shader's texture writes (EarlyStores, with more than one raster sample and no late_tests), not its
+     texture atomics: a store is an atomic one where the view takes it (SM50_UAV_ATOMIC_STORE) */
+  bool early_stores;
   /* conservative rasterization: the pixel shader runs only where the pixel's square overlaps the primitive the mesh
      stage passes on in SM50_CONSERVATIVE_VARYINGS (SM50_SHADER_PSO_GEOMETRY_SHADER_DATA's conservative), takes every
      sample as covered, and divides its perspective inputs by SM50_CONSERVATIVE_RCP_W's */
