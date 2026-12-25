@@ -1,0 +1,13 @@
+# a conservative rasterizer's shader at sample frequency is given its own sample's coverage alone.
+--- a/src/airconv/dxbc_converter.cpp
++++ b/src/airconv/dxbc_converter.cpp
+@@ -1088,6 +1088,9 @@
+       // them all (16.3.2), where Metal gives one that writes memory, which it runs once a sample, that sample's alone
+       auto all =
+           builder.CreateSub(builder.CreateShl(builder.getInt32(1), air.CreateGetNumSamples()), builder.getInt32(1));
++      for (size_t i = 0; coverage == ~0u && i < func_signature.InputCount(); i++)
++        if (std::holds_alternative<air::InputSampleIndex>(func_signature.Inputs()[i]))
++          all = builder.CreateShl(builder.getInt32(1), function->getArg(i));
+       conservative_inputs.push_back({function->getArg(conservative_coverage), all});
+     }
+     if (diamond) {

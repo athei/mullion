@@ -819,10 +819,9 @@ llvm::Error convert_dxbc_pixel_shader(
 
   // conservative rasterization: the pixel's position, and the triangle the mesh stage passes on; the inputs it
   // interpolates over w, with that 1/w at each place they are interpolated (SM50_CONSERVATIVE_RCP_W), and the coverage,
-  // of every sample (or this one, when the shader runs per sample)
+  // of every sample
   uint32_t conservative_position = ~0u, conservative_window[SM50_CONSERVATIVE_VARYINGS],
-           conservative_rcp_w[SM50_CONSERVATIVE_RCP_W], conservative_coverage = ~0u, conservative_sample = ~0u,
-           diamond_depth = ~0u;
+           conservative_rcp_w[SM50_CONSERVATIVE_RCP_W], conservative_coverage = ~0u, diamond_depth = ~0u;
   std::vector<std::pair<uint32_t, uint32_t>> conservative_over_w; // an input, and where it is interpolated
   // a hull covers just the pixels the primitive touches: the shader tests them only for SV_InnerCoverage
   bool conservative_hull = pso_data && pso_data->conservative && pso_data->conservative_hull;
@@ -854,9 +853,6 @@ llvm::Error convert_dxbc_pixel_shader(
       }
       if (std::holds_alternative<air::InputInputCoverage>(inputs[i]))
         conservative_coverage = i;
-      // the shader's own, not the one its counted runs take (`coverage` is defined with that one)
-      if (std::holds_alternative<air::InputSampleIndex>(inputs[i]) && !(i == sample && coverage != ~0u))
-        conservative_sample = i;
     }
     const air::Interpolation rcp_w_at[SM50_CONSERVATIVE_RCP_W] = {
         air::Interpolation::center_no_perspective, air::Interpolation::centroid_no_perspective,
@@ -1088,14 +1084,11 @@ llvm::Error convert_dxbc_pixel_shader(
       builder.SetInsertPoint(live);
       conservative_inputs.push_back({function->getArg(input_coverage), covered});
     } else if (~conservative_coverage) {
-      // a covered pixel has all its samples (D3D11.3 15.17.5), where Metal gives a shader that writes memory, which it
-      // runs once a sample, that sample's alone
+      // a covered pixel has all its samples (D3D11.3 15.17.5), and each run of a shader at sample frequency is given
+      // them all (16.3.2), where Metal gives one that writes memory, which it runs once a sample, that sample's alone
       auto all =
           builder.CreateSub(builder.CreateShl(builder.getInt32(1), air.CreateGetNumSamples()), builder.getInt32(1));
-      conservative_inputs.push_back(
-          {function->getArg(conservative_coverage),
-           ~conservative_sample ? builder.CreateShl(builder.getInt32(1), function->getArg(conservative_sample)) : all}
-      );
+      conservative_inputs.push_back({function->getArg(conservative_coverage), all});
     }
     if (diamond) {
       auto discard = llvm::BasicBlock::Create(context, "diamond_discard", function, epilogue_bb);

@@ -76,6 +76,16 @@ float ps_inner(V v, uint inner : SV_InnerCoverage) : SV_Target {
   InterlockedAdd(o[PIXELS + i].x, 1, was);
   return 1;
 }
+// at sample frequency: the samples that ran, the runs not given every sample, and those whose centroid is not the center
+float ps_sample(noperspective centroid float4 position : SV_Position, uint sample_index : SV_SampleIndex,
+                uint coverage : SV_Coverage) : SV_Target {
+  uint2 p = uint2(position.xy);
+  uint i = p.y * WIDTH + p.x, was;
+  InterlockedOr(o[PIXELS + i].y, 1u << sample_index, was);
+  InterlockedAdd(o[PIXELS + i].z, coverage != (1u << GetRenderTargetSampleCount()) - 1 ? 1 : 0, was);
+  InterlockedAdd(o[PIXELS + i].w, any(position.xy != p + 0.5) ? 1 : 0, was);
+  return 1;
+}
 // one that writes no memory, which Metal clamps the depth of otherwise than one that does
 float ps_plain(V v) : SV_Target { return v.perspective; }
 // the perspective input as the shader evaluates it, at the centroid: at 1x, of every sample covered, the center
@@ -417,8 +427,9 @@ main(int argc, char **argv) {
     fail("no device of feature level 12_1");
 
   std::vector<std::string> defines = {"WIDTH=" + std::to_string(kWidth), "PIXELS=" + std::to_string(kWidth * kHeight)};
-  auto ps_evaluate = compiler.compile(hlsl, "ps_evaluate", "ps", defines);
-  if (ps_evaluate.empty()) {
+  auto ps_evaluate = compiler.compile(hlsl, "ps_evaluate", "ps", defines),
+       ps_sample = compiler.compile(hlsl, "ps_sample", "ps", defines);
+  if (ps_evaluate.empty() || ps_sample.empty()) {
     printf("failed: HLSL did not compile\n");
     return 1;
   }
@@ -657,6 +668,23 @@ main(int argc, char **argv) {
     CHECK(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&evaluate_pso)));
   }
 
+  // and one whose pixel shader runs once a sample
+  ComPtr<ID3D12PipelineState> sample_pso;
+  {
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{rs.Get(), bytecode(vs), bytecode(ps_sample)};
+    desc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    desc.SampleMask = ~0u;
+    desc.RasterizerState = {D3D12_FILL_MODE_SOLID, D3D12_CULL_MODE_NONE};
+    desc.RasterizerState.DepthClipEnable = TRUE;
+    desc.RasterizerState.ConservativeRaster = D3D12_CONSERVATIVE_RASTERIZATION_MODE_ON;
+    desc.InputLayout = {elements, (UINT)std::size(elements)};
+    desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    desc.NumRenderTargets = 1;
+    desc.RTVFormats[0] = DXGI_FORMAT_R32_FLOAT;
+    desc.SampleDesc = {4, 0};
+    CHECK(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&sample_pso)));
+  }
+
   const Triangle triangles[] = {
       {"a large triangle", {{4.3f, 5.1f}, {19.6f, 7.4f}, {9.2f, 20.7f}}, {1, 1, 1}},
       {"a triangle inside one pixel, around no center", {{10.1f, 10.1f}, {10.4f, 10.2f}, {10.2f, 10.35f}}, {1, 1, 1}},
@@ -873,7 +901,7 @@ main(int argc, char **argv) {
   };
 
   static Pixels normal, conservative, multisampled, depth_only, unclipped, evaluated, inner, shaded, shaded_unclipped,
-      barycentric;
+      barycentric, sampled;
   // a pixel inside the viewport and target: what a draw can reach
   auto reachable = [&](int x, int y) {
     return x >= kViewport.TopLeftX && y >= kViewport.TopLeftY && x < kViewport.TopLeftX + kViewport.Width &&
@@ -908,6 +936,8 @@ main(int argc, char **argv) {
       CHECK(draw(t, depth_pso[geometry].Get(), 0, true, depth_only, patch, mesh));
       if (!geometry)
         CHECK(draw(t, evaluate_pso.Get(), 0, false, evaluated, false));
+      if (!geometry)
+        CHECK(draw(t, sample_pso.Get(), 1, false, sampled, false));
       CHECK(draw(t, inner_pso[geometry].Get(), 0, false, inner, patch, mesh));
       CHECK(draw(t, shaded_pso[geometry].Get(), 0, true, shaded, patch, mesh));
       bool barycentrics = barycentric_pso[geometry];
@@ -964,6 +994,12 @@ main(int argc, char **argv) {
                  x, y, conservative.runs[i][2], multisampled.runs[i][2], multisampled.runs[i][1]);
           if (must && multisampled.runs[i][1] != 0xf)
             fail("%s: pixel (%d, %d) at 4x saw coverage %#x, want 0xf", t.what, x, y, multisampled.runs[i][1]);
+          // and at sample frequency (16.3.2), where the centroid of a pixel covered whole is its center (3.5.5)
+          if (!geometry && must && sampled.runs[i][1] != 0xf)
+            fail("%s: pixel (%d, %d) at sample frequency ran for samples %#x, want 0xf", t.what, x, y, sampled.runs[i][1]);
+          if (!geometry && (sampled.runs[i][2] || sampled.runs[i][3]))
+            fail("%s: pixel (%d, %d) at sample frequency: %u runs with partial coverage, %u whose centroid is not the center",
+                 t.what, x, y, sampled.runs[i][2], sampled.runs[i][3]);
           // the face, as the ordinary rasterizer sees it, and turned by the state
           UINT face = front && !degenerate ? 2 : 1, turned = !front && !degenerate ? 2 : 1;
           if ((ran && conservative.runs[i][3] != face) || (normal.runs[i][0] && normal.runs[i][3] != face))
