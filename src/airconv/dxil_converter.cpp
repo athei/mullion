@@ -1780,16 +1780,20 @@ convert_dxil(
   if (start)
     for (bool inlined = true; inlined;) {
       inlined = false;
-      for (auto &I : make_early_inc_range(instructions(*start)))
+      // all calls first: a function of several blocks splits the block of its call, and an iterator that is in there
+      // never comes to its end
+      SmallVector<CallInst *> found;
+      for (auto &I : instructions(*start))
         if (auto call = dyn_cast<CallInst>(&I);
-            call && call->getCalledFunction() && !call->getCalledFunction()->isDeclaration()) {
-          InlineFunctionInfo inlining;
-          if (!InlineFunction(*call, inlining).isSuccess())
-            return make_error<UnsupportedFeature>(
-                std::format("a call of {} cannot be inlined", call->getCalledFunction()->getName().str())
-            );
-          inlined = true;
-        }
+            call && call->getCalledFunction() && !call->getCalledFunction()->isDeclaration())
+          found.push_back(call);
+      for (auto call : found) {
+        InlineFunctionInfo inlining;
+        auto name = call->getCalledFunction()->getName().str();
+        if (!InlineFunction(*call, inlining).isSuccess())
+          return make_error<UnsupportedFeature>(std::format("a call of {} cannot be inlined", name));
+        inlined = true;
+      }
     }
   // a block with a wave operation that then leaves its loop runs once per iteration, over the lanes that leave in it.
   // DXC keeps it in the loop with a branch on `dx.break.cond[0] == 0`, which is always true (DXC's dx.break). folded,
