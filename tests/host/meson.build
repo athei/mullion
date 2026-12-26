@@ -176,6 +176,12 @@ test('host_skipped_writes',
                 dependencies : airconv_host_dep,
                 cpp_args : ['-w'], override_options : ['cpp_std=c++20'], native : true),
      suite : 'host', timeout : 120)
+# the calls of a DXIL module's own functions, inlined
+test('host_dxil_calls',
+     executable('host_dxil_calls', 'dxil_calls.cpp', include_directories : llvm_include_path_darwin,
+                dependencies : airconv_host_dep,
+                cpp_args : ['-w'], override_options : ['cpp_std=c++20'], native : true),
+     suite : 'host', timeout : 60)
 # which functions get a texture fence in a loop that waits, in the converted module: on a GPU a fence too many is a hang
 test('host_coherent_waits',
      executable('host_coherent_waits', 'coherent_waits.cpp', include_directories : llvm_include_path_darwin,
