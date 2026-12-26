@@ -7095,10 +7095,24 @@ public:
           recording_error_ = E_INVALIDARG;
           continue;
         }
-        if (barrier.SyncAfter == D3D12_BARRIER_SYNC_SPLIT || barrier.LayoutBefore == D3D12_BARRIER_LAYOUT_UNDEFINED ||
-            (barrier.AccessBefore & D3D12_BARRIER_ACCESS_NO_ACCESS) ||
-            (barrier.AccessBefore != D3D12_BARRIER_ACCESS_COMMON &&
-             !(barrier.AccessBefore & (D3D12_BARRIER_ACCESS_UNORDERED_ACCESS | D3D12_BARRIER_ACCESS_RENDER_TARGET))))
+        const auto layout = barrier.LayoutBefore;
+        const auto access = barrier.AccessBefore;
+        const bool common = layout == D3D12_BARRIER_LAYOUT_COMMON ||
+                            layout == D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_COMMON ||
+                            layout == D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_COMMON;
+        const bool writes = layout == D3D12_BARRIER_LAYOUT_RENDER_TARGET ||
+                            layout == D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS ||
+                            layout == D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_UNORDERED_ACCESS ||
+                            layout == D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_UNORDERED_ACCESS;
+        // NO_ACCESS says that no work of this submission wrote it: what an earlier one wrote is there in the layout
+        // it left (Enhanced Barriers, D3D12_BARRIER_ACCESS_NO_ACCESS). ACCESS_COMMON is any access the layout allows,
+        // which is none that writes blocks in a layout for copies or reads
+        const bool written =
+            access & D3D12_BARRIER_ACCESS_NO_ACCESS ? writes
+            : access == D3D12_BARRIER_ACCESS_COMMON
+                ? writes || common
+                : bool(access & (D3D12_BARRIER_ACCESS_UNORDERED_ACCESS | D3D12_BARRIER_ACCESS_RENDER_TARGET));
+        if (barrier.SyncAfter == D3D12_BARRIER_SYNC_SPLIT || layout == D3D12_BARRIER_LAYOUT_UNDEFINED || !written)
           continue;
         SyncTwins(barrier.pResource, barrier.Subresources, CastSource::Blocks);
       }
