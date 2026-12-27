@@ -1,0 +1,12 @@
+# the samples of a pixel each read a typed buffer's word for themselves, and go on with different results
+--- a/src/airconv/dxil_converter.cpp
++++ b/src/airconv/dxil_converter.cpp
+@@ -3066,7 +3066,7 @@
+   // the runs of a pixel's samples have to go on with one result where the shader runs once for the pixel. memory gives
+   // 0 in those that gate_writes leaves out, while Metal reads a texel once for all of them, though ahead of the lock:
+   // at more than one sample such an atomic can still lose others (docs/workarounds.md)
+-  bool shares_results = ctx.shader_type == D3D10_SB_PIXEL_SHADER &&
++  bool shares_results = false && ctx.shader_type == D3D10_SB_PIXEL_SHADER &&
+                         llvm::none_of(calls, [&](CallInst *call) { return opcode(call) == SampleIndex; }) &&
+                         llvm::any_of(calls, [&](CallInst *call) {
+                           return call->getType()->isIntegerTy(64) && !call->use_empty() &&

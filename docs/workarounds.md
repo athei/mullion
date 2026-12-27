@@ -165,9 +165,12 @@ These stay wrong with it:
   end at 2 samples, with the flag already set and a word for each pixel: the run read the flag and kept the lock. The next
   atomic on that lock waited until it gave up, which removes the device. At 4 samples one 64-bit compare-exchange on a
   buffer hung an M5 Max.
-- A 64-bit atomic on a typed buffer or a texture reads the texel under its lock, and at more than one sample Metal does
-  not read it again there: 256 adds of 1 to a texel left it at 1, at 4 samples. In a shader that runs once for each
-  sample adds are lost too. Raw and structured buffers count right.
+- A 64-bit atomic on a texture reads the texel under its lock, and at more than one sample Metal does not read it again
+  there: 256 adds of 1 to a texel left it at 1, at 4 samples. In a shader that runs once for each sample adds are lost
+  too. The same holds for a float exchange on a typed buffer or a texture, and for a 64-bit atomic on a typed buffer in
+  a shader that runs once for the pixel and uses the result of one: from the buffer's memory each run would get a result
+  of its own. Other 64-bit atomics on typed buffers work on that memory and count right, as those on raw and structured
+  buffers do ([`d3d12_atomic64_samples`](../tests/d3d12/d3d12_atomic64_samples.cpp)).
 - After a discard a 64-bit compare-exchange does nothing, and what it returns is undefined. A loop that loads the word
   and repeats the exchange until it returns what was loaded may not end in such a run: on an M5 Max none did, with a
   word of 5.

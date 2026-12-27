@@ -13,10 +13,12 @@
 // - shape 3: and does an atomic on that texel before the store. fxc drops it in shader model 5.0
 // - shape 4: shape 1, but what was read gets to the loop's condition through groupshared memory, whose index the
 //   compiler cannot tell is the one just written
+// - shapes 5 and 6: shape 1 on RWBuffer<uint64_t>, where an add raises the flag, in 6 one whose result is used. only
+//   from shader model 6.6 on
 #pragma once
 
 namespace coherent_waits {
-constexpr UINT groups = 64, threads = 64, turns = 65536, shapes = 5;
+constexpr UINT groups = 64, threads = 64, turns = 65536, shapes = 5, wide_shapes = 2;
 // the flags, and a texel for each thread, 64 to a row
 constexpr UINT width = 64, height = 65, elements = width * height;
 static const char *const kinds[] = {"texture", "typed buffer", "structured buffer", "raw buffer"};
@@ -28,7 +30,11 @@ static const char hlsl[] = R"hlsl(
 globallycoherent RWTexture2D<uint> memory : register(u0);
 #define AT(i) memory[uint2((i) & 63, (i) >> 6)]
 #elif KIND == 1
+#if SHAPE < 5
 globallycoherent RWBuffer<uint> memory : register(u0);
+#else
+globallycoherent RWBuffer<uint64_t> memory : register(u0);
+#endif
 #define AT(i) memory[i]
 #elif KIND == 2
 globallycoherent RWStructuredBuffer<uint> memory : register(u0);
@@ -37,7 +43,7 @@ globallycoherent RWStructuredBuffer<uint> memory : register(u0);
 globallycoherent RWByteAddressBuffer memory : register(u0);
 #endif
 #if KIND < 3
-uint load(uint i) { return AT(i); }
+uint load(uint i) { return uint(AT(i)); }
 void store(uint i, uint value) { AT(i) = value; }
 void add(uint i) { InterlockedAdd(AT(i), 1); }
 #else
@@ -56,7 +62,7 @@ groupshared uint shared_seen[THREADS];
 #if SHAPE == 2 || SHAPE == 3
     store(own, turn);
 #endif
-#if SHAPE == 1
+#if SHAPE == 1 || SHAPE >= 5
     seen = load(group.x - 1 + turn / TURNS);
 #elif SHAPE == 4
     shared_seen[lane] = load(group.x - 1 + turn / TURNS);
@@ -66,7 +72,15 @@ groupshared uint shared_seen[THREADS];
 #endif
     turn++;
   }
+#if SHAPE == 5
+  InterlockedAdd(AT(group.x), 1);
+#elif SHAPE == 6
+  uint64_t before;
+  InterlockedAdd(AT(group.x), 1, before);
+  if (before >= THREADS) seen = 0;
+#else
   store(group.x, 1);
+#endif
   InterlockedAdd(result[seen ? 0 : 1], 1);
   InterlockedMax(result[2], turn);
 }
