@@ -1,13 +1,12 @@
 # a resolve goes into the store of a pass whose end is a timestamp.
-diff --git a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
 --- a/src/d3d12/d3d12_command_list.cpp
 +++ b/src/d3d12/d3d12_command_list.cpp
-@@ -5812,7 +5812,7 @@
-       const bool again = std::ranges::find(resolved_, dst->texture.ptr()) != resolved_.end();
-       if (!again)
-         resolved_.push_back(dst->texture.ptr());
--      if (auto last = allocator_->encoder_last; !again && last->type == EncoderType::Render && !last->stamps) {
-+      if (auto last = allocator_->encoder_last; !again && last->type == EncoderType::Render) {
-         for (auto &color : static_cast<RenderEncoderData *>(last)->colors) {
-           if (!color.attachment || color.store_action != WMTStoreActionStore || color.resolve_attachment ||
-               color.attachment->allocation != source.allocation || !(color.attachment->key == source.key))
+@@ -5839,7 +5839,7 @@
+       // a finished tile must not overwrite pixels another tile still reads, even on this list's first resolve.
+       // a clear alone reads nothing. otherwise the destination had to be in RESOLVE_DEST throughout the pass. a
+       // timestamp at that pass's end does not cover the resolve
+-      if (auto last = allocator_->encoder_last; last->type == EncoderType::Render && !last->stamps &&
++      if (auto last = allocator_->encoder_last; last->type == EncoderType::Render &&
+                                                 (!last->commands || !NamedInPass(pDstResource))) {
+         auto render = static_cast<RenderEncoderData *>(last);
+         auto loads = [](auto &target) { return target.attachment && target.load_action == WMTLoadActionLoad; };
