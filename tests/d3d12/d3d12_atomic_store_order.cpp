@@ -259,8 +259,10 @@ main(int argc, char **argv) {
       for (UINT shape = 0; shape < 19; shape++) {
         const bool wide = type.bytes == 8;
         // Direct3D has 64-bit atomics from shader model 6.6 on. the native ones are unread maxima and minima, so only
-        // shape 0
-        if (wide && (shape || !compiler.dxc || !optional.AtomicInt64OnTypedResourceSupported))
+        // shape 0. the others work on a buffer's memory, while its loads and stores are on texels: 13 uses the result,
+        // which takes a lock, and the rest do not
+        const bool in_memory = wide && kind == 2 && (shape == 1 || shape == 2 || shape == 6 || shape == 13 || shape == 14);
+        if (wide && ((shape && !in_memory) || !compiler.dxc || !optional.AtomicInt64OnTypedResourceSupported))
           continue;
         const bool narrow = shape == 4 || (shape >= 8 && shape <= 10), pixels = shape == 10;
         if (narrow && type.format != DXGI_FORMAT_R32_UINT)
@@ -273,7 +275,7 @@ main(int argc, char **argv) {
                                          "KIND=" + std::to_string(kind),       "SHAPE=" + std::to_string(shape),
                                          "GROUP=" + std::to_string(group),     "SIZE=" + std::to_string(size),
                                          "TEXELS=" + std::to_string(texels),   "GREATER=" + std::string(type.greater),
-                                         "STORED=" + std::string(type.stored), "HIGH=" + std::string(type.high)};
+                                         "STORED=" + std::string(type.stored), "HIGH=" + std::string(shape ? "0" : type.high)};
         const char *profile = wide ? "cs_6_6" : "cs";
         auto write = compiler.compile(hlsl, "write", pixels ? "ps" : profile, defines);
         auto count = compiler.compile(hlsl, "count", profile, defines);
@@ -366,6 +368,12 @@ main(int argc, char **argv) {
         readback->Unmap(0, nullptr);
 
         const auto assembly = converted_calls(converted);
+        // over device and texture memory
+        const UINT both = calls(assembly, "@air.atomic.fence(i32 5,");
+        expect(!in_memory || both >= 2, "%s %s, shape %u: %u fences over both memories, want one on each side", type.name,
+               kinds[kind], shape, both);
+        if (in_memory)
+          continue;
         const UINT atomic = calls(assembly, "@air.atomic_store_explicit_texture"),
                    fences = calls(assembly, "@air.atomic.fence");
         if (wide || narrow || shape == 2 || shape == 3)

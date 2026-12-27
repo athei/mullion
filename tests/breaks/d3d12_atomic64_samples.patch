@@ -1,0 +1,12 @@
+# a 64-bit atomic on a typed buffer reads the texel under its lock, where Metal has one read for all samples
+--- a/src/airconv/dxil_converter.cpp
++++ b/src/airconv/dxil_converter.cpp
+@@ -4411,7 +4411,7 @@
+       }
+       // the memory of a buffer's 64-bit word, null for a texture's
+       Value *memory = nullptr;
+-      bool typed = ty->isIntegerTy(64) && !h.buffer && h.texture->Logical == Texture::texture_buffer && !shares_results;
++      bool typed = ty->isIntegerTy(64) && !h.buffer && false;
+       if (ty->isIntegerTy(64) && (h.buffer || typed))
+         memory = typed ? texel_ptr(*h.texture, a(first))
+                        : unit_ptr(*h.buffer, ir.getInt64Ty(), ir.CreateLShr(byte_address(h, a(first), a(first + 1)), 3));

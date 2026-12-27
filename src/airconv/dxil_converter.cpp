@@ -415,24 +415,24 @@ split_kind(AtomicRMWInst::BinOp op) {
   }
 }
 
-// a shader whose 64-bit atomics are all on raw or structured buffers and all one op that commutes with itself (add,
-// and, or or xor), none using its old value, splits them into 32-bit atomics without the locks (split64): that op.
-// a raw or structured buffer's words are a buffer's memory, whose 32-bit halves Metal has atomics on; a typed
-// buffer's or texture's 64-bit texels are not, and may alias a buffer's words
+// a shader whose 64-bit atomics are all on buffers and all one op that commutes with itself (add, and, or or xor), none
+// using its old value, splits them into 32-bit atomics without the locks (split64): that op. a buffer's words, a typed
+// one's too (texel_ptr), are memory whose 32-bit halves Metal has atomics on; a texture's 64-bit texels are not
 std::optional<AtomicRMWInst::BinOp>
 buffer_split(ArrayRef<CallInst *> calls, const ShaderInfo &info) {
   auto constant = [](Value *v) { return (uint32_t)cast<ConstantInt>(v)->getZExtValue(); };
-  auto raw_buffer = [&](Value *handle) {
+  auto on_buffer = [&](Value *handle) {
     auto made = dyn_cast<CallInst>(handle);
     if (!made || !is_dx_op(made) || opcode(made) != CreateHandle || constant(made->getArgOperand(1)) != UAV)
       return false;
     auto uav = info.uavMap.find(constant(made->getArgOperand(2)));
-    return uav != info.uavMap.end() && uav->second.resource_type == shader::common::ResourceType::NonApplicable;
+    return uav != info.uavMap.end() && (uav->second.resource_type == shader::common::ResourceType::NonApplicable ||
+                                        uav->second.resource_type == shader::common::ResourceType::TextureBuffer);
   };
   std::optional<AtomicRMWInst::BinOp> split;
   for (auto call : calls)
     if (call->getType()->isIntegerTy(64) && (opcode(call) == AtomicBinOp || opcode(call) == AtomicCompareExchange)) {
-      auto kind = opcode(call) == AtomicBinOp && call->use_empty() && raw_buffer(call->getArgOperand(1))
+      auto kind = opcode(call) == AtomicBinOp && call->use_empty() && on_buffer(call->getArgOperand(1))
                       ? split_kind(atomic_op(constant(call->getArgOperand(2))))
                       : std::nullopt;
       if (!kind || (split && *split != *kind))
@@ -2554,6 +2554,15 @@ convert_dxil(
                                     : ir.CreateICmpULT(ir.CreateTrunc(index, units->getType()), units);
     return ir.CreateSelect(within, ptr, Constant::getNullValue(ptr->getType()));
   };
+  // the 64-bit element of a typed buffer in its view's memory (the last qword of AddTexelBuffer's descriptor), null
+  // past the view's end, as unit_ptr has it
+  auto texel_ptr = [&](TextureResourceHandle &t, Value *element) -> Value * {
+    auto i64 = ir.getInt64Ty();
+    auto offset = ir.CreateMul(ir.CreateZExt(element, i64), ir.getInt64(sizeof(uint64_t)));
+    auto ptr = ir.CreateIntToPtr(ir.CreateAdd(dxbc.LoadTextureBufferLast(t), offset), ir.getPtrTy(1));
+    auto within = ir.CreateICmpULT(element, dxbc.DecodeTextureBufferElement(t.Metadata));
+    return ir.CreateSelect(within, ptr, Constant::getNullValue(ptr->getType()));
+  };
   // system inputs read the way DXBC reads them (the coverage mask honors the PSO sample mask)
   auto attribute = [&](shader::common::InputAttribute input, uint32_t component) {
     return dxbc.LoadOperand(
@@ -3055,6 +3064,15 @@ convert_dxil(
                (opcode(call) != AtomicBinOp && opcode(call) != AtomicCompareExchange) || native_extreme(call);
       });
   auto split_buffers = native_extremes ? std::nullopt : buffer_split(calls, info);
+  // the runs of a pixel's samples have to go on with one result where the shader runs once for the pixel. memory gives
+  // 0 in those that gate_writes leaves out, while Metal reads a texel once for all of them, though ahead of the lock:
+  // at more than one sample such an atomic can still lose others (docs/workarounds.md)
+  bool shares_results = ctx.shader_type == D3D10_SB_PIXEL_SHADER &&
+                        llvm::none_of(calls, [&](CallInst *call) { return opcode(call) == SampleIndex; }) &&
+                        llvm::any_of(calls, [&](CallInst *call) {
+                          return call->getType()->isIntegerTy(64) && !call->use_empty() &&
+                                 (opcode(call) == AtomicBinOp || opcode(call) == AtomicCompareExchange);
+                        });
 
   for (auto call : calls) {
     ir.SetInsertPoint(call);
@@ -4392,12 +4410,22 @@ convert_dxil(
         ret = UndefValue::get(ty);
         break;
       }
-      // split_buffers holds only where every 64-bit atomic of the shader is on a raw or structured buffer
-      if (ty->isIntegerTy(64) && split_buffers && h.buffer) {
-        split64(
-            unit_ptr(*h.buffer, ir.getInt64Ty(), ir.CreateLShr(byte_address(h, a(first), a(first + 1)), 3)),
-            atomic_op(constant(a(2))), a(6)
-        );
+      // the memory of a buffer's 64-bit word, null for a texture's
+      Value *memory = nullptr;
+      bool typed = ty->isIntegerTy(64) && !h.buffer && h.texture->Logical == Texture::texture_buffer && !shares_results;
+      if (ty->isIntegerTy(64) && (h.buffer || typed))
+        memory = typed ? texel_ptr(*h.texture, a(first))
+                       : unit_ptr(*h.buffer, ir.getInt64Ty(), ir.CreateLShr(byte_address(h, a(first), a(first + 1)), 3));
+      // a typed buffer's other accesses are on texels: fences of both keep a thread's own in order
+      constexpr auto both =
+          llvm::air::MemFlags(uint32_t(llvm::air::MemFlags::Device) | uint32_t(llvm::air::MemFlags::Texture));
+      // split_buffers holds only where every 64-bit atomic of the shader is on a buffer
+      if (memory && split_buffers) {
+        if (typed)
+          air.CreateAtomicFence(both, llvm::air::ThreadScope::Device);
+        split64(memory, atomic_op(constant(a(2))), a(6));
+        if (typed)
+          air.CreateAtomicFence(both, llvm::air::ThreadScope::Device);
         ret = UndefValue::get(ty);
         break;
       }
@@ -4418,6 +4446,7 @@ convert_dxil(
           Value *key = ir.CreateLoad(i64, t.Range);
           auto n = isa<FixedVectorType>(address->getType()) ? cast<FixedVectorType>(address->getType())->getNumElements() : 1;
           if (t.Logical == Texture::texture_buffer) {
+            // a float's, or a 64-bit one of a shader that shares_results: others work on the memory
             key = ir.CreateAdd(key, ir.CreateMul(ir.CreateZExt(address, i64), ir.getInt64(sizeof(uint64_t))));
             key = ir.CreateLShr(key, std::countr_zero(sizeof(uint64_t)));
           } else {
@@ -4455,10 +4484,9 @@ convert_dxil(
                   }};
         };
         auto code = exchange ? 0 : constant(a(2));
-        auto word = h.buffer ? word_at(unit_ptr(
-                                   *h.buffer, ir.getInt64Ty(), ir.CreateLShr(byte_address(h, a(first), a(first + 1)), 3)
-                               ))
-                             : texel();
+        auto word = memory ? word_at(memory) : texel();
+        if (typed)
+          word.memory = both;
         // a float's operands are its bits, so a compare is of bits (-0.0 is not 0.0)
         auto operand = [&](unsigned i) {
           return float_texel ? ir.CreateZExt(ir.CreateBitCast(a(i), ir.getInt32Ty()), ir.getInt64Ty()) : a(i);

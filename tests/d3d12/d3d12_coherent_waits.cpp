@@ -23,10 +23,15 @@ main(int argc, char **argv) {
   ComPtr<ID3D12CommandQueue> queue;
   D3D12_COMMAND_QUEUE_DESC queue_desc{D3D12_COMMAND_LIST_TYPE_DIRECT};
   CHECK(device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(&queue)));
+  D3D12_FEATURE_DATA_D3D12_OPTIONS9 optional{};
+  device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS9, &optional, sizeof(optional));
+  const bool atomics64 = compiler.dxc && optional.AtomicInt64OnTypedResourceSupported;
   for (UINT kind = 0; kind < std::size(kinds); kind++)
-    for (UINT shape = 0; shape < shapes; shape++) {
+    for (UINT shape = 0; shape < shapes + (kind == 1 && atomics64 ? wide_shapes : 0); shape++) {
+      const bool wide = shape >= shapes;
+      const UINT stride = wide ? sizeof(UINT64) : sizeof(UINT);
       step("%s, shape %u", kinds[kind], shape);
-      auto code = compiler.compile(hlsl, "main", "cs", defines(kind, shape));
+      auto code = compiler.compile(hlsl, "main", wide ? "cs_6_6" : "cs", defines(kind, shape));
       if (!expect(!code.empty(), "the shader compiles"))
         return verdict();
       ComPtr<ID3D12PipelineState> pipeline;
@@ -34,7 +39,9 @@ main(int argc, char **argv) {
       CHECK(device->CreateComputePipelineState(&pso_desc, IID_PPV_ARGS(&pipeline)));
       // a committed resource starts with zeros
       ComPtr<ID3D12Resource> memory;
-      D3D12_UNORDERED_ACCESS_VIEW_DESC uav{DXGI_FORMAT_R32_UINT, D3D12_UAV_DIMENSION_BUFFER};
+      D3D12_UNORDERED_ACCESS_VIEW_DESC uav{
+          wide ? DXGI_FORMAT_R32G32_UINT : DXGI_FORMAT_R32_UINT, D3D12_UAV_DIMENSION_BUFFER
+      };
       if (kind == 0) {
         D3D12_HEAP_PROPERTIES props{D3D12_HEAP_TYPE_DEFAULT};
         D3D12_RESOURCE_DESC desc{D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, width, height, 1, 1, DXGI_FORMAT_R32_UINT,
@@ -42,7 +49,7 @@ main(int argc, char **argv) {
         CHECK(device->CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                                               nullptr, IID_PPV_ARGS(&memory)));
       } else {
-        memory = buffer(device.Get(), D3D12_HEAP_TYPE_DEFAULT, elements * sizeof(UINT),
+        memory = buffer(device.Get(), D3D12_HEAP_TYPE_DEFAULT, elements * stride,
                         D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
         uav.Buffer.NumElements = elements;
         if (kind == 2) {
