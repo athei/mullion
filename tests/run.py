@@ -15,6 +15,7 @@ import concurrent.futures
 import contextlib
 import faulthandler
 import fcntl
+import filecmp
 import functools
 import hashlib
 import json
@@ -135,8 +136,9 @@ def builtin(pe):
 
 
 # the directories a Wine keeps its Direct3D-on-Metal libraries in apart from lib/wine, and loads them from in place of
-# those: MetalSharp's lib/mullion and CrossOver's lib/dxmt. a build installed only into lib/wine runs there unseen
-RUNTIMES = ("mullion", "dxmt")
+# those: MetalSharp's lib/mullion, CrossOver's lib/dxmt and Mach9's lib/wine/d3d12/mullion. a build installed only into
+# lib/wine runs there unseen
+RUNTIMES = ("mullion", "dxmt", "wine/d3d12/mullion")
 
 
 def install_files(files):
@@ -180,6 +182,13 @@ def install(wine, prefix, unix, dlls):
                 if theirs.is_file():
                     copies[theirs] = library
     install_files(copies)
+    # a Wine that loads Mullion from a directory not known here would run its own in place of the build's, and every
+    # answer would be of that one
+    installed = {(target.parent.name, target.name): source for target, source in copies.items()}
+    for path in sorted({*copies, *(wine / "lib").rglob("mullionmetal.*")}):
+        source = installed.get((path.parent.name, path.name))
+        if source and not filecmp.cmp(source, path, shallow=False):
+            sys.exit(f"{path} is not the build's {source}: the tests could run on it")
 
 
 def clone(wine, to):
