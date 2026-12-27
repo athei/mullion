@@ -526,6 +526,13 @@ EndsWithoutWrites(Function &F, FunctionAnalysisManager &AM) {
   return LI.empty() || Loops(F, AM).End();
 }
 
+PreservedAnalyses
+CheckLoopsPass::run(Function &F, FunctionAnalysisManager &AM) {
+  if (F.hasFnAttribute(kIfLoopsEnd) && EndsWithoutWrites(F, AM))
+    F.removeFnAttr(kIfLoopsEnd);
+  return PreservedAnalyses::all();
+}
+
 // the fragment function's sample index, or null
 static Argument *
 SampleIndex(const Function &F) {

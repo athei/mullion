@@ -15,6 +15,17 @@ namespace llvm::air {
 bool EndsWithoutWrites(Function &F, FunctionAnalysisManager &AM);
 
 /**
+ * On a function that the converter made in a way that is only right if EndsWithoutWrites. CheckLoopsPass takes it off
+ * one for which that is true, and SM50Compile converts one that still has it again without what depends on it.
+ */
+constexpr const char *kIfLoopsEnd = "mullion.if-loops-end";
+
+class CheckLoopsPass : public PassInfoMixin<CheckLoopsPass> {
+public:
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &AM);
+};
+
+/**
  * Makes a fragment function's read of a texel anew for each sample where a store or atomic of the function to the same
  * texture can come before it. Metal's compiler does a read once for all samples of a pixel if they have the texel in
  * common, ahead of the shader's own writes and out of the loop it is in. Neither a fence nor a barrier keeps it in

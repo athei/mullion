@@ -19,6 +19,8 @@
 #include <system_error>
 
 #include "dxbc_converter.hpp"
+#include "transforms/waiting_loops.hpp"
+#include <optional>
 
 using namespace llvm;
 
@@ -101,18 +103,16 @@ llvm::Error convertDXBC(
 
 static ExitOnError ExitOnErr;
 
-int main(int argc, char **argv) {
-  InitLLVM X(argc, argv);
-
-  ExitOnErr.setBanner(std::string(argv[0]) + ": error: ");
-
+// the exit code, or nothing for a shader that has to be converted again as one whose loops may wait (kIfLoopsEnd)
+static std::optional<int>
+Convert(char **argv, bool loops_may_wait) {
+  mullion::dxbc::loops_may_wait = loops_may_wait;
   LLVMContext Context;
   Context.setDiagnosticHandler(
     std::make_unique<LLVMDisDiagnosticHandler>(argv[0])
   );
   // what the converter means by its pointers (air_typed.hpp), while this context is used
   mullion::air::typed::Scope typed_scope(Context);
-  cl::ParseCommandLineOptions(argc, argv, "DXBC to Metal AIR transpiler\n");
 
   // bool FastMath = true;
   // for (StringRef Flag : f) {
@@ -137,7 +137,8 @@ int main(int argc, char **argv) {
     }
   }
 
-  ErrorOr<std::unique_ptr<MemoryBuffer>> FileOrErr =
+  // read once, as the standard input can be
+  static ErrorOr<std::unique_ptr<MemoryBuffer>> FileOrErr =
     MemoryBuffer::getFileOrSTDIN(InputFilename, /*IsText=*/false);
   if (std::error_code EC = FileOrErr.getError()) {
     SMDiagnostic(
@@ -382,6 +383,8 @@ int main(int argc, char **argv) {
   } else {
     if (!mullion::runOptimizationPasses(M, errs()))
       return 1;
+    if (any_of(M, [](auto &F) { return F.hasFnAttribute(air::kIfLoopsEnd); }))
+      return std::nullopt;
   }
 
   mullion::linkMSAD(M);
@@ -411,4 +414,12 @@ int main(int argc, char **argv) {
   Out->keep();
 
   return 0;
+}
+
+int main(int argc, char **argv) {
+  InitLLVM X(argc, argv);
+  ExitOnErr.setBanner(std::string(argv[0]) + ": error: ");
+  cl::ParseCommandLineOptions(argc, argv, "DXBC to Metal AIR transpiler\n");
+  auto Done = Convert(argv, false);
+  return Done ? *Done : *Convert(argv, true);
 }

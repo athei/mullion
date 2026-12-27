@@ -1,0 +1,12 @@
+# SV_Coverage has only the samples that passed the tests that come before the shader
+--- a/src/airconv/dxbc_converter.cpp
++++ b/src/airconv/dxbc_converter.cpp
+@@ -784,7 +784,7 @@
+       coverage = func_signature.DefineInput(air::InputInputCoverage{});
+     // one defined before the sample index is SV_Coverage's, or the centroid's of the position or of barycentrics
+     // the lanes of a coarse pixel choose the one that writes in each sample's run, and two could with other samples
+-    bool post_depth = coverage == sample + 1 && func_signature.EarlyFragmentTests() && !takes_centroids &&
++    bool post_depth = coverage != ~0u && func_signature.EarlyFragmentTests() && !takes_centroids &&
+                       !(pso_data && pso_data->conservative) && !coarse_shading && !loops_may_wait;
+     if (post_depth)
+       func_signature.UsePostDepthCoverage();

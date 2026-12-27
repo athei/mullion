@@ -1451,6 +1451,7 @@ Instruction readInstruction(
     assert(Inst.m_Operands[1].m_IndexType[0] == microsoft::D3D10_SB_OPERAND_INDEX_IMMEDIATE32);
     auto regid = Inst.m_Operands[1].m_Index[0].m_RegIndex;
     shader_info.pull_mode_reg_mask |= (1 << regid);
+    shader_info.evaluates_centroid = true;
     return InstInterpolateCentroid {
       .dst = readDstOperand(Inst.m_Operands[0], phase, OperandDataType::Float),
       .regid = regid,

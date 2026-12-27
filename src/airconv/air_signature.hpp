@@ -661,6 +661,9 @@ public:
   const std::vector<FunctionOutput> &Outputs() const { return outputs; }
   bool EarlyFragmentTests() const { return early_fragment_tests; }
   void UseLateFragmentTests() { early_fragment_tests = false; }
+  // the input coverage has only the samples that passed the early fragment tests. a function has one coverage: given
+  // two inputs, Metal puts the one from before the tests in both
+  void UsePostDepthCoverage() { post_depth_coverage = true; }
   // a fragment function's inputs at the centroid at the center instead
   void CenterCentroids();
   void UseMaxWorkgroupSize(uint32_t size) { max_work_group_size = size; }
@@ -677,6 +680,7 @@ private:
   std::vector<MeshVertexOutput> mesh_vertex_outputs;
   std::vector<MeshPrimitiveOutput> mesh_primitive_outputs;
   bool early_fragment_tests = false;
+  bool post_depth_coverage = false;
   uint32_t max_work_group_size = 0;
   uint32_t max_mesh_work_group_size = 0;
 };

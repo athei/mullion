@@ -883,8 +883,10 @@ auto FunctionSignatureBuilder::CreateFunction(
           return get_llvm_type(target.type, context);
         },
         [&](const InputInputCoverage &) {
-          metadata_field.string("air.sample_mask_in")
-            ->string("air.arg_type_name")
+          metadata_field.string("air.sample_mask_in");
+          if (post_depth_coverage)
+            metadata_field.string("air.post_depth_coverage");
+          metadata_field.string("air.arg_type_name")
             ->string("uint") // HARDCODED
             ->string("air.arg_name")
             ->string("mtl_sample_mask");
