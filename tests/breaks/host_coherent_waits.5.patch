@@ -1,0 +1,12 @@
+# a pixel shader that waits for its own store without a limit of turns keeps the store
+--- a/src/airconv/transforms/waiting_loops.cpp
++++ b/src/airconv/transforms/waiting_loops.cpp
+@@ -479,7 +479,7 @@
+ 
+ PreservedAnalyses
+ CheckLoopsPass::run(Function &F, FunctionAnalysisManager &AM) {
+-  if (F.hasFnAttribute(kIfLoopsEnd) && EndsWithoutWrites(F, AM))
++  if (F.hasFnAttribute(kIfLoopsEnd))
+     F.removeFnAttr(kIfLoopsEnd);
+   return PreservedAnalyses::all();
+ }

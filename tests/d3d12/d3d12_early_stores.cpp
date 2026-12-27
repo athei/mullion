@@ -49,6 +49,13 @@ float4 draw(uint2 at) {
     discard;
   return draw(uint2(pos.xy));
 }
+// a loop that reads what the shader stores, and takes the same turns whatever it reads
+[earlydepthstencil] float4 reads(float4 pos : SV_Position) : SV_Target {
+  float4 color = draw(uint2(pos.xy));
+  [loop] for (uint i = 0; i < 3; i++)
+    color += texels[uint2(pos.xy) ^ i];
+  return color;
+}
 )hlsl";
 
 int
@@ -81,8 +88,9 @@ main(int argc, char **argv) {
       "WIDTH=" + std::to_string(width), "HEIGHT=" + std::to_string(height), "OUTSIDE=0xdead"
   };
   auto vs = compiler.compile(hlsl, "vs", "vs", defines);
-  std::string ps[2] = {compiler.compile(hlsl, "all", "ps", defines), compiler.compile(hlsl, "half_kept", "ps", defines)};
-  if (!expect(!vs.empty() && !ps[0].empty() && !ps[1].empty(), "HLSL compiles"))
+  std::string ps[3] = {compiler.compile(hlsl, "all", "ps", defines), compiler.compile(hlsl, "half_kept", "ps", defines),
+                       compiler.compile(hlsl, "reads", "ps", defines)};
+  if (!expect(!vs.empty() && !ps[0].empty() && !ps[1].empty() && !ps[2].empty(), "HLSL compiles"))
     return verdict();
   ComPtr<ID3D12Device> device;
   CHECK(make_device(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)));
@@ -190,15 +198,19 @@ main(int argc, char **argv) {
     device->CreateDepthStencilView(depth.Get(), nullptr, dsv);
 
     for (UINT test = 0; test < tests; test++)
-      for (UINT discards = 0; discards < 2; discards++) {
+      for (UINT shader = 0; shader < std::size(ps); shader++) {
+        const bool discards = shader == 1;
         // 2 is no forced sample count (D3D12_RASTERIZER_DESC)
         if (test == no_target && samples == 2)
           continue;
-        step("%u samples, %s%s", samples, test_names[test], discards ? ", every second row discarded" : "");
+        step("%u samples, %s%s", samples, test_names[test],
+             discards      ? ", every second row discarded"
+             : shader == 2 ? ", a loop that reads"
+                           : "");
         D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
         desc.pRootSignature = rs.Get();
         desc.VS = bytecode(vs);
-        desc.PS = bytecode(ps[discards]);
+        desc.PS = bytecode(ps[shader]);
         desc.BlendState.RenderTarget[0].RenderTargetWriteMask = 15;
         desc.SampleMask = ~0u;
         desc.RasterizerState = {D3D12_FILL_MODE_SOLID, D3D12_CULL_MODE_NONE};

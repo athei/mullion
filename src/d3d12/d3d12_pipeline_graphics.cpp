@@ -725,11 +725,11 @@ CompileFunction(
     }
     case SM50_SHADER_PSO_PIXEL_SHADER: {
       auto &[next, type, mask, dual, depth, formats, statistics, coverage, centered, single, paired, clips,
-             culls, cull_depth, blend, bounds, late, early, conservative, coarse, rate, quads, diamonds, biased, hull,
-             forced, programmable, unorm24] = *(SM50_SHADER_PSO_PIXEL_SHADER_DATA *)arg;
+             culls, cull_depth, blend, bounds, late, late_stores, early, conservative, coarse, rate, quads, diamonds,
+             biased, hull, forced, programmable, unorm24] = *(SM50_SHADER_PSO_PIXEL_SHADER_DATA *)arg;
       hash(mask, dual, depth, formats, statistics, coverage, centered, single, paired, clips, culls, cull_depth,
-           blend, bounds, late, early, conservative, coarse, rate, quads, diamonds, biased, hull, forced, programmable,
-           unorm24);
+           blend, bounds, late, late_stores, early, conservative, coarse, rate, quads, diamonds, biased, hull, forced,
+           programmable, unorm24);
       break;
     }
     case SM50_SHADER_IA_INPUT_LAYOUT: {
@@ -2126,7 +2126,8 @@ public:
                            pDesc->BlendState.AlphaToCoverageEnable || (sample_mask & samples_mask) != samples_mask ||
                            clips || culls || conservative || forced;
       data_ps.early_stores = ref_ps.PixelShader.EarlyStores && samples > 1 && (tests || takes_samples);
-      data_ps.late_tests = ref_ps.PixelShader.EarlyStores && samples > 1 && !data_ps.early_stores;
+      data_ps.late_stores = ref_ps.PixelShader.EarlyStores && samples > 1 && !data_ps.early_stores;
+      data_ps.late_tests = false;
       data_ps.conservative = conservative;
       data_ps.conservative_hull = conservative_hull;
       data_ps.forced_samples = forced ? pDesc->RasterizerState.ForcedSampleCount : 0;

@@ -650,6 +650,7 @@ llvm::Error convert_dxbc_pixel_shader(
   uint32_t *pso_pixel_formats = nullptr;
   bool pso_alpha_to_coverage = false;
   bool early_tests = func_signature.EarlyFragmentTests();
+  bool keeps_stores = true, needs_ends = false;
   SM50_SHADER_PSO_PIXEL_SHADER_DATA *pso_data = nullptr;
   // a target-independent rasterizer's samples, which the shader finds covered itself (forced_samples)
   uint32_t forced = 0;
@@ -660,7 +661,10 @@ llvm::Error convert_dxbc_pixel_shader(
     pso_sample_mask = pso_data->sample_mask;
     pso_pixel_formats = pso_data->pixel_formats;
     pso_alpha_to_coverage = pso_data->alpha_to_coverage && (pShaderInternal->pso_valid_output_reg_mask & 1);
-    if (pso_data->late_tests)
+    // a loop that reads what the shader stores may wait for it (kIfLoopsEnd)
+    keeps_stores = !shader_info->loop_reads_uav || !loops_may_wait;
+    needs_ends = shader_info->loop_reads_uav && !loops_may_wait && (pso_data->early_stores || pso_data->late_stores);
+    if (pso_data->late_tests || (pso_data->late_stores && keeps_stores))
       func_signature.UseLateFragmentTests();
   }
   SM50_SHADER_METAL_VERSION metal_version = SM50_SHADER_METAL_310;
@@ -769,7 +773,6 @@ llvm::Error convert_dxbc_pixel_shader(
         return in && (in->interpolation == air::Interpolation::centroid_perspective ||
                       in->interpolation == air::Interpolation::centroid_no_perspective);
       });
-  bool post_depth = false;
   bool writes = std::any_of(shader_info->uavMap.begin(), shader_info->uavMap.end(), [](auto &uav) {
     return uav.second.written || uav.second.with_counter;
   });
@@ -781,10 +784,11 @@ llvm::Error convert_dxbc_pixel_shader(
       coverage = func_signature.DefineInput(air::InputInputCoverage{});
     // one defined before the sample index is SV_Coverage's, or the centroid's of the position or of barycentrics
     // the lanes of a coarse pixel choose the one that writes in each sample's run, and two could with other samples
-    post_depth = coverage == sample + 1 && func_signature.EarlyFragmentTests() && !takes_centroids &&
-                 !(pso_data && pso_data->conservative) && !coarse_shading && !loops_may_wait;
+    bool post_depth = coverage == sample + 1 && func_signature.EarlyFragmentTests() && !takes_centroids &&
+                      !(pso_data && pso_data->conservative) && !coarse_shading && !loops_may_wait;
     if (post_depth)
       func_signature.UsePostDepthCoverage();
+    needs_ends |= post_depth;
   }
   // D3D tests clip distances at each sample and never cuts the primitive (D3D11.3 15.4.1); Metal cuts it, and runs a
   // pixel on the cut once for each piece. a pipeline whose runs are seen gives the distances here as varyings
@@ -987,7 +991,7 @@ llvm::Error convert_dxbc_pixel_shader(
   uint32_t view_idx = DefineViewInstance(func_signature, pArgs);
   auto [function, function_metadata] =
     func_signature.CreateFunction(name, context, module, 0, false);
-  if (post_depth)
+  if (needs_ends)
     function->addFnAttr(llvm::air::kIfLoopsEnd);
 
   auto entry_bb = llvm::BasicBlock::Create(context, "entry", function);
@@ -1354,7 +1358,7 @@ llvm::Error convert_dxbc_pixel_shader(
       .pso_sample_mask = pso_sample_mask,
       .pso_single_raster_sample = pso_data && pso_data->single_raster_sample,
       .pso_forced_samples = forced != 0,
-      .pso_early_stores = pso_data && pso_data->early_stores && !pso_data->late_tests,
+      .pso_early_stores = pso_data && pso_data->early_stores && !pso_data->late_tests && keeps_stores,
       .shader_type = pShaderInternal->shader_type,
       .metal_version = metal_version,
       .simd_width = sm50_common ? sm50_common->simd_width : 0,
@@ -2404,7 +2408,7 @@ static int SM50InitializeUncached(
       pRefl->PixelShader.DepthOutput = sm50_shader->ps_depth_output;
       pRefl->PixelShader.EarlyTests = sm50_shader->func_signature.EarlyFragmentTests();
       pRefl->PixelShader.EarlyStores =
-          pRefl->PixelShader.EarlyTests && !sm50_shader->shader_info.loop_reads_uav &&
+          pRefl->PixelShader.EarlyTests &&
           std::ranges::any_of(sm50_shader->shader_info.uavMap, [](auto &uav) {
             return uav.second.written && uav.second.resource_type != mullion::shader::common::ResourceType::NonApplicable;
           });

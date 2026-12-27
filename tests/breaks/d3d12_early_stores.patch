@@ -6,9 +6,9 @@
                             pDesc->BlendState.AlphaToCoverageEnable || (sample_mask & samples_mask) != samples_mask ||
                             clips || culls || conservative || forced;
 -      data_ps.early_stores = ref_ps.PixelShader.EarlyStores && samples > 1 && (tests || takes_samples);
--      data_ps.late_tests = ref_ps.PixelShader.EarlyStores && samples > 1 && !data_ps.early_stores;
+-      data_ps.late_stores = ref_ps.PixelShader.EarlyStores && samples > 1 && !data_ps.early_stores;
 +      data_ps.early_stores = false;
-+      data_ps.late_tests = ref_ps.PixelShader.EarlyStores && samples > 1 && !(tests || takes_samples);
++      data_ps.late_stores = ref_ps.PixelShader.EarlyStores && samples > 1 && !(tests || takes_samples);
+       data_ps.late_tests = false;
        data_ps.conservative = conservative;
        data_ps.conservative_hull = conservative_hull;
-       data_ps.forced_samples = forced ? pDesc->RasterizerState.ForcedSampleCount : 0;

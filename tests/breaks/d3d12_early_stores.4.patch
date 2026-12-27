@@ -1,0 +1,12 @@
+# a pixel shader with early tests and a loop that reads a view loses its stores
+--- a/src/airconv/dxbc_converter.cpp
++++ b/src/airconv/dxbc_converter.cpp
+@@ -662,7 +662,7 @@
+     pso_pixel_formats = pso_data->pixel_formats;
+     pso_alpha_to_coverage = pso_data->alpha_to_coverage && (pShaderInternal->pso_valid_output_reg_mask & 1);
+     // a loop that reads what the shader stores may wait for it (kIfLoopsEnd)
+-    keeps_stores = !shader_info->loop_reads_uav || !loops_may_wait;
++    keeps_stores = !shader_info->loop_reads_uav;
+     needs_ends = shader_info->loop_reads_uav && !loops_may_wait && (pso_data->early_stores || pso_data->late_stores);
+     if (pso_data->late_tests || (pso_data->late_stores && keeps_stores))
+       func_signature.UseLateFragmentTests();
