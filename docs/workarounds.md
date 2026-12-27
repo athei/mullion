@@ -144,7 +144,8 @@ The tests are [`host_waiting_loops`](../tests/host/waiting_loops.cpp),
 [`d3d12_exchange_loops`](../tests/d3d12/d3d12_exchange_loops.cpp).
 
 Metal runs a fragment function that writes memory once for each covered sample, where Direct3D runs a pixel shader once
-for the pixel. The converter lets the run of the first covered sample write. In the others
+for the pixel. A shader that Direct3D runs at sample frequency, for `SV_SampleIndex` or an input at the sample, writes in
+every run. Of any other the converter lets the run of the first covered sample write. In its other runs
 
 - a store is left out, and an atomic is too and returns 0
 - a compare-exchange on a typed buffer or a texture is left out and returns the value it compares with
