@@ -71,6 +71,38 @@ def main():
         if (wine / "lib/dxmt/x86_64-unix/mullionmetal.so").read_bytes() != b"unix":
             failures.append("the Intel runtime still holds its old bridge")
 
+        # Mach9 loads Mullion from a tree of its own beside other Direct3D 12 implementations. A library the tree
+        # does not have is not added.
+        tree = wine / "lib/wine/d3d12/mullion"
+        for name in ("x86_64-unix/mullionmetal.so", "aarch64-unix/mullionmetal.so", "x86_64-windows/mullionmetal.dll"):
+            (tree / name).parent.mkdir(parents=True)
+            (tree / name).write_bytes(b"old")
+        pe_side = libraries["mullionmetal.dll"]
+        marked = bytearray(pe_side.read_bytes().ljust(0x60, b"\0"))
+        marked[0x3C:0x40], marked[0x40:0x50] = (0x60).to_bytes(4, "little"), b"Wine builtin DLL"
+        pe_side.write_bytes(bytes(marked) + b"PE\0\0" + (0x8664).to_bytes(2, "little") + bytes(18))
+        run.install(wine, prefix, unix, {pe_side: "x86_64", libraries["d3d12.dll"]: "x86_64"})
+        if (tree / "x86_64-unix/mullionmetal.so").read_bytes() != b"unix":
+            failures.append("Mach9's Mullion tree still holds its old bridge")
+        if (tree / "x86_64-windows/mullionmetal.dll").read_bytes() != pe_side.read_bytes():
+            failures.append("Mach9's Mullion tree still holds its old library")
+        if (tree / "aarch64-unix/mullionmetal.so").read_bytes() != b"old":
+            failures.append("an Intel test replaced the ARM bridge of Mach9's Mullion tree")
+        if (tree / "x86_64-windows/d3d12.dll").exists():
+            failures.append("a library the tree did not have was added to it")
+
+        # A Wine with a copy the runner does not know could load that one: its tests would not be of the build.
+        unknown = wine / "lib/wine/other/x86_64-unix/mullionmetal.so"
+        unknown.parent.mkdir(parents=True)
+        unknown.write_bytes(b"old")
+        try:
+            run.install(wine, prefix, unix, {pe_side: "x86_64"})
+            failures.append("a bridge of another build in an unknown directory is not noticed")
+        except SystemExit as stopped:
+            if str(unknown) not in str(stopped):
+                failures.append(f"the runner stops without the name of the other bridge: {stopped}")
+        unknown.unlink()
+
         # The same Wine can be reached through different paths and temporary directories.
         alias = root / "alias"
         alias.symlink_to(wine, target_is_directory=True)
