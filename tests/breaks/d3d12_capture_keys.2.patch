@@ -1,0 +1,12 @@
+# a capture key that is held starts one capture after the other
+--- a/src/mullion/mullion_capture.cpp
++++ b/src/mullion/mullion_capture.cpp
+@@ -211,7 +211,7 @@
+       bool down = GetAsyncKeyState(capture_key_) & 0x8000;
+       for (auto [key, other] : capture_modifiers_)
+         down = down && ((GetAsyncKeyState(key) & 0x8000) || (GetAsyncKeyState(other) & 0x8000));
+-      if (down && !was_down)
++      if (down)
+         key_pressed_ = true;
+       was_down = down;
+     }

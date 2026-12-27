@@ -1,10 +1,9 @@
 # a queue made after the last one went captures the frame again.
-diff --git a/src/mullion/mullion_capture.cpp b/src/mullion/mullion_capture.cpp
 --- a/src/mullion/mullion_capture.cpp
 +++ b/src/mullion/mullion_capture.cpp
-@@ -118,8 +118,7 @@
-   if (--capture.holds)
-     return;
+@@ -265,8 +265,7 @@
+     capture.key_thread_.join();
+ #endif
    if (capture.state == State::Capturing) {
 -    capture.state = State::Idle;
 -    capture.next_capture_frame = 0;

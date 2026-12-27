@@ -1,0 +1,11 @@
+# Present reads the capture key on the program's thread
+--- a/src/mullion/mullion_capture.cpp
++++ b/src/mullion/mullion_capture.cpp
+@@ -221,6 +221,7 @@
+   bool
+   shouldCaptureNextFrame() {
+ #ifdef _WIN32
++    key_pressed_ = key_pressed_ || (GetAsyncKeyState(capture_key_) & 1);
+     return key_pressed_.exchange(false) && state == State::Idle;
+ #else
+     return false;
