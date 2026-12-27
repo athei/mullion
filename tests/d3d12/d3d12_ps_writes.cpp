@@ -10,7 +10,9 @@
 // where the tests come first, a pixel runs once if any of its samples passes them, whichever that is: 16.12.1, "If the
 // tests do not pass, the Pixel Shader is not invoked". 16.3.2: "The InputCoverage bitfield is not affected by
 // depth/stencil tests". 3.5.5: a centroid is taken from the samples covered, not from those that pass. a slope in the
-// depth buffer lets some samples of the pixels along it pass
+// depth buffer lets some samples of the pixels along it pass.
+// a typed store is held to the same: a RWBuffer<uint> whose descriptor is a structured view, which Mullion stores to
+// without a Metal texture, has a 1 for each pixel that ran, and for each past its discard
 #include "d3d12_test.hpp"
 #include "../raster_samples.hpp"
 #include <bit>
@@ -18,6 +20,7 @@
 static const char writes[] = R"hlsl(
 StructuredBuffer<float4> positions : register(t0);
 RWStructuredBuffer<uint> counts : register(u1);
+RWBuffer<uint> typed : register(u2);
 struct Vertex { float4 position : SV_Position; float2 at : TEXCOORD0; };
 Vertex vs(uint id : SV_VertexID) {
   Vertex o = {positions[id], positions[id].xy};
@@ -37,6 +40,14 @@ float4 ps_sample(float4 p : SV_Position, uint sample : SV_SampleIndex) : SV_Targ
 float4 ps_input(float4 p : SV_Position, sample float2 at : TEXCOORD0) : SV_Target { return run(p) + at.x; }
 float4 ps_window(float4 p : SV_Position, noperspective sample float2 at : TEXCOORD0) : SV_Target {
   return run(p) + at.x;
+}
+float4 ps_typed(float4 p : SV_Position) : SV_Target {
+  uint pixel = uint(p.y) * WIDTH + uint(p.x);
+  typed[pixel] = 1;
+  if (pixel % 3 == 0)
+    discard;
+  typed[WIDTH * HEIGHT + pixel] = 1;
+  return 0;
 }
 )hlsl";
 // a slope, partly in front of a full-screen triangle at 0.5, and a clip distance across that. neither changes sides at
@@ -320,13 +331,15 @@ main(int argc, char **argv) {
   auto vs = compiler.compile(writes, "vs", "vs", defines);
   // what makes a shader run per sample, if it does
   enum Frequency { Pixel, Index, Input, Window };
+  constexpr int Typed = Window + 1;
   static const char *const frequencies[] = {"pixel frequency", "sample frequency by SV_SampleIndex",
                                             "sample frequency by an input",
                                             "sample frequency by an input without perspective"};
   std::string ps[] = {compiler.compile(writes, "ps_pixel", "ps", defines),
                       compiler.compile(writes, "ps_sample", "ps", defines),
                       compiler.compile(writes, "ps_input", "ps", defines),
-                      compiler.compile(writes, "ps_window", "ps", defines)};
+                      compiler.compile(writes, "ps_window", "ps", defines),
+                      compiler.compile(writes, "ps_typed", "ps", defines)};
   bool compiled = !vs.empty();
   for (auto &code : ps)
     compiled &= !code.empty();
@@ -334,8 +347,12 @@ main(int argc, char **argv) {
     return verdict();
   ComPtr<ID3D12Device> device;
   CHECK(make_device(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)));
-  D3D12_ROOT_PARAMETER params[2] = {{D3D12_ROOT_PARAMETER_TYPE_SRV}, {D3D12_ROOT_PARAMETER_TYPE_UAV}};
+  D3D12_ROOT_PARAMETER params[3] = {
+      {D3D12_ROOT_PARAMETER_TYPE_SRV}, {D3D12_ROOT_PARAMETER_TYPE_UAV}, {D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE}
+  };
   params[1].Descriptor.ShaderRegister = 1;
+  const D3D12_DESCRIPTOR_RANGE range{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 2};
+  params[2].DescriptorTable = {1, &range};
   auto rs = root_signature(device.Get(), {UINT(std::size(params)), params});
   auto c = base("inner triangle with partly covered edge pixels");
   c.vertices = {vertex(1.3f, 1.1f), vertex(width - 1.3f, 2.2f), vertex(2.1f, height - 1.4f)};
@@ -353,6 +370,13 @@ main(int argc, char **argv) {
   void *zero;
   CHECK(zeros->Map(0, nullptr, &zero));
   memset(zero, 0, words * 4);
+  ComPtr<ID3D12DescriptorHeap> views;
+  const D3D12_DESCRIPTOR_HEAP_DESC views_desc{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1,
+                                              D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
+  CHECK(device->CreateDescriptorHeap(&views_desc, IID_PPV_ARGS(&views)));
+  D3D12_UNORDERED_ACCESS_VIEW_DESC structured{DXGI_FORMAT_UNKNOWN, D3D12_UAV_DIMENSION_BUFFER};
+  structured.Buffer = {0, words, 4};
+  device->CreateUnorderedAccessView(counts.Get(), nullptr, &structured, views->GetCPUDescriptorHandleForHeapStart());
   ComPtr<ID3D12CommandQueue> queue;
   ComPtr<ID3D12CommandAllocator> allocator;
   ComPtr<ID3D12GraphicsCommandList> list;
@@ -371,6 +395,7 @@ main(int argc, char **argv) {
     bool uav_only;
     Frequency frequency;
     UINT mask = ~0u;
+    bool typed = false;
   };
   std::vector<Mode> modes;
   for (UINT samples : {1u, 2u, 4u, 8u})
@@ -385,9 +410,13 @@ main(int argc, char **argv) {
   // sample-frequency runs are invalid without render targets (3.5.6.4)
   for (UINT samples : {0u, 4u, 8u})
     modes.push_back({samples, true, Pixel});
+  // 0x2 has no sample of a target of 1, 0x10 none of one of 4, and 0x8 none of some pixels at the edges
+  for (auto [samples, mask] : std::initializer_list<std::pair<UINT, UINT>>{
+           {1, ~0u}, {1, 0x2}, {4, ~0u}, {4, 0x8}, {4, 0x10}})
+    modes.push_back({samples, false, Pixel, mask, true});
   for (auto mode : modes) {
-    step("%u samples, %s, %s, sample mask %#x", mode.samples, mode.uav_only ? "UAVs alone" : "render target",
-         frequencies[mode.frequency], mode.mask);
+    step("%u samples, %s, %s, sample mask %#x%s", mode.samples, mode.uav_only ? "UAVs alone" : "render target",
+         frequencies[mode.frequency], mode.mask, mode.typed ? ", typed stores through a structured view" : "");
     D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS levels{colour, std::max(mode.samples, 1u)};
     CHECK(device->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &levels, sizeof(levels)));
     // 4x is required of every render target format, 8x is optional (format support for feature level 11_0
@@ -398,7 +427,7 @@ main(int argc, char **argv) {
       continue;
     D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
     desc.pRootSignature = rs.Get();
-    desc.VS = bytecode(vs), desc.PS = bytecode(ps[mode.frequency]);
+    desc.VS = bytecode(vs), desc.PS = bytecode(ps[mode.typed ? Typed : mode.frequency]);
     desc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
     desc.SampleMask = mode.mask;
     desc.RasterizerState = {D3D12_FILL_MODE_SOLID, D3D12_CULL_MODE_NONE};
@@ -425,7 +454,10 @@ main(int argc, char **argv) {
     transition(list.Get(), counts.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     const D3D12_VIEWPORT viewport{0, 0, float(width), float(height), 0, 1};
     const D3D12_RECT scissor{0, 0, LONG(width), LONG(height)};
+    ID3D12DescriptorHeap *heaps[] = {views.Get()};
+    list->SetDescriptorHeaps(1, heaps);
     list->SetGraphicsRootSignature(rs.Get());
+    list->SetGraphicsRootDescriptorTable(2, views->GetGPUDescriptorHandleForHeapStart());
     list->SetGraphicsRootShaderResourceView(0, positions->GetGPUVirtualAddress());
     list->SetGraphicsRootUnorderedAccessView(1, counts->GetGPUVirtualAddress());
     list->OMSetRenderTargets(!mode.uav_only, mode.uav_only ? nullptr : &rtv, FALSE, nullptr);
@@ -462,7 +494,7 @@ main(int argc, char **argv) {
                got[pixels + p], runs, after);
     }
     expect(!wrong, "%u pixels ran or wrote a wrong number of times", wrong);
-    expect(got[2 * pixels] == kept, "%u added past the discard, want %u", got[2 * pixels], kept);
+    expect(mode.typed || got[2 * pixels] == kept, "%u added past the discard, want %u", got[2 * pixels], kept);
     expect(mode.samples < 2 || partial, "no pixel is partly covered at %u samples", mode.samples);
     expect(mode.mask == ~0u || left_out, "the sample mask %#x leaves out no covered pixel", mode.mask);
     readback->Unmap(0, nullptr);

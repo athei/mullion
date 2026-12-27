@@ -1,0 +1,12 @@
+# no run's writes count
+--- a/src/airconv/dxbc_converter.cpp
++++ b/src/airconv/dxbc_converter.cpp
+@@ -389,7 +389,7 @@
+   for (auto write : writes) {
+     auto head = write->getParent();
+     auto then = llvm::SplitBlockAndInsertIfThen(
+-        new llvm::LoadInst(llvm::Type::getInt1Ty(function.getContext()), live, "", write->getIterator()), write, false
++        llvm::ConstantInt::getFalse(function.getContext()), write, false
+     );
+     write->moveBefore(then->getIterator());
+     if (write->use_empty())

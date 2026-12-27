@@ -1,7 +1,8 @@
 // contract: variable rate shading, tier 2 (D3D12 Variable Rate Shading spec), of pixel shaders with and without a
 // discard. at a coarse rate (1x2, 2x1, 2x2 of RSSetShadingRate) the pixel shader runs once for each coarse pixel, its
 // inputs at the coarse pixel's center, and its outputs, the values its UAV operations return among them, go to every
-// covered pixel of the coarse pixel. a shader without a discard writes every covered pixel, and a later opaque draw
+// covered pixel of the coarse pixel. its typed store is there once, through a structured view as well, which Mullion
+// stores to without a Metal texture. a shader without a discard writes every covered pixel, and a later opaque draw
 // over it replaces it there; a shader's discard drops the whole coarse pixel; and the depth bounds test, which tests
 // each pixel's stored depth, drops pixels one at a time, inside a coarse pixel as elsewhere, whether the shader's tests
 // come before it ([earlydepthstencil]) or not.
@@ -20,6 +21,7 @@ template <D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type, typename Data> struct aligna
 static const char hlsl[] = R"hlsl(
 cbuffer C : register(b0) { uint half_target; float value; uint discarding; };
 RWByteAddressBuffer counts : register(u0);
+RWBuffer<uint> typed : register(u1);
 struct V {
   float4 position : SV_Position;
   noperspective float n : N;
@@ -57,6 +59,12 @@ float4 ps_count(V v) : SV_Target {
   counts.InterlockedAdd(4 * (uint(v.position.y) * 32 + uint(v.position.x)), 1, old);
   return float4(v.position.xy, old, v.n);
 }
+// an 8 where the shader runs. the other lanes of a coarse pixel's quad are a coarse pixel away, so at the right edge
+// a store of theirs is in the next row
+float4 ps_store(V v) : SV_Target {
+  typed[uint(v.position.y) * 32 + uint(v.position.x)] = 8;
+  return float4(v.position.xy, value, v.n);
+}
 )hlsl";
 
 int
@@ -81,15 +89,19 @@ main(int argc, char **argv) {
 
   auto vs = compiler.compile(hlsl, "vs", "vs"), ps = compiler.compile(hlsl, "ps", "ps"),
        ps_discard = compiler.compile(hlsl, "ps_discard", "ps"), ps_count = compiler.compile(hlsl, "ps_count", "ps"),
-       ps_early = compiler.compile(hlsl, "ps_early", "ps");
-  if (vs.empty() || ps.empty() || ps_discard.empty() || ps_count.empty() || ps_early.empty()) {
+       ps_early = compiler.compile(hlsl, "ps_early", "ps"), ps_store = compiler.compile(hlsl, "ps_store", "ps");
+  if (vs.empty() || ps.empty() || ps_discard.empty() || ps_count.empty() || ps_early.empty() || ps_store.empty()) {
     printf("failed: HLSL did not compile\n");
     return 1;
   }
-  D3D12_ROOT_PARAMETER params[2] = {{D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS}, {D3D12_ROOT_PARAMETER_TYPE_UAV}};
+  D3D12_ROOT_PARAMETER params[3] = {{D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS},
+                                    {D3D12_ROOT_PARAMETER_TYPE_UAV},
+                                    {D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE}};
   params[0].Constants = {0, 0, 3};
   params[1].Descriptor = {0, 0};
-  auto rs = root_signature(device.Get(), {2, params});
+  const D3D12_DESCRIPTOR_RANGE range{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 1};
+  params[2].DescriptorTable = {1, &range};
+  auto rs = root_signature(device.Get(), {3, params});
 
   struct {
     Subobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_ROOT_SIGNATURE, ID3D12RootSignature *> rs;
@@ -119,8 +131,9 @@ main(int argc, char **argv) {
     return pso;
   };
   auto plain = pipeline(ps, false), discarding = pipeline(ps_discard, false), counting = pipeline(ps_count, false),
-       plain_bounded = pipeline(ps, true), discarding_bounded = pipeline(ps_discard, true), early_bounded = pipeline(ps_early, true);
-  if (!plain || !discarding || !counting || !plain_bounded || !discarding_bounded || !early_bounded)
+       plain_bounded = pipeline(ps, true), discarding_bounded = pipeline(ps_discard, true),
+       early_bounded = pipeline(ps_early, true), storing = pipeline(ps_store, false);
+  if (!plain || !discarding || !counting || !plain_bounded || !discarding_bounded || !early_bounded || !storing)
     return 1;
 
   const UINT size = 32;
@@ -156,6 +169,13 @@ main(int argc, char **argv) {
       mapped[i] = 7;
     sevens->Unmap(0, nullptr);
   }
+  ComPtr<ID3D12DescriptorHeap> views;
+  D3D12_DESCRIPTOR_HEAP_DESC views_desc{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1,
+                                        D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
+  CHECK(device->CreateDescriptorHeap(&views_desc, IID_PPV_ARGS(&views)));
+  D3D12_UNORDERED_ACCESS_VIEW_DESC structured{DXGI_FORMAT_UNKNOWN, D3D12_UAV_DIMENSION_BUFFER};
+  structured.Buffer = {0, size * size, 4};
+  device->CreateUnorderedAccessView(counts.Get(), nullptr, &structured, views->GetCPUDescriptorHandleForHeapStart());
   const UINT64 row = size * 16;
   auto readback =
       buffer(device.Get(), D3D12_HEAP_TYPE_READBACK, row * size + counts_size, D3D12_RESOURCE_STATE_COPY_DEST);
@@ -198,7 +218,10 @@ main(int argc, char **argv) {
     list->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 0.9f, 0, (UINT)odd.size(), odd.data());
     list->OMSetRenderTargets(1, &rtv, TRUE, bounded ? &dsv : nullptr);
     list->OMSetDepthBounds(0.0f, 0.5f);
+    ID3D12DescriptorHeap *heaps[] = {views.Get()};
+    list->SetDescriptorHeaps(1, heaps);
     list->SetGraphicsRootSignature(rs.Get());
+    list->SetGraphicsRootDescriptorTable(2, views->GetGPUDescriptorHandleForHeapStart());
     list->SetGraphicsRootUnorderedAccessView(1, counts->GetGPUVirtualAddress());
     D3D12_VIEWPORT viewport{0, 0, 2.0f * size, 2.0f * size, 0, 1};
     D3D12_RECT scissor{0, 0, (LONG)size, (LONG)size};
@@ -307,15 +330,25 @@ main(int argc, char **argv) {
 
     failures_before = failures;
     step("%s: every pixel takes its coarse pixel's run's atomic result, and each coarse pixel adds once", names[i]);
+    // 8 at each coarse pixel's center pixel, 7 elsewhere
+    auto once = [&] {
+      for (UINT y = 0; y < size; y++)
+        for (UINT x = 0; x < size; x++) {
+          auto [cx, cy] = center(x, y, rate);
+          uint32_t want = x == UINT(cx) && y == UINT(cy) ? 8 : 7;
+          if (count[y * size + x] != want)
+            report(names[i], x, y, "counter", count[y * size + x], want);
+        }
+    };
     CHECK(draw(rates[i], {{counting.Get(), 0, 0, 0}}));
     expect(names[i], rate, everywhere(7));
-    for (UINT y = 0; y < size; y++)
-      for (UINT x = 0; x < size; x++) {
-        auto [cx, cy] = center(x, y, rate);
-        uint32_t want = x == UINT(cx) && y == UINT(cy) ? 8 : 7;
-        if (count[y * size + x] != want)
-          report(names[i], x, y, "counter", count[y * size + x], want);
-      }
+    once();
+
+    failures_before = failures;
+    step("%s: each coarse pixel stores once to a typed buffer through a structured view", names[i]);
+    CHECK(draw(rates[i], {{storing.Get(), 0, 3, 0}}));
+    expect(names[i], rate, everywhere(3));
+    once();
 
     failures_before = failures;
     step("%s: the depth bounds test drops each pixel whose stored depth is out of bounds", names[i]);
