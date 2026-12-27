@@ -1,0 +1,12 @@
+# each pixel of a coarse pixel stores to a typed buffer without a texture
+--- a/src/airconv/dxbc_converter_vrs.cpp
++++ b/src/airconv/dxbc_converter_vrs.cpp
+@@ -376,7 +376,7 @@
+       else if (auto memory = dyn_cast<AnyMemIntrinsic>(&instruction))
+         device = memory->getDestAddressSpace() == 1;
+       else if (call)
+-        device = callee.starts_with("air.write_") || callee.contains("_texel_write") ||
++        device = callee.starts_with("air.write_") ||
+                  (callee.contains("atomic") && !callee.contains("fence") && !callee.contains("load"));
+       if (device)
+         writes.push_back(&instruction);

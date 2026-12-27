@@ -836,10 +836,20 @@ out:
     // a typed buffer without a texture has functions of the converter's own, which get an address as a number
     {"a wait for the run's store in the converter's functions", false, R"(
   %at = load i64, ptr addrspace(2) %table
-  call void @write(i64 %at, i32 1)
+  call void @texel_write(i64 %at, i32 1)
   br label %loop
 loop:
-  %held = call i32 @read(i64 %at)
+  %held = call i32 @texel_read(i64 %at)
+  %done = icmp ne i32 %held, 0
+  br i1 %done, label %out, label %loop
+out:
+  ret void
+)"},
+    {"a loop by what the converter's function reads, without a store", true, R"(
+  %at = load i64, ptr addrspace(2) %table
+  br label %loop
+loop:
+  %held = call i32 @texel_read(i64 %at)
   %done = icmp ne i32 %held, 0
   br i1 %done, label %out, label %loop
 out:
@@ -896,10 +906,10 @@ main(int argc, char **argv) {
                     "ptr addrspace(2) %table, i32 %n) {\nentry:") +
             each.body +
             "}\n"
-            "define internal i32 @read(i64 %at) {\n"
+            "define internal i32 @texel_read(i64 %at) {\n"
             "  %from = inttoptr i64 %at to ptr addrspace(1)\n"
             "  %held = load i32, ptr addrspace(1) %from\n  ret i32 %held\n}\n"
-            "define internal void @write(i64 %at, i32 %value) {\n"
+            "define internal void @texel_write(i64 %at, i32 %value) {\n"
             "  %to = inttoptr i64 %at to ptr addrspace(1)\n"
             "  store i32 %value, ptr addrspace(1) %to\n  ret void\n}\n"
     );

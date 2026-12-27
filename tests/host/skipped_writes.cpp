@@ -5,9 +5,10 @@
 // until it discards. a 64-bit atomic is several instructions under a lock word: a run that takes the lock and leaves
 // out its release hangs every later one, and the GPU with them, so this is checked in the converted module and not on a
 // GPU. each case is a ps_6_6 shader made here that does one operation on u0, a raw or typed buffer. what the run is, is
-// put into its module: the sample and coverage of a run that does not count, or a discard before the operation. folded
-// with it, the module must be left without a write, and the second sample's without the loop. what a compare-exchange
-// returns after a discard is undefined (D3D11.3 22.17.23), and a loop may go on by it
+// put into its module: the sample and coverage of a run that does not count, a helper lane, which leads no coarse
+// pixel, or a discard before the operation. folded with it, the shader must be left without a write, and the second
+// sample's without the loop. what a compare-exchange returns after a discard is undefined (D3D11.3 22.17.23), and a
+// loop may go on by it
 #include "DXBCParser/BlobContainer.h"
 #include "airconv_public.h"
 #include "converted.hpp"
@@ -40,11 +41,11 @@ using namespace llvm;
 
 // DxilConstants.h ResourceKind of a UAV and ComponentType of a typed one's element
 enum : uint32_t { kTypedBuffer = 10, kRawBuffer = 11 };
-enum : uint32_t { kU64 = 7 };
+enum : uint32_t { kU32 = 5, kU64 = 7 };
 
 struct Case {
   const char *name;
-  uint32_t kind;
+  uint32_t kind, element;
   // the operation is in a loop
   bool loops;
   // the operation on u0, the handle given, and the instruction its module must have
@@ -87,7 +88,7 @@ pixel_shader(const Case &c, bool discards) {
   // rasterizer ordered, and its tags, of which 0 is the element's type
   auto variable = ConstantAsMetadata::get(UndefValue::get(ir.getPtrTy()));
   auto uav = node({number(0), variable, text("u0"), number(0), number(0), number(1), number(c.kind), flag(false),
-                   flag(false), flag(false), c.kind == kTypedBuffer ? node({number(0), number(kU64)}) : nullptr});
+                   flag(false), flag(false), c.kind == kTypedBuffer ? node({number(0), number(c.element)}) : nullptr});
   auto resources = node({nullptr, node({uav}), nullptr, nullptr});
   module.getOrInsertNamedMetadata("dx.shaderModel")->addOperand(node({text("ps"), number(6), number(6)}));
   module.getOrInsertNamedMetadata("dx.resources")->addOperand(resources);
@@ -137,7 +138,11 @@ writes(const Instruction &i) {
   if (!i.mayWriteToMemory() || isa<LoadInst>(i))
     return false;
   if (auto call = dyn_cast<CallBase>(&i)) {
-    auto name = call->getCalledFunction() ? call->getCalledFunction()->getName() : StringRef();
+    auto called = call->getCalledFunction();
+    // the converter's own functions get a typed buffer's address as a number
+    if (called && !called->isDeclaration())
+      return any_of(instructions(*called), writes);
+    auto name = called ? called->getName() : StringRef();
     return !name.contains(".load.") && !name.contains("fence") &&
            any_of(call->args(), [&](const Use &argument) {
              return device(argument) && !call->onlyReadsMemory(call->getArgOperandNo(&argument));
@@ -175,6 +180,14 @@ run_the_second_sample(Module &module) {
   }
 }
 
+// the run of a coarse pixel's lane that does not lead it
+static void
+run_a_helper(Module &module) {
+  if (auto helper = module.getFunction("air.simd_is_helper_thread"))
+    for (auto call : helper->users())
+      call->replaceAllUsesWith(ConstantInt::getTrue(call->getType()));
+}
+
 static void
 fold(Function &function) {
   LoopAnalysisManager loops;
@@ -205,9 +218,10 @@ turn(const Instruction &i) {
   return call && call->getCalledFunction() && call->getCalledFunction()->getName().starts_with("air.quad_");
 }
 
-enum Mode { kSecondSample, kDiscarded, kCoarse, kModes };
+enum Mode { kSecondSample, kDiscarded, kCoarse, kFollows, kModes };
 static const char *const modes[] = {"the run of a second sample", "a run after its discard",
-                                    "a coarse pixel's run after its discard"};
+                                    "a coarse pixel's run after its discard",
+                                    "a coarse pixel's run that does not lead it"};
 
 int
 main() {
@@ -241,14 +255,29 @@ main() {
     ir.CreateCondBr(ends, end, loop);
     ir.SetInsertPoint(end);
   };
+  // dx.op.bufferStore: opcode, handle, two coordinates, four values, their mask
+  auto store = [](IRBuilder<> &ir, Module &module, Value *u0) {
+    auto i32 = ir.getInt32Ty();
+    auto stores = module.getOrInsertFunction("dx.op.bufferStore.i32", ir.getVoidTy(), i32, u0->getType(), i32, i32, i32,
+                                             i32, i32, i32, ir.getInt8Ty());
+    auto one = ir.getInt32(1);
+    ir.CreateCall(stores,
+                  {ir.getInt32(69), u0, ir.getInt32(0), UndefValue::get(i32), one, one, one, one, ir.getInt8(15)});
+  };
   auto lock = [](const Instruction &i) {
     auto taken = dyn_cast<AtomicCmpXchgInst>(&i);
     return taken && device(taken->getPointerOperand());
   };
+  // where the view has no Metal texture
+  auto texel_write = [](const Instruction &i) {
+    auto call = dyn_cast<CallInst>(&i);
+    return call && call->getCalledFunction() && !call->getCalledFunction()->isDeclaration() && writes(i);
+  };
   const Case cases[] = {
-      {"InterlockedAdd64 on a raw buffer", kRawBuffer, false, add, lock},
-      {"InterlockedCompareExchange64 on a raw buffer", kRawBuffer, true, exchange, lock},
-      {"InterlockedCompareExchange on a RWBuffer<uint64_t>", kTypedBuffer, true, exchange, lock},
+      {"InterlockedAdd64 on a raw buffer", kRawBuffer, 0, false, add, lock},
+      {"InterlockedCompareExchange64 on a raw buffer", kRawBuffer, 0, true, exchange, lock},
+      {"InterlockedCompareExchange on a RWBuffer<uint64_t>", kTypedBuffer, kU64, true, exchange, lock},
+      {"a store to a RWBuffer<uint>", kTypedBuffer, kU32, false, store, texel_write},
   };
   auto root = container({{microsoft::DXBC_RootSignature, root_signature}});
   SM50_SHADER_ROOT_SIGNATURE_DATA rootsig{nullptr, SM50_SHADER_ROOT_SIGNATURE, root.data(), root.size()};
@@ -270,8 +299,8 @@ main() {
           auto bitcode = convert(
               container({{microsoft::DXBC_InputSignature, {0, 8}},
                          {microsoft::DXBC_OutputSignature, {0, 8}},
-                         {microsoft::DXBC_DXIL, pixel_shader(c, folded && mode != kSecondSample)}}),
-              version, message, mode == kCoarse ? (void *)&coarse : &rootsig
+                         {microsoft::DXBC_DXIL, pixel_shader(c, folded && (mode == kDiscarded || mode == kCoarse))}}),
+              version, message, mode >= kCoarse ? (void *)&coarse : &rootsig
           );
           if (bitcode.empty()) {
             say(message);
@@ -285,9 +314,12 @@ main() {
           }
           if (folded && mode == kSecondSample)
             run_the_second_sample(**module);
+          if (folded && mode == kFollows)
+            run_a_helper(**module);
           unsigned wanted = 0, looped = 0;
           for (auto &function : **module) {
-            if (function.isDeclaration())
+            // what the shader calls is told by the calls
+            if (function.isDeclaration() || function.hasLocalLinkage())
               continue;
             if (folded)
               fold(function);
