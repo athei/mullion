@@ -1,0 +1,12 @@
+# a loop around a compare-exchange on a buffer loads the word once for all samples of a pixel
+--- a/src/airconv/transforms/waiting_loops.cpp
++++ b/src/airconv/transforms/waiting_loops.cpp
+@@ -578,7 +578,7 @@
+            });
+   };
+   for (auto &I : instructions(F))
+-    if (auto *Load = dyn_cast<LoadInst>(&I); Load ? IsExchangedInLoop(*Load) : IsTexelRead(I) && IsBehindWrite(I))
++    if (auto *Load = dyn_cast<LoadInst>(&I); !Load && IsTexelRead(I) && IsBehindWrite(I))
+       Reads.push_back(&I);
+   if (Reads.empty() || !EndsWithoutWrites(F, AM))
+     return PreservedAnalyses::all();

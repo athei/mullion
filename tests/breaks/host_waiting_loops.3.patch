@@ -1,0 +1,12 @@
+# a loop ends if its exchange compares with what the turn before loaded from another word
+--- a/src/airconv/transforms/waiting_loops.cpp
++++ b/src/airconv/transforms/waiting_loops.cpp
+@@ -292,7 +292,7 @@
+   // value twice
+   bool
+   IsSame(Element A, Element B, OnPath Part, unsigned Depth = 0) {
+-    if (A == B)
++    if (A.V == B.V && A.Lane == B.Lane)
+       return true;
+     auto *First = dyn_cast<Instruction>(A.V), *Second = dyn_cast<Instruction>(B.V);
+     auto *Load = dyn_cast<LoadInst>(A.V);

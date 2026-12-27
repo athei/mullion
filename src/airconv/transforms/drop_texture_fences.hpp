@@ -28,6 +28,10 @@ constexpr const char *StoreFenceMetadata = "mullion.store_fence";
 // stores
 void MarkInvocationLoop(CondBrInst *Back);
 
+// whether the two texture handles or buffer addresses are read from different descriptors, whose resources are taken to be
+// different
+bool DifferentSlots(const Value *A, const Value *B, const DataLayout &DL);
+
 class DropTextureFencesPass : public PassInfoMixin<DropTextureFencesPass> {
 public:
   explicit DropTextureFencesPass(bool Drop = true) : Drop(Drop) {}

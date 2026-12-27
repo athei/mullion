@@ -111,11 +111,36 @@ A wait ends long before that, so fragment functions have the fence. Not covered 
 - a texture the shader only reads through the descriptor of the loop, which has no `texture.fence()`: a store through
   another descriptor stays unseen
 - a read in a function that is called in the loop and not inlined
-- a fragment function that runs once for each sample, if the texel is the same for all samples: Metal's compiler moves
-  the fence out of the loop with the read. At 4 samples no wait saw the store in 4096 turns, in all loops tried but one
+- a fragment function that runs once for each sample, if the texel is the same for all samples and the function does not
+  write the texture itself: Metal's compiler moves the fence out of the loop with the read. At 4 samples no wait saw the
+  store in 4096 turns, in all loops tried but one
 
 The test is [`d3d12_coherent_waits`](../tests/d3d12/d3d12_coherent_waits.cpp).
 [`host_coherent_waits`](../tests/host/coherent_waits.cpp) checks which functions get the fence.
+
+In a fragment function that runs once for each sample, Metal's compiler does a texel read once for all samples of the
+pixel if they have the coordinates in common. It moves the read ahead of the function's own writes and out of loops, and
+neither a fence nor a barrier keeps it in place, so a shader does not see its own store, and a loop around a
+compare-exchange gets the same old value each turn. `ReadPerSamplePass` adds `sample_id >> 8`, always 0, to the first
+coordinate of a read that a write of the function to the same texture may come before. It takes two views for two
+textures, so a read through one of them still misses the shader's store through the other.
+
+A buffer's load leaves such a loop as well, in code from DXIL. There the pass adds the 0 to the address of a load in a
+loop that does a compare-exchange on the same buffer. Other loads of buffers stay as they are.
+
+A loop can end today by the old value alone. So the pass leaves a shader as it is unless `EndsWithoutWrites`
+([`waiting_loops.hpp`](../src/airconv/transforms/waiting_loops.hpp)) finds that each of its loops also ends in a run that
+writes nothing (below). In the others such a read stays wrong. There two views count as one memory if both are of
+buffers or both are of textures.
+
+A 32-bit compare-exchange on a buffer is done in every run. A loop around one ends if it compares with what the same
+word held in that turn or the one before, and the run did no other such exchange and no 16-bit store to a
+`globallycoherent` buffer since. These count on every view, as two can be of one buffer. A loop that compares with any
+other value waits for another run to store it.
+
+The tests are [`host_waiting_loops`](../tests/host/waiting_loops.cpp),
+[`d3d12_own_reads`](../tests/d3d12/d3d12_own_reads.cpp) and
+[`d3d12_exchange_loops`](../tests/d3d12/d3d12_exchange_loops.cpp).
 
 Metal runs a fragment function that writes memory once for each covered sample, where Direct3D runs a pixel shader once
 for the pixel. The converter lets the run of the first covered sample write. In the others

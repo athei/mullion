@@ -1,0 +1,11 @@
+# a pixel's runs for its samples read a texel once, ahead of the shader's own writes
+--- a/src/airconv/airconv_context.cpp
++++ b/src/airconv/airconv_context.cpp
+@@ -453,7 +453,6 @@
+     GlobalCleanupPM.addPass(llvm::air::FenceCoherentReadsPass());
+     GlobalCleanupPM.addPass(llvm::air::OrderReadsPass());
+     GlobalCleanupPM.addPass(llvm::air::CheckLoopsPass());
+-    GlobalCleanupPM.addPass(llvm::air::ReadPerSamplePass());
+     if (!skip || !strstr(skip, "simdgroup-barrier"))
+       GlobalCleanupPM.addPass(llvm::air::SimdgroupImplicitMemBarrierPass());
+     GlobalCleanupPM.addPass(llvm::air::GuardOutOfBoundsPass());

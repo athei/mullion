@@ -1,0 +1,12 @@
+# a loop around a compare-exchange of a texel counts as one that may wait
+--- a/src/airconv/transforms/waiting_loops.cpp
++++ b/src/airconv/transforms/waiting_loops.cpp
+@@ -121,7 +121,7 @@
+     FindDependent();
+     return all_of(LI.getLoopsInPreorder(), [&](Loop *L) {
+       return none_of(L->blocks(), [&](auto *Block) { return Dependent.contains(Block->getTerminator()); }) ||
+-             HasFewTurns(*L) || LeavesAtOnce(*L);
++             HasFewTurns(*L);
+     });
+   }
+ 

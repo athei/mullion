@@ -1,0 +1,13 @@
+# a loop ends whatever value its exchange on a buffer compares with, but for a constant
+--- a/src/airconv/transforms/waiting_loops.cpp
++++ b/src/airconv/transforms/waiting_loops.cpp
+@@ -419,8 +419,7 @@
+         // loop is not done again
+         const auto Whole = Evaluate({Member->getAggregateOperand(), 0, Of.Turn}, On, L, Undecided, Depth + 1, Exchanged);
+         auto *Exchange = dyn_cast<AtomicCmpXchgInst>(Whole.V);
+-        if (!Exchange || !Exchanged || !L.contains(Exchange) ||
+-            !ComparesWithWord(*Exchange, Whole.Turn, On, L, Undecided, Depth))
++        if (!Exchange || !Exchanged || isa<Constant>(Exchange->getCompareOperand()))
+           return Of;
+         if (Member->getIndices()[0])
+           return {ConstantInt::getTrue(I->getContext())};
