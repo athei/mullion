@@ -155,7 +155,10 @@ every run. Of any other the converter lets the run of the first covered sample w
 These stay wrong with it:
 
 - An add made of 32-bit compare-exchanges on a buffer is there once for each covered sample.
-- A run can take a lock with such an exchange, and its release is left out.
+- A run can take a lock with such an exchange, and its release is left out: a store, or an exchange on a typed buffer
+  or a texture. A typed buffer's store is left out where its view has no Metal texture too, as a raw or structured
+  view in its slot.
+- A loop that waits for the run's own store does not end where that is left out, whatever the view.
 - A loop that waits for what a left-out atomic returns, or for a turn it did not draw, does not end.
 - A loop that waits for a 64-bit compare-exchange to return another value than it compares with does not end:
   `do InterlockedCompareExchange64(flag[0], 0, 0, old); while (old == 0);`. When such a run still took the lock, it could

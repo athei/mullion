@@ -7,8 +7,8 @@
 // GPU. each case is a ps_6_6 shader made here that does one operation on u0, a raw or typed buffer. what the run is, is
 // put into its module: the sample and coverage of a run that does not count, a helper lane, which leads no coarse
 // pixel, or a discard before the operation. folded with it, the shader must be left without a write, and the second
-// sample's without the loop. what a compare-exchange returns after a discard is undefined (D3D11.3 22.17.23), and a
-// loop may go on by it
+// sample's without the loop. the first sample's run keeps its write. what a compare-exchange returns after a discard is
+// undefined (D3D11.3 22.17.23), and a loop may go on by it
 #include "DXBCParser/BlobContainer.h"
 #include "airconv_public.h"
 #include "converted.hpp"
@@ -152,9 +152,9 @@ writes(const Instruction &i) {
   return written && device(written->Ptr);
 }
 
-// the run of the second of four covered samples, in place of what Metal gives the function
+// the run of one of four covered samples, in place of what Metal gives the function
 static void
-run_the_second_sample(Module &module) {
+run_the_sample(Module &module, unsigned sample) {
   for (auto entry : module.getNamedMetadata("air.fragment")->operands()) {
     auto function = mdconst::extract<Function>(entry->getOperand(0));
     for (auto &operand : cast<MDNode>(entry->getOperand(2))->operands()) {
@@ -163,7 +163,7 @@ run_the_second_sample(Module &module) {
       for (auto &part : input->operands())
         if (auto name = dyn_cast<MDString>(part)) {
           if (name->getString() == "air.sample_id")
-            argument->replaceAllUsesWith(ConstantInt::get(argument->getType(), 1));
+            argument->replaceAllUsesWith(ConstantInt::get(argument->getType(), sample));
           if (name->getString() == "air.sample_mask_in")
             argument->replaceAllUsesWith(ConstantInt::get(argument->getType(), 0xf));
         }
@@ -218,8 +218,9 @@ turn(const Instruction &i) {
   return call && call->getCalledFunction() && call->getCalledFunction()->getName().starts_with("air.quad_");
 }
 
-enum Mode { kSecondSample, kDiscarded, kCoarse, kFollows, kModes };
-static const char *const modes[] = {"the run of a second sample", "a run after its discard",
+enum Mode { kFirstSample, kSecondSample, kDiscarded, kCoarse, kFollows, kModes };
+static const char *const modes[] = {"the run of the first sample", "the run of a second sample",
+                                    "a run after its discard",
                                     "a coarse pixel's run after its discard",
                                     "a coarse pixel's run that does not lead it"};
 
@@ -312,8 +313,8 @@ main() {
             say(toString(module.takeError()));
             continue;
           }
-          if (folded && mode == kSecondSample)
-            run_the_second_sample(**module);
+          if (folded && mode <= kSecondSample)
+            run_the_sample(**module, mode);
           if (folded && mode == kFollows)
             run_a_helper(**module);
           unsigned wanted = 0, looped = 0;
@@ -329,7 +330,7 @@ main() {
               std::string text;
               raw_string_ostream(text) << i;
               wanted += c.wanted(i);
-              if (folded && writes(i))
+              if (folded && mode != kFirstSample && writes(i))
                 say("does" + text);
               looped += turn(i) && loops.getLoopFor(i.getParent());
             }
@@ -338,6 +339,8 @@ main() {
             (*module)->print(outs(), nullptr);
           if (!folded && !wanted)
             say("does not convert to the instruction the case is for");
+          if (folded && mode == kFirstSample && !wanted)
+            say("leaves out its write");
           if (!folded && c.loops && !looped)
             say("has no loop");
           if (folded && mode == kSecondSample && looped)
