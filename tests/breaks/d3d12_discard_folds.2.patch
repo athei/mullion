@@ -2,9 +2,9 @@
 # family native
 --- a/src/d3d12/d3d12_command_list.cpp
 +++ b/src/d3d12/d3d12_command_list.cpp
-@@ -5821,7 +5821,6 @@
-               color.attachment->allocation != source.allocation || !(color.attachment->key == source.key))
-             continue;
+@@ -5828,7 +5828,6 @@
+             break;
+           }
            color.store_action = WMTStoreActionStoreAndMultisampleResolve;
 -          JoinLast(last, dst->texture.ptr());
            color.resolve_attachment = destination;

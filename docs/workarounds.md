@@ -15,6 +15,7 @@ adds its name there, its row below, and a test that fails without it.
 | Name | Fault | Where | What Mullion does |
 |---|---|---|---|
 | `memory_limit` | Allocating more than `recommendedMaxWorkingSetSize` and making it resident panics the kernel ([KosmicKrisp's KK_WORKAROUND_20](https://docs.mesa3d.org/drivers/kosmickrisp/workarounds.html), fixed in macOS 27) | macOS 26 and earlier | Refuses an application's buffer, texture, committed resource or heap that would take the device's allocated memory past 95% of the working set, with `E_OUTOFMEMORY` ([`mullion_memory.hpp`](../src/mullion/mullion_memory.hpp)). The budget DXGI reports is that 95% on every macOS |
+| `resolve_samples` | A render pass that loads an attachment of 8 samples, draws, and resolves one of its attachments as it ends now and then stores a wrong block of 4x4 pixels in any of them. A Direct3D 11 program in DXMT, which resolved the same way, had 111 wrong frames of 55640, and none of 82970 with the resolves in passes of their own | M5 Max, macOS 27.3.1; not at 2 or 4 samples, and not in a pass that loads nothing | A resolve of 8 samples, by `ResolveSubresource`, `ResolveSubresourceRegion` or `EndRenderPass`, gets a pass of its own if the pass before it loaded an attachment ([`d3d12_resolve_samples`](../tests/d3d12/d3d12_resolve_samples.cpp)) |
 
 ## In the shader converter
 

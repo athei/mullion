@@ -34,6 +34,7 @@
 #include "util_env.hpp"
 #include "d3d12_interfaces.hpp"
 #include "mullion_scaler.hpp"
+#include "mullion_workarounds.hpp"
 #include "config/config.hpp"
 
 namespace mullion {
@@ -5815,10 +5816,17 @@ public:
       if (!again)
         resolved_.push_back(dst->texture.ptr());
       if (auto last = allocator_->encoder_last; !again && last->type == EncoderType::Render && !last->stamps) {
-        for (auto &color : static_cast<RenderEncoderData *>(last)->colors) {
+        auto render = static_cast<RenderEncoderData *>(last);
+        auto loads = [](auto &target) { return target.attachment && target.load_action == WMTLoadActionLoad; };
+        for (auto &color : render->colors) {
           if (!color.attachment || color.store_action != WMTStoreActionStore || color.resolve_attachment ||
               color.attachment->allocation != source.allocation || !(color.attachment->key == source.key))
             continue;
+          if (src->texture->sampleCount() >= 8 && workaround::Enabled(workaround::Id::ResolveSamples) &&
+              (std::ranges::any_of(render->colors, loads) || loads(render->depth) || loads(render->stencil))) {
+            workaround::Acted(workaround::Id::ResolveSamples, "a resolve of 8 samples got a pass of its own");
+            break;
+          }
           color.store_action = WMTStoreActionStoreAndMultisampleResolve;
           JoinLast(last, dst->texture.ptr());
           color.resolve_attachment = destination;
