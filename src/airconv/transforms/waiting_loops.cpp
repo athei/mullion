@@ -35,8 +35,7 @@ IsTexelExchange(const Instruction &I) {
   return Callee(I).starts_with("air.atomic_compare_exchange_");
 }
 
-// the address or texture handle that the instruction writes through, or null if it writes no buffer or texture
-static Value *
+Value *
 Written(Instruction &I) {
   Value *To = nullptr;
   auto Name = Callee(I);

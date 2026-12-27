@@ -48,6 +48,7 @@
 #include "transforms/merge_sample_branches.hpp"
 #include "transforms/merge_minmax_branches.hpp"
 #include "transforms/simdgroup_implicit_membarrier.hpp"
+#include "transforms/count_exchanges.hpp"
 #include "transforms/drop_texture_fences.hpp"
 #include "transforms/hoist_loads.hpp"
 #include "transforms/hoist_derivatives.hpp"
@@ -487,6 +488,7 @@ runOptimizationPasses(llvm::Module &M, llvm::raw_ostream &Error) {
     // loads move ahead of what uses them, at most 32 registers of values ahead: more, and Metal's compiler spills them
     if (!skip || !strstr(skip, "hoist-loads"))
       GlobalCleanupPM.addPass(llvm::air::HoistLoadsPass(32));
+    GlobalCleanupPM.addPass(llvm::air::CountExchangesPass());
 
     MPM.addPass(createModuleToFunctionPassAdaptor(std::move(GlobalCleanupPM), true /* ? */));
   }
