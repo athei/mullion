@@ -1,7 +1,7 @@
 // contract: conservative rasterization, tier 3. a triangle drawn with D3D12_CONSERVATIVE_RASTERIZATION_MODE_ON covers
 // every pixel whose square it overlaps, and no pixel farther than tier 2's uncertainty (a 256th of a pixel) from it, a
 // triangle of no area (a segment, a point) as well, which is not culled. such a pixel has all its samples covered and
-// its shader runs once (at 4x the test reads the target, as Metal runs a shader that writes memory once a sample), its
+// its shader runs once, and writes memory in no other pixel, at 4x and 8x as well, its
 // pixel shader sees the triangle's attributes extrapolated from their plane, so a pixel whose center is inside sees
 // what it sees without conservative rasterization, a triangle of no area has its leading vertex's (after a tessellator
 // one corner's) and faces back, a flat input is the first vertex's, and SV_InnerCoverage says whether the square is
@@ -669,7 +669,7 @@ main(int argc, char **argv) {
   }
 
   // and one whose pixel shader runs once a sample
-  ComPtr<ID3D12PipelineState> sample_pso;
+  ComPtr<ID3D12PipelineState> sample_pso, eight_pso[2];
   {
     D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{rs.Get(), bytecode(vs), bytecode(ps_sample)};
     desc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
@@ -683,6 +683,15 @@ main(int argc, char **argv) {
     desc.RTVFormats[0] = DXGI_FORMAT_R32_FLOAT;
     desc.SampleDesc = {4, 0};
     CHECK(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&sample_pso)));
+    // both at 8 samples, where the device has them
+    D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS levels{DXGI_FORMAT_R32_FLOAT, 8};
+    CHECK(device->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &levels, sizeof(levels)));
+    if (levels.NumQualityLevels) {
+      desc.SampleDesc = {8, 0};
+      CHECK(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&eight_pso[1])));
+      desc.PS = bytecode(ps);
+      CHECK(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&eight_pso[0])));
+    }
   }
 
   const Triangle triangles[] = {
@@ -728,9 +737,10 @@ main(int argc, char **argv) {
     clear_uav->Unmap(0, nullptr);
   }
   D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_DEFAULT};
-  // the 4x target resolves to the fraction of each pixel's samples covered
-  ComPtr<ID3D12Resource> targets[2], resolved, depth;
-  for (int msaa = 0; msaa < 2; msaa++) {
+  // the 4x and 8x targets resolve to the fraction of each pixel's samples covered
+  const int target_count = eight_pso[0] ? 3 : 2;
+  ComPtr<ID3D12Resource> targets[3], resolved, depth;
+  for (int msaa = 0; msaa < target_count; msaa++) {
     D3D12_RESOURCE_DESC desc{
         D3D12_RESOURCE_DIMENSION_TEXTURE2D,
         0,
@@ -739,7 +749,7 @@ main(int argc, char **argv) {
         1,
         1,
         DXGI_FORMAT_R32_FLOAT,
-        {msaa ? 4u : 1u, 0},
+        {msaa ? 2u << msaa : 1u, 0},
         D3D12_TEXTURE_LAYOUT_UNKNOWN,
         D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
     };
@@ -784,11 +794,11 @@ main(int argc, char **argv) {
     ));
   }
   ComPtr<ID3D12DescriptorHeap> rtvs, dsvs;
-  D3D12_DESCRIPTOR_HEAP_DESC rtv_desc{D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 2}, dsv_desc{D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1};
+  D3D12_DESCRIPTOR_HEAP_DESC rtv_desc{D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 3}, dsv_desc{D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1};
   CHECK(device->CreateDescriptorHeap(&rtv_desc, IID_PPV_ARGS(&rtvs)));
   CHECK(device->CreateDescriptorHeap(&dsv_desc, IID_PPV_ARGS(&dsvs)));
-  D3D12_CPU_DESCRIPTOR_HANDLE rtv[2];
-  for (int msaa = 0; msaa < 2; msaa++) {
+  D3D12_CPU_DESCRIPTOR_HANDLE rtv[3];
+  for (int msaa = 0; msaa < target_count; msaa++) {
     rtv[msaa] = rtvs->GetCPUDescriptorHandleForHeapStart();
     rtv[msaa].ptr += msaa * device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
     device->CreateRenderTargetView(targets[msaa].Get(), nullptr, rtv[msaa]);
@@ -858,11 +868,11 @@ main(int argc, char **argv) {
       ID3D12Resource *read = targets[0].Get();
       if (msaa) {
         transition(
-            list.Get(), targets[1].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_RESOLVE_SOURCE
+            list.Get(), targets[msaa].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_RESOLVE_SOURCE
         );
-        list->ResolveSubresource(resolved.Get(), 0, targets[1].Get(), 0, DXGI_FORMAT_R32_FLOAT);
+        list->ResolveSubresource(resolved.Get(), 0, targets[msaa].Get(), 0, DXGI_FORMAT_R32_FLOAT);
         transition(
-            list.Get(), targets[1].Get(), D3D12_RESOURCE_STATE_RESOLVE_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET
+            list.Get(), targets[msaa].Get(), D3D12_RESOURCE_STATE_RESOLVE_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET
         );
         transition(list.Get(), resolved.Get(), D3D12_RESOURCE_STATE_RESOLVE_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
         read = resolved.Get();
@@ -901,7 +911,7 @@ main(int argc, char **argv) {
   };
 
   static Pixels normal, conservative, multisampled, depth_only, unclipped, evaluated, inner, shaded, shaded_unclipped,
-      barycentric, sampled;
+      barycentric, sampled, eight[2];
   // a pixel inside the viewport and target: what a draw can reach
   auto reachable = [&](int x, int y) {
     return x >= kViewport.TopLeftX && y >= kViewport.TopLeftY && x < kViewport.TopLeftX + kViewport.Width &&
@@ -938,6 +948,8 @@ main(int argc, char **argv) {
         CHECK(draw(t, evaluate_pso.Get(), 0, false, evaluated, false));
       if (!geometry)
         CHECK(draw(t, sample_pso.Get(), 1, false, sampled, false));
+      for (int per_sample = 0; per_sample < 2 && !geometry && target_count == 3; per_sample++)
+        CHECK(draw(t, eight_pso[per_sample].Get(), 2, false, eight[per_sample], false));
       CHECK(draw(t, inner_pso[geometry].Get(), 0, false, inner, patch, mesh));
       CHECK(draw(t, shaded_pso[geometry].Get(), 0, true, shaded, patch, mesh));
       bool barycentrics = barycentric_pso[geometry];
@@ -968,9 +980,22 @@ main(int argc, char **argv) {
           bool must = reachable(x, y) && overlaps(polygon, x, y, -1.0 / 64),
                may = reachable(x, y) && overlaps(polygon, x, y, 1.0 / 128);
           bool ran = conservative.runs[i][0];
-          // one primitive runs a pixel's shader once (D3D11.3 16.2). at 4x Metal runs a shader that writes memory
-          // once a covered sample, and a run that discards still writes it, with or without conservative
-          // rasterization (probe-4x-runs.m): there the target tells
+          // one primitive runs a pixel's shader once (D3D11.3 16.2). at 4x and 8x Metal runs a shader that writes
+          // memory once a covered sample and keeps what a run writes after its discard, so the pixels that wrote
+          // are compared as well
+          for (int count = 4; count <= (geometry || target_count < 3 ? 4 : 8); count *= 2) {
+            auto &pixel = count == 4 ? multisampled : eight[0], &samples = count == 4 ? sampled : eight[1];
+            const UINT all = (1u << count) - 1, wrote = pixel.runs[i][0], ran_for = geometry ? 0 : samples.runs[i][1];
+            if (wrote > 1 || (must && !wrote) || (!may && wrote))
+              fail("%s: pixel (%d, %d) at %dx wrote %u times, want %s", t.what, x, y, count, wrote,
+                   must ? "once" : may ? "once or never" : "never");
+            if (!may && ran_for)
+              fail("%s: pixel (%d, %d) at %dx and sample frequency wrote for samples %#x, want none", t.what, x, y,
+                   count, ran_for);
+            if (!geometry && must && ran_for != all)
+              fail("%s: pixel (%d, %d) at %dx and sample frequency ran for samples %#x, want %#x", t.what, x, y, count,
+                   ran_for, all);
+          }
           if (conservative.runs[i][0] > 1)
             fail("%s: pixel (%d, %d) ran its shader %u times", t.what, x, y, conservative.runs[i][0]);
           if ((conservative.target[i] == 1) != ran)
@@ -995,8 +1020,6 @@ main(int argc, char **argv) {
           if (must && multisampled.runs[i][1] != 0xf)
             fail("%s: pixel (%d, %d) at 4x saw coverage %#x, want 0xf", t.what, x, y, multisampled.runs[i][1]);
           // and at sample frequency (16.3.2), where the centroid of a pixel covered whole is its center (3.5.5)
-          if (!geometry && must && sampled.runs[i][1] != 0xf)
-            fail("%s: pixel (%d, %d) at sample frequency ran for samples %#x, want 0xf", t.what, x, y, sampled.runs[i][1]);
           if (!geometry && (sampled.runs[i][2] || sampled.runs[i][3]))
             fail("%s: pixel (%d, %d) at sample frequency: %u runs with partial coverage, %u whose centroid is not the center",
                  t.what, x, y, sampled.runs[i][2], sampled.runs[i][3]);
