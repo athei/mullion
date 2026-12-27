@@ -1,0 +1,14 @@
+# the fence of the store that releases a lock is behind the loop
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/release_in_loop.cpp
++++ b/src/airconv/transforms/release_in_loop.cpp
+@@ -204,7 +204,7 @@
+       if (Release->getParent() == End)
+         After = Release->getNextNode();
+     // with the fence of a texel's store behind the loop, some threads in the loop never see the store
+-    while (Callee(*After).starts_with("air.fence_texture"))
++    while (false && Callee(*After).starts_with("air.fence_texture"))
+       After = After->getNextNode();
+     return {After};
+   }

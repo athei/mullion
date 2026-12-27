@@ -64,6 +64,12 @@ test('d3d12_lossy_textures_lossless', exe, args: ['lossless'], timeout: 600)
 exe = executable('d3d12_archive_memory', ['d3d12_archive_memory.cpp'], dependencies: d3d12_test_deps)
 # an object freed as a zombie keeps its memory, and the test measures what is freed
 test('d3d12_archive_memory_dxil', exe, args: ['dxil'], env: ['NSZombieEnabled=NO'], timeout: 600)
+# the two loops on a texture that have a higher limit of turns run in a process of their own
+exe = executable('d3d12_lock_release', ['d3d12_lock_release.cpp'], dependencies: d3d12_test_deps)
+foreach front_end : ['dxil', 'dxbc']
+  test('d3d12_lock_release_' + front_end, exe, args: [ front_end ], timeout: 600)
+  test('d3d12_lock_release_texture_' + front_end, exe, args: [ front_end, 'texture' ], timeout: 600)
+endforeach
 exe = executable('d3d12_xrbias', ['d3d12_xrbias.cpp'], dependencies: d3d12_test_deps)
 foreach front_end : ['dxil', 'dxbc']
   test('d3d12_xrbias_' + front_end, exe, args: [ front_end ], suite: 'window', timeout: 600)

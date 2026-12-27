@@ -1,0 +1,16 @@
+# two buffers whose addresses can be null are the same memory
+--- a/src/airconv/transforms/release_in_loop.cpp
++++ b/src/airconv/transforms/release_in_loop.cpp
+@@ -117,10 +117,10 @@
+         Base = Cast->getOperand(0);
+   // null is in place of an address outside of its view, and is no memory
+   return any_of(OfA, [&](auto *BaseA) {
+-    return !isa<ConstantPointerNull>(BaseA) && any_of(OfB, [&](auto *BaseB) {
++    return any_of(OfB, [&](auto *BaseB) {
+       if (isa<GlobalVariable>(BaseA) && isa<GlobalVariable>(BaseB))
+         return BaseA == BaseB;
+-      return !isa<ConstantPointerNull>(BaseB) && !DifferentSlots(BaseA, BaseB, DL, Behind);
++      return !DifferentSlots(BaseA, BaseB, DL, Behind);
+     });
+   });
+ }

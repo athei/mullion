@@ -36,7 +36,7 @@ IsTexelExchange(const Instruction &I) {
 }
 
 Value *
-Written(Instruction &I) {
+Written(Instruction &I, unsigned AddressSpace) {
   Value *To = nullptr;
   auto Name = Callee(I);
   if (auto *Store = dyn_cast<StoreInst>(&I))
@@ -46,11 +46,11 @@ Written(Instruction &I) {
   else if (Name.starts_with("air.store."))
     To = I.getOperand(1);
   else if (
-      Name.starts_with("air.write_") || Name.starts_with("air.atomic_") ||
+      Name.starts_with("air.write_") || Name.starts_with("air.atomic_") || Name.starts_with("air.atomic.local.") ||
       (Name.starts_with("air.atomic.global.") && !Name.starts_with("air.atomic.global.load."))
   )
     To = I.getOperand(0);
-  return To && To->getType()->isPointerTy() && To->getType()->getPointerAddressSpace() == Device ? To : nullptr;
+  return To && To->getType()->isPointerTy() && To->getType()->getPointerAddressSpace() == AddressSpace ? To : nullptr;
 }
 
 // whether it reads a texel of a texture the shader can also write

@@ -1,0 +1,14 @@
+# a block that releases a lock and leaves its loop is behind the loop
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/release_in_loop.cpp
++++ b/src/airconv/transforms/release_in_loop.cpp
+@@ -253,7 +253,7 @@
+              }) && !IsForOne(*L, AM.getResult<DominatorTreeAnalysis>(F)) && KeepRelease(F, *L, AM);
+     });
+   };
+-  while (Keep()) {
++  while (false && Keep()) {
+     Changed = true;
+     AM.invalidate(F, PreservedAnalyses::none());
+   }

@@ -1,0 +1,12 @@
+# the converter's own writes to a typed buffer release no lock
+--- a/src/airconv/transforms/release_in_loop.cpp
++++ b/src/airconv/transforms/release_in_loop.cpp
+@@ -154,7 +154,7 @@
+   if (auto *Memory = Written(I, Lock->getType()->getPointerAddressSpace()))
+     return MayBeOneLock(Memory, Lock, DL);
+   const bool Sparse = Callee(I).starts_with("mullion.sparse_texel_write.");
+-  return (Sparse || Callee(I) == "mullion.raw_texel_write") &&
++  return false && (Sparse || Callee(I) == "mullion.raw_texel_write") &&
+          Lock->getType()->getPointerAddressSpace() != Threadgroup &&
+          MayBeOneLock(I.getOperand(0), Lock, DL, Sparse ? 3 * sizeof(uint64_t) : 0);
+ }

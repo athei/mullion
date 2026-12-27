@@ -29,8 +29,8 @@ constexpr const char *StoreFenceMetadata = "mullion.store_fence";
 void MarkInvocationLoop(CondBrInst *Back);
 
 // whether the two texture handles or buffer addresses are read from different descriptors, whose resources are taken to be
-// different
-bool DifferentSlots(const Value *A, const Value *B, const DataLayout &DL);
+// different. A is read from Behind bytes behind where B is in its descriptor
+bool DifferentSlots(const Value *A, const Value *B, const DataLayout &DL, int64_t Behind = 0);
 
 class DropTextureFencesPass : public PassInfoMixin<DropTextureFencesPass> {
 public:

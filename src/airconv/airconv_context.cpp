@@ -47,6 +47,7 @@
 #include "transforms/lower_16bit_texread.hpp"
 #include "transforms/merge_sample_branches.hpp"
 #include "transforms/merge_minmax_branches.hpp"
+#include "transforms/release_in_loop.hpp"
 #include "transforms/simdgroup_implicit_membarrier.hpp"
 #include "transforms/count_exchanges.hpp"
 #include "transforms/drop_texture_fences.hpp"
@@ -489,6 +490,8 @@ runOptimizationPasses(llvm::Module &M, llvm::raw_ostream &Error) {
     if (!skip || !strstr(skip, "hoist-loads"))
       GlobalCleanupPM.addPass(llvm::air::HoistLoadsPass(32));
     GlobalCleanupPM.addPass(llvm::air::CountExchangesPass());
+    // last, so that nothing takes a release out of its loop again
+    GlobalCleanupPM.addPass(llvm::air::ReleaseInLoopPass());
 
     MPM.addPass(createModuleToFunctionPassAdaptor(std::move(GlobalCleanupPM), true /* ? */));
   }

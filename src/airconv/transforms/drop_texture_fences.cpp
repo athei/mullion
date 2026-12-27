@@ -145,14 +145,14 @@ SamePointer(const Value *A, const Value *B, const DataLayout &DL) {
 // they are taken to be of different textures, as two UAVs of a shader are by the converter: two descriptors of one
 // texture keep the order of a thread's stores only where the shader stores to one of them twice
 bool
-DifferentSlots(const Value *A, const Value *B, const DataLayout &DL) {
+DifferentSlots(const Value *A, const Value *B, const DataLayout &DL, int64_t Behind) {
   auto *LoadA = dyn_cast<LoadInst>(A), *LoadB = dyn_cast<LoadInst>(B);
   if (!LoadA || !LoadB)
     return false;
   int64_t OffsetA = 0, OffsetB = 0;
   auto *BaseA = GetPointerBaseWithConstantOffset(LoadA->getPointerOperand(), OffsetA, DL);
   auto *BaseB = GetPointerBaseWithConstantOffset(LoadB->getPointerOperand(), OffsetB, DL);
-  return SamePointer(BaseA, BaseB, DL) ? OffsetA != OffsetB : DifferentSlots(BaseA, BaseB, DL);
+  return SamePointer(BaseA, BaseB, DL) ? OffsetA != OffsetB + Behind : DifferentSlots(BaseA, BaseB, DL);
 }
 
 // whether one thread can run B after A

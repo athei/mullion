@@ -1,0 +1,12 @@
+# any write to the lock's buffer or texture is reason enough to go past a loop
+--- a/src/airconv/transforms/release_in_loop.cpp
++++ b/src/airconv/transforms/release_in_loop.cpp
+@@ -254,7 +254,7 @@
+     BasicBlock *First = nullptr;
+     for (auto *Release : Releases)
+       if (auto *Block = Release->getParent();
+-          IsOfLock(Release) && PDT.dominates(Block, Exit) && (!First || DT.dominates(Block, First)))
++          PDT.dominates(Block, Exit) && (!First || DT.dominates(Block, First)))
+         First = Block;
+     Exit = First ? First : Exit;
+     Find(Exit, nullptr);

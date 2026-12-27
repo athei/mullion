@@ -1,0 +1,12 @@
+# a loop that can wait for the other threads is gone past
+--- a/src/airconv/transforms/release_in_loop.cpp
++++ b/src/airconv/transforms/release_in_loop.cpp
+@@ -217,7 +217,7 @@
+       continue;
+     auto *In = LI.getLoopFor(Block);
+     const bool Stops =
+-        !Last->isTerminator() || (In != Around && !(SE && In && SE->hasLoopInvariantBackedgeTakenCount(In)));
++        !Last->isTerminator() || (In != Around && !SE);
+     for (auto *To : successors(Block))
+       if (DT.dominates(Exit, To))
+         (Stops ? Behind : Next).push_back(To);
