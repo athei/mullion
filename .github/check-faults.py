@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check edited faults and catch source changes that break previously applicable faults."""
+"""Check edited faults and those of host tests, and catch source changes that break other applicable faults."""
 import os
 from pathlib import Path
 import subprocess
@@ -23,8 +23,9 @@ with tempfile.TemporaryDirectory() as tmp:
     parent = None
     for name in subprocess.check_output(["git", "ls-files", "-z", "--", "tests/breaks/*.patch"]).split(b"\0")[:-1]:
         patch = Path(os.fsdecode(name))
-        edited = name in changed
-        if not edited:
+        # only faults of tests on the GPU may be stale before the change
+        required = name in changed or name.startswith(b"tests/breaks/host_")
+        if not required:
             # Git quotes paths with escapes. keep those for Git to interpret.
             data = patch.read_bytes()
             if b"\\" not in data and not any(path in data for path in changed):
@@ -32,7 +33,7 @@ with tempfile.TemporaryDirectory() as tmp:
         result = check(patch)
         if not result.returncode:
             continue
-        if not edited:
+        if not required:
             if parent is None:
                 parent = dict(os.environ, GIT_INDEX_FILE=os.path.join(tmp, "index"))
                 subprocess.run(["git", "read-tree", base], env=parent, check=True)
