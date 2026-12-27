@@ -1,0 +1,12 @@
+# a pixel that the sample mask leaves out still writes memory
+--- a/src/airconv/dxbc_converter.cpp
++++ b/src/airconv/dxbc_converter.cpp
+@@ -1292,7 +1292,7 @@
+   // a run counts and writes for a kept sample only
+   llvm::Value *samples = kept;
+   // of the sample mask's, which Metal applies only after the run; a target-independent rasterizer's was applied above
+-  if (pso_sample_mask != 0xffffffff && !forced && !pso_data->single_raster_sample)
++  if (false && pso_sample_mask != 0xffffffff && !forced && !pso_data->single_raster_sample)
+     samples = builder.CreateAnd(kept ? kept : function->getArg(input_coverage), pso_sample_mask);
+   // and one in the depth bounds, where they are tested before it (DepthBoundsTest)
+   if (bounded && early_tests) {
