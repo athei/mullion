@@ -1,0 +1,12 @@
+# a loop ends if its exchange goes to an index that a buffer has, loaded again since the word was
+--- a/src/airconv/transforms/waiting_loops.cpp
++++ b/src/airconv/transforms/waiting_loops.cpp
+@@ -297,7 +297,7 @@
+     auto *First = dyn_cast<Instruction>(A.V), *Second = dyn_cast<Instruction>(B.V);
+     auto *Load = dyn_cast<LoadInst>(A.V);
+     return First && Second && A.Lane == B.Lane && Depth < 8 && First->isSameOperationAs(Second) &&
+-           (Load ? Load->getPointerAddressSpace() == ReadOnly
++           (Load ? true
+                  : isa<ICmpInst, GetElementPtrInst, CastInst, BinaryOperator>(First) && IsScalar(*First)) &&
+            equal(First->operands(), Second->operands(), [&](Value *Of, Value *Other) {
+              return IsSame(Part(Of, A.Turn), Part(Other, B.Turn), Part, Depth + 1);

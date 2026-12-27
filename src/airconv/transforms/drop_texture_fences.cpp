@@ -144,7 +144,7 @@ SamePointer(const Value *A, const Value *B, const DataLayout &DL) {
 // whether the handles are read from different descriptors of one table or from the tables of different root parameters.
 // they are taken to be of different textures, as two UAVs of a shader are by the converter: two descriptors of one
 // texture keep the order of a thread's stores only where the shader stores to one of them twice
-static bool
+bool
 DifferentSlots(const Value *A, const Value *B, const DataLayout &DL) {
   auto *LoadA = dyn_cast<LoadInst>(A), *LoadB = dyn_cast<LoadInst>(B);
   if (!LoadA || !LoadB)

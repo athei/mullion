@@ -169,6 +169,15 @@ test('host_skipped_writes',
                 dependencies : airconv_host_dep,
                 cpp_args : ['-w'], override_options : ['cpp_std=c++20'], native : true),
      suite : 'host', timeout : 120)
+# which loops end in a run that leaves its writes out: on a GPU a loop wrongly taken for one is a hang
+test('host_waiting_loops',
+     executable('host_waiting_loops', 'waiting_loops.cpp',
+                include_directories : llvm_include_path_darwin, dependencies : airconv_dep_darwin,
+                cpp_args : ['-w', '-fno-rtti'], override_options : ['cpp_std=c++20'], native : true),
+     args : files('waiting_loops/another_word.ll', 'waiting_loops/coherent_view.ll',
+                  'waiting_loops/condition_first.ll', 'waiting_loops/index_of_draw.ll', 'waiting_loops/lock.ll',
+                  'waiting_loops/results_merged.ll', 'waiting_loops/value_returned.ll', 'waiting_loops/word_0.ll'),
+     suite : 'host', timeout : 120)
 # the calls of a DXIL module's own functions, inlined
 test('host_dxil_calls',
      executable('host_dxil_calls', 'dxil_calls.cpp', include_directories : llvm_include_path_darwin,

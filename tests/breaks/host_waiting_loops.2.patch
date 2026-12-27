@@ -1,0 +1,13 @@
+# a loop ends if its exchange on a buffer compares with any word that a turn loads
+--- a/src/airconv/transforms/waiting_loops.cpp
++++ b/src/airconv/transforms/waiting_loops.cpp
+@@ -373,8 +373,7 @@
+     if (!From || !(Member ? From == &Exchange : Loads) ||
+         With.V->getType() != Exchange.getCompareOperand()->getType())
+       return false;
+-    return IsSameAddress(Part(From->getOperand(0), Whole.Turn), Word, On, Part) &&
+-           HoldsUntil(*From, Whole.Turn, Exchange, Turn, On);
++    return HoldsUntil(*From, Whole.Turn, Exchange, Turn, On);
+   }
+ 
+   // the constant or the instruction that the part is, on the path and if each exchange returned what it compared with.
