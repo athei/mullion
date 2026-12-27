@@ -1,19 +1,20 @@
 // contract: a pipeline the program has released is held by nothing once the pipeline archive has added it. Metal adds a
 // pipeline to an archive (MTLBinaryArchive) on the thread that asks, and what that thread autoreleases stays until its
 // pool drains: a thread with no pool drains it only as it ends. so two batches of 256 pipelines of their own shaders
-// are made, released, and written by the archive, and the second leaves what the process holds grown by less than the
-// bytes the archive wrote for it more than the same batch made without an archive. the archive keeps nothing of a batch
-// once its files are written: an archive that pipelines were added to holds its own copy of all of them, as does one
-// opened from its file (Phantom Blade Zero: 395 files, 1.9 GB of the process's memory), and what released pipelines
-// left behind held more (14.5 MB; 3.4 GB against 0.9 GB for 26,000 pipelines). the first batch also takes what
-// the archive takes once, its thread and what Metal loads for it. each arm is a process of its own (`child <arm>
-// <folder>`) with Metal's cache in a folder of its own, so both compile alike, and is measured with its device alive:
-// the device's end ends the archive's thread, and with it that thread's pool
+// are made, released, and written by the archive, and the second leaves no class of Objective-C objects grown by half a
+// batch more than the same batch made without an archive. nor is an archive left over once its file is written: one that
+// pipelines were added to holds its own copy of all of them, as does one opened from its file (Phantom Blade Zero: 395
+// files, 1.9 GB of the process's memory). the first batch also takes what the archive takes once, its thread and what
+// Metal loads for it. objects are counted and not bytes: Metal's shader validation gives back more memory during a batch
+// than a batch's descriptors take. each arm is a process of its own (`child <arm> <folder>`) with Metal's cache in a
+// folder of its own, so both compile alike, and is measured with its device alive: the device's end ends the archive's
+// thread, and with it that thread's pool
 #include "d3d12_test.hpp"
 #include "../../src/winemetal/winemetal.h"
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <sstream>
 #include <vector>
 
@@ -24,57 +25,42 @@ float4 ps() : SV_Target { return float4(K / 1024.0, 0, 0, 1); }
 
 constexpr unsigned kPipelines = 256;
 
-// what the process holds: its resident memory, mapped files included, less what malloc and the GPU driver keep and
-// give back on their own: the free memory of its malloc zones (vmmap's FRAG SIZE) and the driver's unmapped memory
-// ("owned unmapped (graphics)"). macOS counts both as resident (Wine's WorkingSetSize is the task's resident_size): the
-// same second batch through the archive grew WorkingSetSize by 6.2 to 13.2 MB from run to run (12-05), with malloc's
-// handed-out bytes alike in each, and the driver's unmapped memory fell by 12 to 20 MB within a batch in some runs.
-// read with vmmap through a unix shell (ntdll's __wine_unix_spawnvp), whose parent is this process; -1 if unread
-static INT64
-held() {
+using Objects = std::map<std::string, INT64>;
+
+// the process's Objective-C objects by class, read with heap through a unix shell (ntdll's __wine_unix_spawnvp), whose
+// parent is this process. empty if unread
+static Objects
+objects() {
   using Spawn = LONG(WINAPI *)(char *const *, int);
   using UnixName = char *(CDECL *)(const WCHAR *);
   auto spawn = (Spawn)GetProcAddress(GetModuleHandleA("ntdll.dll"), "__wine_unix_spawnvp");
   auto unix_name = (UnixName)GetProcAddress(GetModuleHandleA("kernel32.dll"), "wine_get_unix_file_name");
   WCHAR dir[MAX_PATH], path[MAX_PATH];
-  if (!spawn || !unix_name || !GetTempPathW(MAX_PATH, dir) || !GetTempFileNameW(dir, L"held", 0, path))
-    return -1;
+  if (!spawn || !unix_name || !GetTempPathW(MAX_PATH, dir) || !GetTempFileNameW(dir, L"objects", 0, path))
+    return {};
   char *unix_path = unix_name(path);
   if (!unix_path)
-    return -1;
-  std::string command = std::string("/usr/bin/vmmap -summary $PPID > '") + unix_path + "'";
+    return {};
+  std::string command = std::string("/usr/bin/heap $PPID > '") + unix_path + "'";
   HeapFree(GetProcessHeap(), 0, unix_path);
   char *argv[] = {(char *)"/bin/sh", (char *)"-c", command.data(), nullptr};
   LONG status = spawn(argv, 1);
-  auto bytes = [](const std::string &size) {
-    double value = atof(size.c_str());
-    switch (size.empty() ? 0 : size.back()) {
-    case 'K': return INT64(value * 1024);
-    case 'M': return INT64(value * 1024 * 1024);
-    case 'G': return INT64(value * 1024 * 1024 * 1024);
-    default: return INT64(value);
-    }
-  };
-  INT64 resident = -1, free = -1, driver = 0;
-  bool zones = false;
+  Objects found;
   std::ifstream file(path);
   for (std::string line; std::getline(file, line);) {
     std::istringstream words(line);
     std::vector<std::string> word{std::istream_iterator<std::string>(words), {}};
-    // "TOTAL, minus reserved VM space  <virtual> <resident> ...", then the malloc zones' table, whose TOTAL row is
-    // "TOTAL <virtual> <resident> <dirty> <swapped> <regions> <allocated> <frag> ..."
-    if (line.starts_with("TOTAL, minus reserved VM space") && word.size() > 6)
-      resident = bytes(word[6]);
-    else if (line.starts_with("owned unmapped (graphics)") && word.size() > 4)
-      driver = bytes(word[4]);
-    else if (line.starts_with("MALLOC ZONE"))
-      zones = true;
-    else if (zones && word.size() > 7 && word[0] == "TOTAL")
-      free = bytes(word[7]);
+    // "<count> <bytes> <average> <class name> <type> <binary>", whose name can have spaces
+    if (word.size() < 6 || word[word.size() - 2] != "ObjC")
+      continue;
+    std::string name = word[3];
+    for (size_t i = 4; i < word.size() - 2; i++)
+      name += "_" + word[i];
+    found[name] += atoll(word[0].c_str());
   }
   file.close();
   DeleteFileW(path);
-  return status || resident < 0 || free < 0 ? -1 : resident - free - driver;
+  return status ? Objects{} : found;
 }
 
 // the bytes of the archive's files in `cache`, and whether one is being written (its ".new")
@@ -133,9 +119,10 @@ child(Compiler &compiler, const std::string &arm, const std::filesystem::path &f
   };
   if (!make(shaders[2 * kPipelines]))
     return printf("failed: the first pipeline\n"), 1;
-  INT64 grown[2], bytes[2];
+  Objects grown;
+  INT64 bytes[2];
   for (unsigned batch = 0; batch < 2; batch++) {
-    INT64 before = held();
+    auto before = objects();
     for (unsigned i = batch * kPipelines; i < (batch + 1) * kPipelines; i++)
       if (!make(shaders[i]))
         return printf("failed: pipeline %u\n", i), 1;
@@ -148,15 +135,17 @@ child(Compiler &compiler, const std::string &arm, const std::filesystem::path &f
       still = now == last && !now.second ? still + 100 : 0;
       last = now;
     }
-    INT64 after = held();
-    if (before < 0 || after < 0)
-      return printf("failed: vmmap did not say what the process holds\n"), 1;
-    grown[batch] = after - before;
+    grown = objects();
+    if (before.empty() || grown.empty())
+      return printf("failed: heap did not say which objects the process has\n"), 1;
+    for (auto &[name, count] : before)
+      grown[name] -= count;
     bytes[batch] = last.first;
   }
-  printf("fact %s: held grew %lld, then %lld bytes; archive files %lld, then %lld bytes\n", arm.c_str(), grown[0],
-         grown[1], bytes[0], bytes[1]);
-  std::ofstream(folder / (arm + ".txt")) << grown[1] << ' ' << bytes[1] - bytes[0] << '\n';
+  std::ofstream out(folder / (arm + ".txt"));
+  out << bytes[1] - bytes[0] << '\n';
+  for (auto &[name, count] : grown)
+    out << name << ' ' << count << '\n';
   return 0;
 }
 
@@ -191,25 +180,33 @@ main(int argc, char **argv) {
     CloseHandle(process.hThread), CloseHandle(process.hProcess);
     return status;
   };
-  INT64 grown[2] = {}, bytes[2] = {};
+  Objects grown[2];
+  INT64 bytes[2] = {};
   const char *arms[2] = {"none", "archive"};
   for (unsigned i = 0; i < 2; i++) {
     step("two batches of %u pipelines made and released, %s", kPipelines,
          i ? "through the archive" : "without an archive");
     auto status = run(arms[i]);
     std::ifstream measured(std::filesystem::path(directory) / (std::string(arms[i]) + ".txt"));
-    expect(!status && measured >> grown[i] >> bytes[i], "the process measured its memory (exit %lu)", status);
+    expect(!status && measured >> bytes[i], "the process counted its objects (exit %lu)", status);
+    std::string name;
+    for (INT64 count; measured >> name >> count;)
+      grown[i][name] = count;
   }
-  printf("fact: the second batch grew with the archive %lld bytes (its files %lld), without %lld\n", grown[1],
-         bytes[1], grown[0]);
-  step("what the archive's process holds of the second batch beside the other");
-  if (expect(bytes[1] > 0, "the archive wrote no file for the second batch"))
-    expect(
-        grown[1] - grown[0] < bytes[1],
-        "the second batch grew the process with the archive %lld bytes, the one without %lld: %lld more, past "
-        "the %lld bytes of its archive files",
-        grown[1], grown[0], grown[1] - grown[0], bytes[1]
-    );
+  step("the objects the archive's process has of the second batch beside the other");
+  expect(bytes[1] > 0, "the archive wrote no file for the second batch");
+  std::pair<INT64, std::string> most;
+  INT64 archives = 0;
+  for (auto &[name, count] : grown[1]) {
+    most = std::max(most, {count - grown[0][name], name});
+    if (name.find("BinaryArchive") != std::string::npos)
+      archives += count;
+  }
+  printf("fact: %lld %s and %lld archives more, archive files of %lld bytes\n", most.first, most.second.c_str(),
+         archives, bytes[1]);
+  expect(most.first < kPipelines / 2, "the second batch of %u left %lld %s more with the archive than without",
+         kPipelines, most.first, most.second.c_str());
+  expect(archives <= 0, "%lld archives are left of the second batch", archives);
   std::error_code error;
   std::filesystem::remove_all(directory, error);
   expect(!error, "test folder removed: %s", error.message().c_str());

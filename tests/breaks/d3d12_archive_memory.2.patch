@@ -1,13 +1,12 @@
-# the archive's thread keeps what it has written open
-# family native
+# an archive that pipelines were added to is kept once its file is written, with its own copy of all of them
 --- a/src/d3d12/d3d12_device.cpp
 +++ b/src/d3d12/d3d12_device.cpp
-@@ -841,6 +841,8 @@
+@@ -943,7 +943,7 @@
              key = ArchiveKey(key);
            ShaderCache::getInstance(WMTMetalVersion(metal_version_)).setArchived(keys, file);
          }
-+        static std::vector<WMT::Reference<WMT::BinaryArchive>> written;
-+        written.push_back(std::move(adding));
-         adding = nullptr;
+-        adding = nullptr;
++        adding.handle = NULL_OBJECT_HANDLE;
        }
        keys.clear();
+       took = std::chrono::steady_clock::now() - start;
