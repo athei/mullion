@@ -5,8 +5,9 @@
 // the tokenized program format, which reads texel 0 of u0 until it is not zero or 1000 turns are over, and then stores
 // to texel 1: a compute, pixel and vertex shader of its own, and a vertex and a geometry shader of one pipeline, which
 // become an object and a mesh function. the converted function must still have the read in a loop.
-// a pixel shader that waits so with [earlydepthstencil] must also keep that Metal drops its stores at more than one
-// sample (MTL_PIXEL_SHADER_REFLECTION's EarlyStores is not set), and one that only stores must not
+// a pixel shader with [earlydepthstencil] whose pipeline tests nothing has no early tests in the converted module, so
+// that Metal keeps its stores (SM50_SHADER_PSO_PIXEL_SHADER_DATA's late_stores). one that waits without a limit of turns
+// must keep them, as a run that writes nothing would wait for ever
 #include "DXBCParser/BlobContainer.h"
 #include "airconv_public.h"
 #include "DXBCParser/d3d12tokenizedprogramformat.hpp"
@@ -93,8 +94,10 @@ add(Tokens &program, long long opcode, std::initializer_list<Tokens> operands = 
   program[start] |= ENCODE_D3D10_SB_TOKENIZED_INSTRUCTION_LENGTH(program.size() - start);
 }
 
+enum Wait { no_wait, limited, unlimited };
+
 static std::vector<uint32_t>
-waiting_shader(D3D10_SB_TOKENIZED_PROGRAM_TYPE type, bool early_tests, bool waits) {
+waiting_shader(D3D10_SB_TOKENIZED_PROGRAM_TYPE type, bool early_tests, Wait wait) {
   constexpr auto op = [](D3D10_SB_OPCODE_TYPE opcode) -> long long { return ENCODE_D3D10_SB_OPCODE_TYPE(opcode); };
   Tokens program{ENCODE_D3D10_SB_TOKENIZED_PROGRAM_VERSION_TOKEN(type, 5, 0), 0};
   if (early_tests)
@@ -127,11 +130,12 @@ waiting_shader(D3D10_SB_TOKENIZED_PROGRAM_TYPE type, bool early_tests, bool wait
 
   // r0.x counts the turns, r1.x is whether they are over, r2.x the texel
   constexpr auto if_not_zero = ENCODE_D3D10_SB_INSTRUCTION_TEST_BOOLEAN(D3D10_SB_INSTRUCTION_TEST_NONZERO);
-  if (waits) {
+  if (wait != no_wait) {
     add(program, op(D3D10_SB_OPCODE_MOV), {temp(0, to_x), scalar(0)});
     add(program, op(D3D10_SB_OPCODE_LOOP));
     add(program, op(D3D10_SB_OPCODE_UGE), {temp(1, to_x), temp(0, x), scalar(1000)});
-    add(program, op(D3D10_SB_OPCODE_BREAKC) | if_not_zero, {temp(1, x)});
+    if (wait == limited)
+      add(program, op(D3D10_SB_OPCODE_BREAKC) | if_not_zero, {temp(1, x)});
     add(program, op(D3D11_SB_OPCODE_LD_UAV_TYPED), {temp(2, to_x), vector(0, 0, 0, 0), uav(no_swizzle)});
     add(program, op(D3D10_SB_OPCODE_BREAKC) | if_not_zero, {temp(2, x)});
     add(program, op(D3D10_SB_OPCODE_IADD), {temp(0, to_x), temp(0, x), scalar(1)});
@@ -149,7 +153,7 @@ waiting_shader(D3D10_SB_TOKENIZED_PROGRAM_TYPE type, bool early_tests, bool wait
 
 // a container of the program and its signatures, each empty or of SV_Position in register 0
 static std::vector<uint8_t>
-container(D3D10_SB_TOKENIZED_PROGRAM_TYPE type, bool early_tests = false, bool waits = true) {
+container(D3D10_SB_TOKENIZED_PROGRAM_TYPE type, bool early_tests = false, Wait wait = limited) {
   const std::vector<uint32_t> empty{0, 8};
   // one element at 8: name at 32, index 0, D3D_NAME_POSITION, D3D_REGISTER_COMPONENT_FLOAT32, register 0, xyzw used
   std::vector<uint32_t> position{1, 8, 32, 0, 1, 3, 0, 0xf0f, 0, 0, 0};
@@ -158,7 +162,7 @@ container(D3D10_SB_TOKENIZED_PROGRAM_TYPE type, bool early_tests = false, bool w
   const std::pair<DXBCFourCC, std::vector<uint32_t>> parts[] = {
       {DXBC_InputSignature, geometry ? position : empty},
       {DXBC_OutputSignature, geometry || type == D3D10_SB_VERTEX_SHADER ? position : empty},
-      {DXBC_GenericShaderEx, waiting_shader(type, early_tests, waits)},
+      {DXBC_GenericShaderEx, waiting_shader(type, early_tests, wait)},
   };
   std::vector<uint8_t> out(sizeof(DXBCHeader) + std::size(parts) * sizeof(uint32_t));
   std::vector<uint32_t> offsets;
@@ -302,24 +306,28 @@ main() {
       if (!c.wanted && fences)
         say("fences in a loop: " + std::to_string(fences) + ", not 0");
     }
-  for (bool waits : {false, true}) {
-    const auto bytecode = container(D3D10_SB_PIXEL_SHADER, true, waits);
-    sm50_shader_t shader = nullptr;
-    sm50_error_t error = nullptr;
-    MTL_SHADER_REFLECTION reflection{};
-    if (SM50Initialize(bytecode.data(), bytecode.size(), &shader, &reflection, &error)) {
-      char text[512] = "";
-      SM50GetErrorMessage(error, text, sizeof(text));
-      SM50FreeError(error);
-      printf("wrong: a pixel shader with early tests does not parse: %s\n", text);
+  for (auto [wait, named] : {std::pair{no_wait, "only stores"}, std::pair{limited, "waits for 1000 turns"},
+                             std::pair{unlimited, "waits without a limit"}}) {
+    SM50_SHADER_PSO_PIXEL_SHADER_DATA pso{};
+    pso.type = SM50_SHADER_PSO_PIXEL_SHADER;
+    pso.sample_mask = ~0u;
+    pso.late_stores = true;
+    std::string message;
+    const auto bitcode = convert(container(D3D10_SB_PIXEL_SHADER, true, wait), SM50_SHADER_METAL_320, message, &pso);
+    llvm::LLVMContext context;
+    auto module = llvm::parseBitcodeFile(llvm::MemoryBufferRef(bitcode, "converted"), context);
+    if (!module) {
+      printf("wrong: a pixel shader with early tests that %s: %s %s\n", named, message.c_str(),
+             llvm::toString(module.takeError()).c_str());
       wrong++;
       continue;
     }
-    SM50Destroy(shader);
-    if (!reflection.PixelShader.EarlyTests || !reflection.PixelShader.EarlyStores != waits) {
-      printf("wrong: a pixel shader with early tests that %s: early tests %u, stores to keep %u\n",
-             waits ? "waits in a loop" : "only stores", reflection.PixelShader.EarlyTests,
-             reflection.PixelShader.EarlyStores);
+    std::string said;
+    llvm::raw_string_ostream out(said);
+    (*module)->print(out, nullptr);
+    const bool early = said.find("early_fragment_tests") != std::string::npos;
+    if (early != (wait == unlimited)) {
+      printf("wrong: a pixel shader with early tests that %s %s them\n", named, early ? "keeps" : "loses");
       wrong++;
     }
   }

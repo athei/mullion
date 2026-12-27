@@ -1,12 +1,13 @@
 # a pixel shader that discards loses its early tests where nothing is tested, and an occlusion query its samples
 --- a/src/d3d12/d3d12_pipeline_graphics.cpp
 +++ b/src/d3d12/d3d12_pipeline_graphics.cpp
-@@ -2125,7 +2125,7 @@
-       bool takes_samples = ref_ps.PixelShader.Discards || ref_ps.PixelShader.HasCoverageOutput ||
-                            pDesc->BlendState.AlphaToCoverageEnable || (sample_mask & samples_mask) != samples_mask ||
-                            clips || culls || conservative || forced;
--      data_ps.early_stores = ref_ps.PixelShader.EarlyStores && samples > 1 && (tests || takes_samples);
-+      data_ps.early_stores = ref_ps.PixelShader.EarlyStores && samples > 1 && tests;
-       data_ps.late_tests = ref_ps.PixelShader.EarlyStores && samples > 1 && !data_ps.early_stores;
+@@ -2055,8 +2055,7 @@
+       data_ps.late_tests = false;
+       data_ps.late_stores = drops_stores && !clips && !culls && !conservative && !forced &&
+                             (!dsv_mask || (!ds.DepthEnable && !ds.StencilEnable && !depth_bounds && !depth_bounds_emulated)) &&
+-                            !ref_ps.PixelShader.Discards && !ref_ps.PixelShader.HasCoverageOutput &&
+-                            !pDesc->BlendState.AlphaToCoverageEnable &&
++                            !ref_ps.PixelShader.HasCoverageOutput && !pDesc->BlendState.AlphaToCoverageEnable &&
+                             !(~sample_mask & ((1ull << info.raster_sample_count) - 1));
+       data_ps.early_stores = drops_stores && !data_ps.late_stores;
        data_ps.conservative = conservative;
-       data_ps.conservative_hull = conservative_hull;

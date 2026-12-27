@@ -190,8 +190,9 @@ Still lost are such a shader's stores to texels of other formats, which Metal ha
 it has a 64-bit `atomic_min()` and `atomic_max()` alone. A store of 0 with one and of the value with the other is not one
 write: another thread can see the 0 in between.
 
-A shader with a loop that reads or changes an unordered access view keeps the attribute and loses its stores as before:
-the loop may wait for the shader's own store, and one that ends because the store is lost could then run for ever.
+A shader with a loop that reads or changes an unordered access view keeps the attribute and loses its stores as before,
+unless `EndsWithoutWrites` finds that its loops end without them: the loop may wait for the shader's own store, and one
+that ends because the store is lost could then run for ever.
 
 The tests are [`d3d12_early_stores`](../tests/d3d12/d3d12_early_stores.cpp) and, for the loops,
 [`host_coherent_waits`](../tests/host/coherent_waits.cpp).

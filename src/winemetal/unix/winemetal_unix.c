@@ -2984,6 +2984,7 @@ struct SM50_SHADER_PSO_PIXEL_SHADER_DATA32 {
   struct SM50_SHADER_BLEND blend[8];
   bool depth_bounds;
   bool late_tests;
+  bool late_stores;
   bool early_stores;
   bool conservative;
   bool coarse_shading;
@@ -3274,6 +3275,7 @@ sm50_argument_chain32_convert(struct sm50_arguments32 *out, uint32_t address) {
       memcpy(data->blend, src->blend, sizeof(data->blend));
       data->depth_bounds = src->depth_bounds;
       data->late_tests = src->late_tests;
+      data->late_stores = src->late_stores;
       data->early_stores = src->early_stores;
       data->conservative = src->conservative;
       data->coarse_shading = src->coarse_shading;

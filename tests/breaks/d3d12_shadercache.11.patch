@@ -3,10 +3,10 @@
 +++ b/src/d3d12/d3d12_pipeline_graphics.cpp
 @@ -727,7 +727,7 @@
        auto &[next, type, mask, dual, depth, formats, statistics, coverage, centered, single, paired, clips,
-              culls, cull_depth, blend, bounds, late, early, conservative, coarse, rate, quads, diamonds, biased, hull,
-              forced, programmable, unorm24] = *(SM50_SHADER_PSO_PIXEL_SHADER_DATA *)arg;
+              culls, cull_depth, blend, bounds, late, late_stores, early, conservative, coarse, rate, quads, diamonds,
+              biased, hull, forced, programmable, unorm24] = *(SM50_SHADER_PSO_PIXEL_SHADER_DATA *)arg;
 -      hash(mask, dual, depth, formats, statistics, coverage, centered, single, paired, clips, culls, cull_depth,
 +      hash(mask, depth, formats, statistics, coverage, centered, single, paired, clips, culls, cull_depth,
-            blend, bounds, late, early, conservative, coarse, rate, quads, diamonds, biased, hull, forced, programmable,
-            unorm24);
+            blend, bounds, late, late_stores, early, conservative, coarse, rate, quads, diamonds, biased, hull, forced,
+            programmable, unorm24);
        break;

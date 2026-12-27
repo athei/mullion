@@ -1,12 +1,12 @@
 # a pipeline with nothing to test keeps the early tests of a pixel shader that stores texels
 --- a/src/d3d12/d3d12_pipeline_graphics.cpp
 +++ b/src/d3d12/d3d12_pipeline_graphics.cpp
-@@ -2126,7 +2126,7 @@
-                            pDesc->BlendState.AlphaToCoverageEnable || (sample_mask & samples_mask) != samples_mask ||
-                            clips || culls || conservative || forced;
-       data_ps.early_stores = ref_ps.PixelShader.EarlyStores && samples > 1 && (tests || takes_samples);
--      data_ps.late_tests = ref_ps.PixelShader.EarlyStores && samples > 1 && !data_ps.early_stores;
-+      data_ps.late_tests = false;
-       data_ps.conservative = conservative;
-       data_ps.conservative_hull = conservative_hull;
-       data_ps.forced_samples = forced ? pDesc->RasterizerState.ForcedSampleCount : 0;
+@@ -2053,7 +2053,7 @@
+       const auto &ds = pDesc->DepthStencilState;
+       const bool drops_stores = ref_ps.PixelShader.EarlyStores && info.raster_sample_count > 1;
+       data_ps.late_tests = false;
+-      data_ps.late_stores = drops_stores && !clips && !culls && !conservative && !forced &&
++      data_ps.late_stores = false && drops_stores && !clips && !culls && !conservative && !forced &&
+                             (!dsv_mask || (!ds.DepthEnable && !ds.StencilEnable && !depth_bounds && !depth_bounds_emulated)) &&
+                             !ref_ps.PixelShader.Discards && !ref_ps.PixelShader.HasCoverageOutput &&
+                             !pDesc->BlendState.AlphaToCoverageEnable &&

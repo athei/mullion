@@ -203,9 +203,7 @@ struct MTL_PIXEL_SHADER_REFLECTION {
   uint32_t DepthOutput;
   /* the depth and stencil tests run before the shader ([earlydepthstencil]): its discards leave them done */
   uint32_t EarlyTests;
-  /* and it stores to textures or typed buffers, which Metal drops with early tests at more than one sample. not set for
-     a shader with a loop that reads or changes an unordered access view: it may wait for its own store, and a loop that
-     ends today because the store is lost could then run for ever */
+  /* and it stores to textures or typed buffers, which Metal drops with early tests at more than one sample */
   uint32_t EarlyStores;
   /* the shader may discard */
   uint32_t Discards;
@@ -754,10 +752,13 @@ struct SM50_SHADER_PSO_PIXEL_SHADER_DATA {
      the others keep only those samples */
   bool depth_bounds;
   /* the depth and stencil tests after the shader, whatever it declares: a discard then takes a sample out of an
-     occlusion query, which the test of depth_bounds must do, and at more than one sample Metal keeps the shader's
-     texture stores */
+     occlusion query, which the test of depth_bounds must do */
   bool late_tests;
-  /* Metal drops the shader's texture writes (EarlyStores, with more than one raster sample and no late_tests), not its
+  /* the same for a pipeline that tests nothing, which keeps the shader's texture stores (MTL_PIXEL_SHADER_REFLECTION's
+     EarlyStores). not done, as early_stores, for a shader with a loop that may wait for its own store: one that ends
+     because the store is lost could then run for ever */
+  bool late_stores;
+  /* Metal drops the shader's texture writes (EarlyStores, with more than one raster sample and tests before it), not its
      texture atomics: a store is an atomic one where the view takes it (SM50_UAV_ATOMIC_STORE) */
   bool early_stores;
   /* conservative rasterization: the pixel shader runs only where the pixel's square overlaps the primitive the mesh

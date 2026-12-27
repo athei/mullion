@@ -647,11 +647,11 @@ CompileFunction(
     }
     case SM50_SHADER_PSO_PIXEL_SHADER: {
       auto &[next, type, mask, dual, depth, formats, statistics, coverage, centered, single, paired, clips,
-             culls, cull_depth, blend, bounds, late, early, conservative, coarse, rate, quads, diamonds, biased, hull,
-             forced, programmable, unorm24] = *(SM50_SHADER_PSO_PIXEL_SHADER_DATA *)arg;
+             culls, cull_depth, blend, bounds, late, late_stores, early, conservative, coarse, rate, quads, diamonds,
+             biased, hull, forced, programmable, unorm24] = *(SM50_SHADER_PSO_PIXEL_SHADER_DATA *)arg;
       hash(mask, dual, depth, formats, statistics, coverage, centered, single, paired, clips, culls, cull_depth,
-           blend, bounds, late, early, conservative, coarse, rate, quads, diamonds, biased, hull, forced, programmable,
-           unorm24);
+           blend, bounds, late, late_stores, early, conservative, coarse, rate, quads, diamonds, biased, hull, forced,
+           programmable, unorm24);
       break;
     }
     case SM50_SHADER_IA_INPUT_LAYOUT: {
@@ -2052,12 +2052,13 @@ public:
       // change nothing without a test, unless samples go later, which an occlusion query would no longer count
       const auto &ds = pDesc->DepthStencilState;
       const bool drops_stores = ref_ps.PixelShader.EarlyStores && info.raster_sample_count > 1;
-      data_ps.late_tests = drops_stores && !clips && !culls && !conservative && !forced &&
-                           (!dsv_mask || (!ds.DepthEnable && !ds.StencilEnable && !depth_bounds && !depth_bounds_emulated)) &&
-                           !ref_ps.PixelShader.Discards && !ref_ps.PixelShader.HasCoverageOutput &&
-                           !pDesc->BlendState.AlphaToCoverageEnable &&
-                           !(~sample_mask & ((1ull << info.raster_sample_count) - 1));
-      data_ps.early_stores = drops_stores && !data_ps.late_tests;
+      data_ps.late_tests = false;
+      data_ps.late_stores = drops_stores && !clips && !culls && !conservative && !forced &&
+                            (!dsv_mask || (!ds.DepthEnable && !ds.StencilEnable && !depth_bounds && !depth_bounds_emulated)) &&
+                            !ref_ps.PixelShader.Discards && !ref_ps.PixelShader.HasCoverageOutput &&
+                            !pDesc->BlendState.AlphaToCoverageEnable &&
+                            !(~sample_mask & ((1ull << info.raster_sample_count) - 1));
+      data_ps.early_stores = drops_stores && !data_ps.late_stores;
       data_ps.conservative = conservative;
       data_ps.conservative_hull = conservative_hull;
       data_ps.forced_samples = forced ? pDesc->RasterizerState.ForcedSampleCount : 0;
