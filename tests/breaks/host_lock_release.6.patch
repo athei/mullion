@@ -1,0 +1,12 @@
+# every texel of a texture is the lock
+--- a/src/airconv/transforms/release_in_loop.cpp
++++ b/src/airconv/transforms/release_in_loop.cpp
+@@ -186,7 +186,7 @@
+ static SmallVector<Value *, 3>
+ Place(Instruction &I, Value *Memory) {
+   auto Name = Callee(I);
+-  if (!Name.contains("_texture_"))
++  if (!Name.contains("_texture_") || true)
+     return {Memory};
+   // a store has its value before the position, and from AIR 2.8 on a read has a sampler there
+   const unsigned At = Name.starts_with("air.atomic_store_") || I.getOperand(1)->getType()->isPointerTy() ? 2 : 1;

@@ -185,6 +185,26 @@ in a hidden pixel as well.
 
 The test is [`d3d12_hidden_exchanges`](../tests/d3d12/d3d12_hidden_exchanges.cpp).
 
+Metal runs a block that only leads out of a loop once every thread of the SIMD group has left the loop. A thread that
+takes a lock in a loop, releases it there and leaves with a `break` does not get to the release while others of its SIMD
+group wait for it: 1984 of 2048 threads still waited after 4096 turns on an M5 Max, macOS 27.3. In plain Metal the loop
+fails with a `break` and passes with `if ((ulong)simd_active_threads_mask()) break;`, which leaves the block a way back
+into the loop. `ReleaseInLoopPass` ([`release_in_loop.cpp`](../src/airconv/transforms/release_in_loop.cpp)) adds that
+condition where the result of an atomic or of a load that can wait decides the branch, and the block behind it writes to
+the same resource. The way back is before the first call that needs the threads still in the loop, such as a barrier. It
+is behind the `texture.fence()` of a store to a texture as well: with the fence outside of the loop, up to 22 of 8192
+pixel shader threads read a free lock as taken for 16384 turns. Not covered are
+
+- vertex, object and mesh functions
+- a release behind the loop
+- a release behind another loop, unless the number of turns of that loop is known before it, every thread with the lock
+  comes to the release, and it is known to write to the lock's own address or texel. So a lock that is held while the
+  thread takes a second one or waits for others stays as it is, as does a typed buffer that is taken with an atomic and
+  released with a store. Where another write to the lock's resource comes before that loop, the way back is there
+- a loop that a discard can come before: a thread that has discarded is not always known as a helper, and would stay
+
+The test is [`d3d12_lock_release`](../tests/d3d12/d3d12_lock_release.cpp).
+
 Metal drops every `texture.write()` of a fragment function with `[[early_fragment_tests]]` at more than one sample, to
 textures and texture buffers alike. In plain Metal a triangle of 1714 pixels stored 1714 texels at 1 sample and none at
 2, 4 and 8, on an M5 Max, macOS 27.3. Its stores to device memory and its texture atomics are there, and only where the

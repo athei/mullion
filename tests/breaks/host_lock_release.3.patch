@@ -1,0 +1,12 @@
+# two buffers whose addresses are made from numbers are the same memory
+--- a/src/airconv/transforms/release_in_loop.cpp
++++ b/src/airconv/transforms/release_in_loop.cpp
+@@ -113,7 +113,7 @@
+   // a buffer's descriptor can hold the address as a number
+   for (auto *Of : {&OfA, &OfB})
+     for (auto *&Base : *Of)
+-      if (auto *Cast = dyn_cast<IntToPtrInst>(Base))
++      if (auto *Cast = dyn_cast<IntToPtrInst>(Base); false)
+         Base = Cast->getOperand(0);
+   // null is in place of an address outside of its view, and is no memory
+   return any_of(OfA, [&](auto *BaseA) {

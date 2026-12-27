@@ -3,8 +3,11 @@
 #include "llvm/IR/PassManager.h"
 
 namespace llvm::air {
-/** the address or texture handle that the instruction writes through, or null if it writes no buffer or texture */
-Value *Written(Instruction &I);
+/**
+ * The address or texture handle that the instruction writes through, or null if it writes nothing in the address space:
+ * device memory, which is buffers and textures, or groupshared memory (3).
+ */
+Value *Written(Instruction &I, unsigned AddressSpace = 1);
 
 /**
  * Whether each loop of the function also ends in a run whose writes are left out: in a pixel shader's run for a sample

@@ -165,6 +165,12 @@ test('host_simdgroup_barrier',
                 include_directories : llvm_include_path_darwin, dependencies : airconv_dep_darwin,
                 cpp_args : ['-w', '-fno-rtti'], override_options : ['cpp_std=c++20'], native : true),
      suite : 'host', timeout : 120)
+# which loops get a way back behind the release of a lock, in the function: on a GPU one too many does not show
+test('host_lock_release',
+     executable('host_lock_release', 'lock_release.cpp',
+                include_directories : llvm_include_path_darwin, dependencies : airconv_dep_darwin,
+                cpp_args : ['-w', '-fno-rtti'], override_options : ['cpp_std=c++20'], native : true),
+     suite : 'host', timeout : 120)
 # the sparse mapping table walks of typed buffer reads, in the module Apple's verifier prints
 test('host_texel_residency',
      executable('host_texel_residency', 'texel_residency.cpp', dependencies : airconv_host_dep,
