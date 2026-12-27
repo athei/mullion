@@ -1,0 +1,12 @@
+# a run whose writes do not count stores to a typed buffer without a texture
+--- a/src/airconv/dxbc_converter.cpp
++++ b/src/airconv/dxbc_converter.cpp
+@@ -381,7 +381,7 @@
+       writes.push_back(store);
+     if (auto call = llvm::dyn_cast<llvm::CallInst>(&i); call && call->getCalledFunction()) {
+       auto name = call->getCalledFunction()->getName();
+-      if (name.starts_with("air.write_") || name.contains("_texel_write") || name.starts_with("air.atomic_") ||
++      if (name.starts_with("air.write_") || name.starts_with("air.atomic_") ||
+           (name.starts_with("air.atomic.global.") && !name.starts_with("air.atomic.global.load.")))
+         writes.push_back(call);
+     }

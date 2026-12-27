@@ -367,7 +367,8 @@ component_type_from_pixel_format(air::MTLPixelFormat format) {
 
 // each write to memory runs only while `live` holds; an atomic skipped returns 0, as one after a discard may
 // (D3D11.3 16.13). a 32-bit compare-exchange on a buffer, and a 16-bit store to a globallycoherent one, are not among
-// them and run always: a loop of the shader may wait for what they do, or for what one returns
+// them and run always: a loop of the shader may wait for what they do, or for what one returns. the converter's own
+// functions store a typed buffer's texel where the view has no Metal texture (Converter::WriteTexel)
 static void
 gate_writes(llvm::Function &function, llvm::Value *live) {
   std::vector<llvm::Instruction *> writes;
@@ -380,7 +381,7 @@ gate_writes(llvm::Function &function, llvm::Value *live) {
       writes.push_back(store);
     if (auto call = llvm::dyn_cast<llvm::CallInst>(&i); call && call->getCalledFunction()) {
       auto name = call->getCalledFunction()->getName();
-      if (name.starts_with("air.write_") || name.starts_with("air.atomic_") ||
+      if (name.starts_with("air.write_") || name.contains("_texel_write") || name.starts_with("air.atomic_") ||
           (name.starts_with("air.atomic.global.") && !name.starts_with("air.atomic.global.load.")))
         writes.push_back(call);
     }

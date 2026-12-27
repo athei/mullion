@@ -191,7 +191,8 @@ private:
     return Callee(I).contains("texture") && !Callee(I).contains("texture_buffer");
   }
 
-  // whether it calls one of the converter's own functions, which take the address of a typed buffer as a number
+  // whether it calls one of the converter's own functions, which take the address of a typed buffer as a number. their
+  // names say which of them write: those that read have no such attribute, or LLVM could move one out of a waiting loop
   static bool
   IsOfConverter(const Instruction &I) {
     auto *Call = dyn_cast<CallInst>(&I);
@@ -215,7 +216,7 @@ private:
   FindDependent() {
     SmallVector<Instruction *, 16> Writes;
     for (auto &I : instructions(F))
-      if (Written(I) || (IsOfConverter(I) && I.mayWriteToMemory()))
+      if (Written(I) || (IsOfConverter(I) && Callee(I).contains("_write")))
         Writes.push_back(&I);
     for (auto &I : instructions(F))
       if (any_of(Writes, [&](Instruction *Write) { return MaySee(I, *Write); }))
