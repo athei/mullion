@@ -50,13 +50,16 @@ struct Capture {
 #ifdef _WIN32
   ULONGLONG trigger_checked = 0;
 #endif
-  bool capture_key_pressed_ = false;
 #ifdef _WIN32
   // MULLION_CAPTURE_KEY: the key that captures the next frames, with the modifiers held for it, as "f10" (the
   // default), "cmd+e" or "ctrl+shift+f9": cmd (or win, the key Wine's macOS driver gives Command), ctrl, alt (or
   // option) and shift, then a letter, a digit or f1 to f24. "none" turns the key off
   int capture_key_ = VK_F10;
   std::vector<std::pair<int, int>> capture_modifiers_;
+  // reads the key while a queue holds the capture. it has no window: GetAsyncKeyState first handles the calling thread's
+  // waiting events, which on the program's thread ran its window procedures inside its Present
+  mullion::thread key_thread_;
+  std::atomic<bool> watch_key_ = false, key_pressed_ = false;
 #endif
   unsigned holds = 0;
   mullion::thread stopping_;
@@ -201,23 +204,27 @@ struct Capture {
 #endif
   }
 
+#ifdef _WIN32
+  void
+  watchKey() {
+    for (bool was_down = false; watch_key_; Sleep(10)) {
+      bool down = GetAsyncKeyState(capture_key_) & 0x8000;
+      for (auto [key, other] : capture_modifiers_)
+        down = down && ((GetAsyncKeyState(key) & 0x8000) || (GetAsyncKeyState(other) & 0x8000));
+      if (down && !was_down)
+        key_pressed_ = true;
+      was_down = down;
+    }
+  }
+#endif
+
   bool
   shouldCaptureNextFrame() {
 #ifdef _WIN32
-    if (state != State::Idle)
-      return false;
-    if (!capture_key_)
-      return false;
-    bool down = GetAsyncKeyState(capture_key_) & 0x8000;
-    for (auto [key, other] : capture_modifiers_)
-      down = down && ((GetAsyncKeyState(key) & 0x8000) || (GetAsyncKeyState(other) & 0x8000));
-    if (down && !capture_key_pressed_) {
-      capture_key_pressed_ = true;
-      return true;
-    }
-    capture_key_pressed_ = down;
-#endif
+    return key_pressed_.exchange(false) && state == State::Idle;
+#else
     return false;
+#endif
   }
 };
 
@@ -235,7 +242,14 @@ CaptureState::CaptureState() {
   if (!capture.enabled)
     return;
   std::lock_guard lock(capture.mutex);
-  capture.holds++;
+  if (capture.holds++)
+    return;
+#ifdef _WIN32
+  if (!capture.capture_key_)
+    return;
+  capture.watch_key_ = true;
+  capture.key_thread_ = mullion::thread([&capture] { capture.watchKey(); });
+#endif
 }
 
 CaptureState::~CaptureState() {
@@ -245,6 +259,11 @@ CaptureState::~CaptureState() {
   std::lock_guard lock(capture.mutex);
   if (--capture.holds)
     return;
+#ifdef _WIN32
+  capture.watch_key_ = false;
+  if (capture.key_thread_.joinable())
+    capture.key_thread_.join();
+#endif
   if (capture.state == State::Capturing) {
     capture.state = State::Idle;
     capture.next_capture_frame = 0;
