@@ -35,6 +35,7 @@
 #include "nt/air_builder.hpp"
 #include "shader_common.hpp"
 #include "tessellation_limits.hpp"
+#include "transforms/waiting_loops.hpp"
 
 #include "airconv_context.hpp"
 
@@ -629,6 +630,8 @@ diamond_exit(llvm::IRBuilder<> &builder, llvm::air::AIRBuilder &air, llvm::Value
   return builder.CreateAnd(covered, builder.CreateNot(inside(n(1), n(1))));
 }
 
+thread_local bool loops_may_wait = false;
+
 llvm::Error convert_dxbc_pixel_shader(
   SM50ShaderInternal *pShaderInternal, const char *name,
   llvm::LLVMContext &context, llvm::Module &module,
@@ -755,7 +758,18 @@ llvm::Error convert_dxbc_pixel_shader(
   // a shader runs once for its pixel (D3D11.3 16.2), but Metal runs one that writes memory, or has a sample index
   // input, once for each covered sample, each run given the pixel's coverage, and under multisampling keeps a run's
   // writes after its discard. the run of the first covered sample is the
-  // shader's, unless the shader runs per sample itself, which its own sample index tells
+  // shader's, unless the shader runs per sample itself, which its own sample index tells.
+  // where the tests come first, Metal has no run for a sample that fails them, though the pixel's coverage has it, so
+  // the first is of those that pass (D3D11.3 16.12.1). SV_Coverage has the others too (16.3.2), and so has what a
+  // centroid is taken from (3.5.5), the converter's and Metal's own, which moves with the coverage a function asks for:
+  // a shader that reads one of these still loses the writes of a pixel whose first covered sample fails
+  bool takes_centroids =
+      shader_info->evaluates_centroid || std::ranges::any_of(func_signature.Inputs(), [](auto &input) {
+        auto in = std::get_if<air::InputFragmentStageIn>(&input);
+        return in && (in->interpolation == air::Interpolation::centroid_perspective ||
+                      in->interpolation == air::Interpolation::centroid_no_perspective);
+      });
+  bool post_depth = false;
   bool writes = std::any_of(shader_info->uavMap.begin(), shader_info->uavMap.end(), [](auto &uav) {
     return uav.second.written || uav.second.with_counter;
   });
@@ -765,6 +779,12 @@ llvm::Error convert_dxbc_pixel_shader(
     sample = func_signature.DefineInput(air::InputSampleIndex{});
     if (sample >= defined)
       coverage = func_signature.DefineInput(air::InputInputCoverage{});
+    // one defined before the sample index is SV_Coverage's, or the centroid's of the position or of barycentrics
+    // the lanes of a coarse pixel choose the one that writes in each sample's run, and two could with other samples
+    post_depth = coverage == sample + 1 && func_signature.EarlyFragmentTests() && !takes_centroids &&
+                 !(pso_data && pso_data->conservative) && !coarse_shading && !loops_may_wait;
+    if (post_depth)
+      func_signature.UsePostDepthCoverage();
   }
   // D3D tests clip distances at each sample and never cuts the primitive (D3D11.3 15.4.1); Metal cuts it, and runs a
   // pixel on the cut once for each piece. a pipeline whose runs are seen gives the distances here as varyings
@@ -967,6 +987,8 @@ llvm::Error convert_dxbc_pixel_shader(
   uint32_t view_idx = DefineViewInstance(func_signature, pArgs);
   auto [function, function_metadata] =
     func_signature.CreateFunction(name, context, module, 0, false);
+  if (post_depth)
+    function->addFnAttr(llvm::air::kIfLoopsEnd);
 
   auto entry_bb = llvm::BasicBlock::Create(context, "entry", function);
   auto epilogue_bb = llvm::BasicBlock::Create(context, "epilogue", function);
@@ -2628,8 +2650,8 @@ AIRCONV_API int SM50Compile(
   using namespace llvm;
   using namespace mullion;
 
-  Compilation c(ppError);
   if (!ppBitcode) {
+    Compilation c(ppError);
     c.out << "ppBitcode can not be null";
     return c.Fail();
   }
@@ -2644,21 +2666,30 @@ AIRCONV_API int SM50Compile(
 
   auto &shader_info = ((mullion::dxbc::SM50ShaderInternal *)pShader)->shader_info;
 
-  if (auto err = mullion::dxbc::convertDXBC(pShader, FunctionName, c.context, *c.module, pArgs)) {
-    int result = SM50_COMPILE_FAILED;
-    llvm::handleAllErrors(std::move(err), [&](const llvm::ErrorInfoBase &error) {
-      if (error.convertToErrorCode() == std::errc::no_such_file_or_directory)
-        result = SM50_COMPILE_UNRESOLVED;
-      error.log(c.out);
-    });
-    return c.Fail(result);
+  // a pixel shader whose loops may not end in a run without writes is converted again (kIfLoopsEnd)
+  for (bool loops_may_wait = false;; loops_may_wait = true) {
+    Compilation c(ppError);
+    mullion::dxbc::loops_may_wait = loops_may_wait;
+    auto err = mullion::dxbc::convertDXBC(pShader, FunctionName, c.context, *c.module, pArgs);
+    mullion::dxbc::loops_may_wait = false;
+    if (err) {
+      int result = SM50_COMPILE_FAILED;
+      llvm::handleAllErrors(std::move(err), [&](const llvm::ErrorInfoBase &error) {
+        if (error.convertToErrorCode() == std::errc::no_such_file_or_directory)
+          result = SM50_COMPILE_UNRESOLVED;
+        error.log(c.out);
+      });
+      return c.Fail(result);
+    }
+
+    if (shader_info.use_msad)
+      linkMSAD(*c.module);
+    linkSamplePos(*c.module);
+    if (!mullion::runOptimizationPasses(*c.module, c.out))
+      return c.Fail();
+    if (llvm::none_of(*c.module, [](auto &F) { return F.hasFnAttribute(llvm::air::kIfLoopsEnd); }))
+      return c.Write(ppBitcode);
   }
-
-  if (shader_info.use_msad)
-    linkMSAD(*c.module);
-  linkSamplePos(*c.module);
-
-  return c.Optimize(ppBitcode);
 }
 
 AIRCONV_API int SM50CompileTessellationPipelineHull(

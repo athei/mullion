@@ -3,11 +3,16 @@
 // change the UAV memory". 3.5.6.4: UAV-only rendering rasterizes at ForcedSampleCount. source:
 // D3D11_3_FunctionalSpec.htm, which D3D12 keeps for these rules. each run counts its pixel before a discard of every
 // third pixel and after it, and adds to one total past it. a pixel or sample that the pipeline's SampleMask leaves
-// out has no run (observed on Windows 26100.34034 with WARP 26100.33648); a pixel is covered when any sample of the standard
-// pattern (../raster_samples.hpp) is, by ../raster.hpp's coverage. the triangle lies inside the viewport, so no
-// clipping splits it.
+// out has no run (observed on Windows 26100.34034 with WARP 26100.33648). a pixel is covered when any sample of the
+// standard pattern (../raster_samples.hpp) is, by ../raster.hpp's coverage. the triangle lies inside the viewport, so
+// no clipping splits it.
+// where the tests come first, a pixel runs once if any of its samples passes them, whichever that is: 16.12.1, "If the
+// tests do not pass, the Pixel Shader is not invoked". 16.3.2: "The InputCoverage bitfield is not affected by
+// depth/stencil tests". 3.5.5: a centroid is taken from the samples covered, not from those that pass. a slope in the
+// depth buffer lets some samples of the pixels along it pass
 #include "d3d12_test.hpp"
 #include "../raster_samples.hpp"
+#include <bit>
 
 static const char writes[] = R"hlsl(
 StructuredBuffer<float4> positions : register(t0);
@@ -25,6 +30,274 @@ uint run(float4 p) {
 float4 ps_pixel(float4 p : SV_Position) : SV_Target { return run(p); }
 float4 ps_sample(float4 p : SV_Position, uint sample : SV_SampleIndex) : SV_Target { return run(p) + sample; }
 )hlsl";
+// a slope, partly in front of a full-screen triangle at 0.5, and a clip distance across that. neither changes sides at
+// a sample: their constants are half of what the rest is a multiple of there
+static const char tested[] = R"hlsl(
+RWStructuredBuffer<uint> counts : register(u1);
+struct Placed { float4 position : SV_Position; float2 at : TEXCOORD0; };
+struct Clipped { float4 position : SV_Position; float2 at : TEXCOORD0; float clip : SV_ClipDistance0; };
+float2 corner(uint id) { return float2((id << 1) & 2, id & 2) * 2 - 1; }
+#ifndef SLOPE
+#define SLOPE 4
+#endif
+float4 vs_slope(uint id : SV_VertexID) : SV_Position {
+  float2 p = corner(id);
+  return float4(p, 0.5 + (SLOPE * p.x + 3 * p.y) / 32 + 1 / 32768.0, 1);
+}
+float2 place(uint id) { return (corner(id) * float2(1, -1) + 1) * SIDE / 2; }
+Placed vs_flat(uint id : SV_VertexID) {
+  Placed o = {float4(corner(id), 0.5, 1), place(id)};
+  return o;
+}
+Clipped vs_clipped(uint id : SV_VertexID) {
+  Clipped o = {float4(corner(id), 0.5, 1), place(id), 3 * corner(id).x - 4 * corner(id).y + 1 / 1024.0};
+  return o;
+}
+#ifdef EARLY
+[earlydepthstencil]
+#endif
+float4 ps_tested(float4 p : SV_Position) : SV_Target {
+  InterlockedAdd(counts[uint(p.y) * SIDE + uint(p.x)], 1);
+  return 0;
+}
+#ifdef EARLY
+[earlydepthstencil]
+#endif
+float4 ps_coverage(float4 p : SV_Position, uint coverage : SV_Coverage) : SV_Target {
+  uint pixel = uint(p.y) * SIDE + uint(p.x);
+  InterlockedAdd(counts[pixel], 1);
+  InterlockedOr(counts[PIXELS + pixel], coverage);
+  return 0;
+}
+// the centroid's place in the pixel, in sixteenths
+void count_at(float2 position, float2 at) {
+  uint pixel = uint(position.y) * SIDE + uint(position.x);
+  uint2 sixteenths = uint2(round(frac(at) * 16));
+  InterlockedAdd(counts[pixel], 1);
+  InterlockedOr(counts[PIXELS + pixel], sixteenths.x | sixteenths.y << 8);
+}
+// AT and AT_POSITION are the inputs' modifiers. EVALUATED takes the centroid in the shader, or as 2 the first sample's
+// place
+#ifndef AT
+#define AT linear
+#endif
+#ifndef OF_POSITION
+#define OF_POSITION 0
+#endif
+#ifndef AT_POSITION
+#define AT_POSITION linear noperspective
+#endif
+#ifdef EARLY
+[earlydepthstencil]
+#endif
+float4 ps_centroid(AT_POSITION float4 p : SV_Position, AT float2 at : TEXCOORD0) : SV_Target {
+#if EVALUATED == 1
+  at = EvaluateAttributeCentroid(at);
+#elif EVALUATED
+  at = EvaluateAttributeAtSample(at, 0);
+#endif
+  count_at(p.xy, OF_POSITION ? p.xy : at);
+  return 0;
+}
+#ifdef BARYCENTRICS
+#ifdef EARLY
+[earlydepthstencil]
+#endif
+float4 ps_barycentrics(float4 p : SV_Position, AT float3 b : SV_Barycentrics) : SV_Target {
+#if EVALUATED
+  b = EvaluateAttributeCentroid(b);
+#endif
+  count_at(p.xy, b.x * place(0) + b.y * place(1) + b.z * place(2));
+  return 0;
+}
+#endif
+)hlsl";
+static constexpr UINT side = 64, side_pixels = side * side;
+
+// a pixel's count and the coverage or the centroid its run was given, with the depth and stencil tests before and after
+// the shader. with some samples masked out a centroid is the first covered one of the others
+static int
+run_tested(const Compiler &compiler, ID3D12Device *device, ID3D12RootSignature *rs, ID3D12CommandQueue *queue,
+           ID3D12CommandAllocator *allocator, ID3D12GraphicsCommandList *list) {
+  std::vector<std::string> defines{"SIDE=" + std::to_string(side), "PIXELS=" + std::to_string(side_pixels)};
+  // the depth rises from one of 2 samples to the other, and the first one fails. the other slope takes both or none
+  auto mirrored = defines;
+  mirrored.push_back("SLOPE=-4");
+  const std::string slope[2] = {compiler.compile(tested, "vs_slope", "vs", defines),
+                                compiler.compile(tested, "vs_slope", "vs", mirrored)};
+  const std::string vs[2] = {compiler.compile(tested, "vs_flat", "vs", defines),
+                             compiler.compile(tested, "vs_clipped", "vs", defines)};
+  // what a shader reads
+  enum { Counts, Coverage, Centroid, FirstSample = 5, Position, Barycentrics };
+  static const struct {
+    const char *name, *entry;
+    std::vector<std::string> defines;
+  } kinds[] = {{"nothing", "ps_tested", {}},
+               {"SV_Coverage", "ps_coverage", {}},
+               {"a centroid", "ps_centroid", {"AT=centroid"}},
+               {"a centroid without perspective", "ps_centroid", {"AT=noperspective centroid"}},
+               {"an evaluated centroid", "ps_centroid", {"EVALUATED=1"}},
+               {"the first sample's place", "ps_centroid", {"EVALUATED=2"}},
+               {"the position's centroid", "ps_centroid", {"AT_POSITION=noperspective centroid", "OF_POSITION=1"}},
+               {"barycentrics at the centroid", "ps_barycentrics", {"BARYCENTRICS=1", "AT=centroid"}},
+               {"barycentrics evaluated there", "ps_barycentrics", {"BARYCENTRICS=1", "EVALUATED=1"}}};
+  D3D12_FEATURE_DATA_D3D12_OPTIONS3 options3{};
+  CHECK(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS3, &options3, sizeof(options3)));
+  const bool barycentrics = compiler.dxc && options3.BarycentricsSupported;
+  const int count = barycentrics ? int(std::size(kinds)) : int(Barycentrics);
+  std::string ps[2][std::size(kinds)];
+  bool compiled = !slope[0].empty() && !slope[1].empty() && !vs[0].empty() && !vs[1].empty();
+  for (auto &shaders : ps) {
+    for (int kind = 0; kind < count; kind++) {
+      auto more = kinds[kind].defines;
+      more.insert(more.end(), defines.begin(), defines.end());
+      shaders[kind] = compiler.compile(tested, kinds[kind].entry, kind < Barycentrics ? "ps" : "ps_6_1", more);
+      compiled &= !shaders[kind].empty();
+    }
+    defines.push_back("EARLY=1");
+  }
+  if (!expect(compiled, "shaders did not compile"))
+    return verdict();
+  const UINT bytes = 2 * side_pixels * 4;
+  auto counts = buffer(device, D3D12_HEAP_TYPE_DEFAULT, bytes, D3D12_RESOURCE_STATE_COPY_DEST,
+                       D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+  auto zeros = buffer(device, D3D12_HEAP_TYPE_UPLOAD, bytes, D3D12_RESOURCE_STATE_GENERIC_READ);
+  auto readback = buffer(device, D3D12_HEAP_TYPE_READBACK, bytes, D3D12_RESOURCE_STATE_COPY_DEST);
+  if (!expect(counts && zeros && readback, "buffers could not be made"))
+    return verdict();
+  void *zero;
+  CHECK(zeros->Map(0, nullptr, &zero));
+  memset(zero, 0, bytes);
+  ComPtr<ID3D12DescriptorHeap> rtvs, dsvs;
+  const D3D12_DESCRIPTOR_HEAP_DESC rtvs_desc{D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1},
+      dsvs_desc{D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1};
+  CHECK(device->CreateDescriptorHeap(&rtvs_desc, IID_PPV_ARGS(&rtvs)));
+  CHECK(device->CreateDescriptorHeap(&dsvs_desc, IID_PPV_ARGS(&dsvs)));
+  const auto rtv = rtvs->GetCPUDescriptorHandleForHeapStart(), dsv = dsvs->GetCPUDescriptorHandleForHeapStart();
+  for (UINT samples : {1u, 2u, 4u, 8u}) {
+    // Metal rasterizes 8 samples on Apple10 alone (Metal feature set tables)
+    D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS levels{DXGI_FORMAT_D32_FLOAT, samples};
+    CHECK(device->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &levels, sizeof(levels)));
+    if (!levels.NumQualityLevels && samples > 4)
+      continue;
+    const D3D12_HEAP_PROPERTIES gpu{D3D12_HEAP_TYPE_DEFAULT};
+    D3D12_RESOURCE_DESC td{D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, side, side, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM,
+                           {samples, 0}, D3D12_TEXTURE_LAYOUT_UNKNOWN, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET};
+    ComPtr<ID3D12Resource> target, depth;
+    CHECK(device->CreateCommittedResource(&gpu, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr,
+                                          IID_PPV_ARGS(&target)));
+    td.Format = DXGI_FORMAT_D32_FLOAT, td.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+    CHECK(device->CreateCommittedResource(&gpu, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_DEPTH_WRITE, nullptr,
+                                          IID_PPV_ARGS(&depth)));
+    device->CreateRenderTargetView(target.Get(), nullptr, rtv);
+    device->CreateDepthStencilView(depth.Get(), nullptr, dsv);
+    auto pipeline = [&](const std::string &vs, const std::string *ps, UINT mask) {
+      D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
+      desc.pRootSignature = rs;
+      desc.VS = bytecode(vs);
+      if (ps)
+        desc.PS = bytecode(*ps);
+      desc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+      desc.SampleMask = mask;
+      desc.RasterizerState = {D3D12_FILL_MODE_SOLID, D3D12_CULL_MODE_NONE};
+      desc.RasterizerState.DepthClipEnable = TRUE;
+      desc.DepthStencilState = {TRUE, D3D12_DEPTH_WRITE_MASK_ALL,
+                                ps ? D3D12_COMPARISON_FUNC_LESS : D3D12_COMPARISON_FUNC_ALWAYS};
+      desc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+      desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+      desc.NumRenderTargets = 1, desc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+      desc.SampleDesc = {samples, 0};
+      ComPtr<ID3D12PipelineState> made;
+      device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&made));
+      return made;
+    };
+    const UINT all = (1u << samples) - 1;
+    const auto hide = pipeline(slope[samples == 2], nullptr, ~0u);
+    for (int variant = 0; variant < 8 * count; variant++) {
+      const bool clipped = variant & 1, early = variant & 2, masked = variant & 4;
+      const int kind = variant / 8;
+      if (masked && (samples == 1 || kind < Centroid || kind == FirstSample))
+        continue;
+      // of the two, the slope lets the first fail in some pixels where the other passes
+      const UINT mask = !masked ? all : samples == 2 ? 0x2 : samples == 4 ? 0xc : 0x82;
+      step("tests %s the shader, %s, reads %s, %s of %u samples", early ? "before" : "after",
+           clipped ? "clipped" : "not clipped", kinds[kind].name, !masked ? "all" : samples == 2 ? "one" : "two",
+           samples);
+      const auto draw = pipeline(vs[clipped], &ps[early][kind], masked ? mask : ~0u);
+      if (!expect(hide && draw, "pipelines were not made"))
+        return verdict();
+      CHECK(forget(readback.Get()));
+      CHECK(allocator->Reset());
+      CHECK(list->Reset(allocator, hide.Get()));
+      list->CopyResource(counts.Get(), zeros.Get());
+      transition(list, counts.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+      const D3D12_VIEWPORT viewport{0, 0, float(side), float(side), 0, 1};
+      const D3D12_RECT scissor{0, 0, LONG(side), LONG(side)};
+      list->SetGraphicsRootSignature(rs);
+      list->SetGraphicsRootUnorderedAccessView(1, counts->GetGPUVirtualAddress());
+      list->OMSetRenderTargets(1, &rtv, FALSE, &dsv);
+      list->RSSetViewports(1, &viewport);
+      list->RSSetScissorRects(1, &scissor);
+      list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+      list->DrawInstanced(3, 1, 0, 0);
+      list->SetPipelineState(draw.Get());
+      list->DrawInstanced(3, 1, 0, 0);
+      transition(list, counts.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+      list->CopyResource(readback.Get(), counts.Get());
+      transition(list, counts.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+      const HRESULT ran = submit(device, queue, list);
+      const UINT *got;
+      if (!expect(ran == S_OK, "the device after the draw: %08lx", ran) ||
+          FAILED(readback->Map(0, nullptr, (void **)&got)))
+        return verdict();
+      UINT lost = 0, more = 0, misgiven = 0, later = 0, other = 0;
+      const auto pattern = raster_samples::pattern(samples);
+      auto centroid = [&](UINT of) {
+        of = of & mask ? of & mask : mask;
+        const auto at = of == all ? std::array<int, 2>{} : pattern[std::countr_zero(of)];
+        return UINT(8 + at[0]) | UINT(8 + at[1]) << 8;
+      };
+      for (UINT p = 0; p < side_pixels; p++) {
+        UINT covered = 0, passed = 0, bit = 1;
+        for (auto at : pattern) {
+          // in clip space, times 512
+          const int x = int(p % side * 16) + 8 + at[0] - 512, y = 512 - int(p / side * 16) - 8 - at[1];
+          if (!clipped || (3 * x - 4 * y) * 2 + 1 > 0)
+            covered |= bit;
+          if (covered & bit && ((samples == 2 ? -4 : 4) * x + 3 * y) * 2 + 1 > 0)
+            passed |= bit;
+          bit <<= 1;
+        }
+        const UINT live = early ? passed : covered;
+        const UINT kept = covered & mask;
+        const bool first_fails = early && passed & kept && !(passed & kept & -kept);
+        later += first_fails;
+        // Metal gives a function the coverage before the tests or after them: a shader that needs the first loses these
+        lost += !got[p] && live & mask && !(first_fails && kind != Counts && kind != FirstSample);
+        more += got[p] > (live != 0);
+        if (!got[p] || kind == Counts)
+          continue;
+        if (kind == FirstSample) {
+          misgiven += got[side_pixels + p] != (UINT(8 + pattern[0][0]) | UINT(8 + pattern[0][1]) << 8);
+          continue;
+        }
+        // where a distance clips some samples of a pixel, Metal's own centroid is of all of them
+        if (masked ? !(covered & mask) : kind != Coverage && covered != all)
+          continue;
+        misgiven += got[side_pixels + p] != (kind == Coverage ? covered : centroid(covered));
+        other += kind != Coverage && centroid(passed) != centroid(covered);
+      }
+      readback->Unmap(0, nullptr);
+      expect(!lost && !more, "%u pixels wrote nothing and %u too much", lost, more);
+      expect(!misgiven, "%u pixels were given another %s", misgiven, kind == Coverage ? "coverage" : "place");
+      // with samples masked out, and with 2, they are the pixels whose first sample fails, which write nothing
+      expect(!early || samples <= 2 || masked || kind < Centroid || kind == FirstSample || other,
+             "no centroid would move with the samples that pass");
+      expect(!early || std::popcount(mask) == 1 || later, "no pixel's first covered sample fails where another passes");
+    }
+  }
+  return 0;
+}
 
 int
 main(int argc, char **argv) {
@@ -174,5 +447,7 @@ main(int argc, char **argv) {
     expect(mode.mask == ~0u || left_out, "the sample mask %#x leaves out no covered pixel", mode.mask);
     readback->Unmap(0, nullptr);
   }
+  if (int failed = run_tested(compiler, device.Get(), rs.Get(), queue.Get(), allocator.Get(), list.Get()))
+    return failed;
   return verdict();
 }

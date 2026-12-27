@@ -124,6 +124,8 @@ public:
   uint32_t wave_size = 0, wave_size_max = 0;
   std::vector<PhaseInfo> phases;
   uint32_t pull_mode_reg_mask = 0;
+  // a pixel shader that evaluates an input at the centroid
+  bool evaluates_centroid = false;
   // the input registers a pixel shader also reads at each vertex of the primitive (DXIL's AttributeAtVertex)
   uint32_t vertex_value_reg_mask = 0;
   bool use_barycentrics = false;
@@ -888,6 +890,8 @@ std::unique_ptr<BindingMap> setup_binding_table2(
 
 // the root constants a pixel shader is specialized on (SM50_SHADER_ROOT_CONSTANTS), set by SM50Compile for its thread
 extern thread_local const SM50_SHADER_ROOT_CONSTANTS_DATA *specialized_root_constants;
+// set by SM50Compile for its thread when it converts a shader again without what llvm::air::kIfLoopsEnd marks
+extern thread_local bool loops_may_wait;
 
 std::unique_ptr<BindingMap> setup_binding_rootsig(
     const ShaderInfo *shader_info, air::FunctionSignatureBuilder &func_signature, llvm::Module &module,

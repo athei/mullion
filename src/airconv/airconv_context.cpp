@@ -452,6 +452,7 @@ runOptimizationPasses(llvm::Module &M, llvm::raw_ostream &Error) {
     // behind the pass that removes fences, and before the one a fence can save another
     GlobalCleanupPM.addPass(llvm::air::FenceCoherentReadsPass());
     GlobalCleanupPM.addPass(llvm::air::OrderReadsPass());
+    GlobalCleanupPM.addPass(llvm::air::CheckLoopsPass());
     GlobalCleanupPM.addPass(llvm::air::ReadPerSamplePass());
     if (!skip || !strstr(skip, "simdgroup-barrier"))
       GlobalCleanupPM.addPass(llvm::air::SimdgroupImplicitMemBarrierPass());

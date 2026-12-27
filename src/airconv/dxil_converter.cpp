@@ -1333,6 +1333,7 @@ read_dxil(
       used_ops.insert(op);
       if (op != EvalSnapped && op != EvalSampleIndex && op != EvalCentroid && op != AttributeAtVertex)
         continue;
+      info.evaluates_centroid |= op == EvalCentroid;
       auto id = cast<ConstantInt>(call->getArgOperand(1))->getZExtValue();
       auto &e = entry.input[id];
       if (e.semantic == SemanticBarycentrics) {

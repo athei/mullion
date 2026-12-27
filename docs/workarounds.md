@@ -166,8 +166,12 @@ These stay wrong with it:
 - After a discard a 64-bit compare-exchange does nothing, and what it returns is undefined. A loop that loads the word
   and repeats the exchange until it returns what was loaded may not end in such a run: on an M5 Max none did, with a
   word of 5.
-- With `[earlydepthstencil]`, a pixel whose first covered sample fails the tests writes nothing. Metal has no run for that
-  sample, but the coverage it gives the others still has it.
+- With `[earlydepthstencil]`, Metal has no run for a sample that fails the tests, but the coverage it gives the others
+  still has it. The converter asks for `post_depth_coverage`, so the first sample that passes writes. A function has one
+  coverage, and Metal takes its own centroids from it. So a pixel whose first covered sample fails still writes nothing
+  in a shader that reads `SV_Coverage`, has an input at the centroid or evaluates one there, under conservative
+  rasterization, with coarse pixels (variable rate shading), and in one with a loop that `EndsWithoutWrites` is not sure
+  of. The test is [`d3d12_ps_writes`](../tests/d3d12/d3d12_ps_writes.cpp).
 
 The test of the 64-bit ones is [`host_skipped_writes`](../tests/host/skipped_writes.cpp).
 
