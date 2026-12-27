@@ -2,7 +2,8 @@
 // or once per sample (sample-frequency)". 16.13: "After the discard is issued, further operations on UAVs do not
 // change the UAV memory". 3.5.6.4: UAV-only rendering rasterizes at ForcedSampleCount. source:
 // D3D11_3_FunctionalSpec.htm, which D3D12 keeps for these rules. each run counts its pixel before a discard of every
-// third pixel and after it, and adds to one total past it; a pixel is covered when any sample of the standard
+// third pixel and after it, and adds to one total past it. a pixel or sample that the pipeline's SampleMask leaves
+// out has no run (observed on Windows 26100.34034 with WARP 26100.33648); a pixel is covered when any sample of the standard
 // pattern (../raster_samples.hpp) is, by ../raster.hpp's coverage. the triangle lies inside the viewport, so no
 // clipping splits it.
 #include "d3d12_test.hpp"
@@ -76,17 +77,24 @@ main(int argc, char **argv) {
   struct Mode {
     UINT samples;
     bool uav_only, per_sample;
+    UINT mask = ~0u;
   };
   std::vector<Mode> modes;
-  for (UINT samples : {1u, 4u, 8u})
+  for (UINT samples : {1u, 2u, 4u, 8u})
     for (bool per_sample : {false, true})
       modes.push_back({samples, false, per_sample});
+  // some have no sample of a target of 2 or 4
+  for (UINT samples : {2u, 4u, 8u})
+    for (bool per_sample : {false, true})
+      for (UINT mask : {0x6u, 0x8u, 0xcu, 0x1u, 0x10u})
+        modes.push_back({samples, false, per_sample, mask});
+  modes.push_back({1, false, false, 0x2});
   // sample-frequency runs are invalid without render targets (3.5.6.4)
   for (UINT samples : {0u, 4u, 8u})
     modes.push_back({samples, true, false});
   for (auto mode : modes) {
-    step("%u samples, %s, %s-frequency", mode.samples, mode.uav_only ? "UAVs alone" : "render target",
-         mode.per_sample ? "sample" : "pixel");
+    step("%u samples, %s, %s-frequency, sample mask %#x", mode.samples,
+         mode.uav_only ? "UAVs alone" : "render target", mode.per_sample ? "sample" : "pixel", mode.mask);
     D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS levels{colour, std::max(mode.samples, 1u)};
     CHECK(device->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &levels, sizeof(levels)));
     // 4x is required of every render target format, 8x is optional (format support for feature level 11_0
@@ -99,7 +107,7 @@ main(int argc, char **argv) {
     desc.pRootSignature = rs.Get();
     desc.VS = bytecode(vs), desc.PS = bytecode(ps[mode.per_sample]);
     desc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
-    desc.SampleMask = ~0u;
+    desc.SampleMask = mode.mask;
     desc.RasterizerState = {D3D12_FILL_MODE_SOLID, D3D12_CULL_MODE_NONE};
     desc.RasterizerState.DepthClipEnable = TRUE;
     desc.RasterizerState.ForcedSampleCount = mode.uav_only ? mode.samples : 0;
@@ -144,12 +152,16 @@ main(int argc, char **argv) {
     std::vector<std::vector<Color>> coverage;
     for (auto p : raster_samples::pattern(std::max(mode.samples, 1u)))
       coverage.push_back(expected(c, double(p[0]) / sample_grid, double(p[1]) / sample_grid));
-    unsigned wrong = 0, kept = 0, partial = 0;
+    unsigned wrong = 0, kept = 0, partial = 0, left_out = 0;
     for (UINT p = 0; p < pixels; p++) {
-      unsigned covered = 0;
-      for (auto &samples : coverage)
-        covered += samples[p][0] != 0;
-      partial += covered && covered < coverage.size();
+      unsigned all = 0, covered = 0;
+      for (size_t sample = 0; sample < coverage.size(); sample++) {
+        const bool in = coverage[sample][p][0] != 0;
+        all += in;
+        covered += in && mode.mask >> sample & 1;
+      }
+      partial += all && all < coverage.size();
+      left_out += all && !covered;
       unsigned runs = mode.per_sample ? covered : covered != 0, after = p % 3 ? runs : 0;
       kept += after;
       if ((got[p] != runs || got[pixels + p] != after) && wrong++ < 4)
@@ -159,6 +171,7 @@ main(int argc, char **argv) {
     expect(!wrong, "%u pixels ran or wrote a wrong number of times", wrong);
     expect(got[2 * pixels] == kept, "%u added past the discard, want %u", got[2 * pixels], kept);
     expect(mode.samples < 2 || partial, "no pixel is partly covered at %u samples", mode.samples);
+    expect(mode.mask == ~0u || left_out, "the sample mask %#x leaves out no covered pixel", mode.mask);
     readback->Unmap(0, nullptr);
   }
   return verdict();
