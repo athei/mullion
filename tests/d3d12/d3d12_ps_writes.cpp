@@ -1,5 +1,6 @@
 // contract: D3D11.3 16.2: "the Pixel Shader is invoked once for each pixel covered by the primitive (pixel-frequency),
-// or once per sample (sample-frequency)". 16.13: "After the discard is issued, further operations on UAVs do not
+// or once per sample (sample-frequency)", which SV_SampleIndex asks for and an input at the sample alone does too.
+// 16.13: "After the discard is issued, further operations on UAVs do not
 // change the UAV memory". 3.5.6.4: UAV-only rendering rasterizes at ForcedSampleCount. source:
 // D3D11_3_FunctionalSpec.htm, which D3D12 keeps for these rules. each run counts its pixel before a discard of every
 // third pixel and after it, and adds to one total past it. a pixel or sample that the pipeline's SampleMask leaves
@@ -17,7 +18,11 @@
 static const char writes[] = R"hlsl(
 StructuredBuffer<float4> positions : register(t0);
 RWStructuredBuffer<uint> counts : register(u1);
-float4 vs(uint id : SV_VertexID) : SV_Position { return positions[id]; }
+struct Vertex { float4 position : SV_Position; float2 at : TEXCOORD0; };
+Vertex vs(uint id : SV_VertexID) {
+  Vertex o = {positions[id], positions[id].xy};
+  return o;
+}
 uint run(float4 p) {
   uint pixel = uint(p.y) * WIDTH + uint(p.x);
   InterlockedAdd(counts[pixel], 1);
@@ -29,6 +34,10 @@ uint run(float4 p) {
 }
 float4 ps_pixel(float4 p : SV_Position) : SV_Target { return run(p); }
 float4 ps_sample(float4 p : SV_Position, uint sample : SV_SampleIndex) : SV_Target { return run(p) + sample; }
+float4 ps_input(float4 p : SV_Position, sample float2 at : TEXCOORD0) : SV_Target { return run(p) + at.x; }
+float4 ps_window(float4 p : SV_Position, noperspective sample float2 at : TEXCOORD0) : SV_Target {
+  return run(p) + at.x;
+}
 )hlsl";
 // a slope, partly in front of a full-screen triangle at 0.5, and a clip distance across that. neither changes sides at
 // a sample: their constants are half of what the rest is a multiple of there
@@ -309,9 +318,19 @@ main(int argc, char **argv) {
   }
   const std::vector<std::string> defines{"WIDTH=" + std::to_string(width), "HEIGHT=" + std::to_string(height)};
   auto vs = compiler.compile(writes, "vs", "vs", defines);
-  std::string ps[2] = {compiler.compile(writes, "ps_pixel", "ps", defines),
-                       compiler.compile(writes, "ps_sample", "ps", defines)};
-  if (!expect(!vs.empty() && !ps[0].empty() && !ps[1].empty(), "shaders did not compile"))
+  // what makes a shader run per sample, if it does
+  enum Frequency { Pixel, Index, Input, Window };
+  static const char *const frequencies[] = {"pixel frequency", "sample frequency by SV_SampleIndex",
+                                            "sample frequency by an input",
+                                            "sample frequency by an input without perspective"};
+  std::string ps[] = {compiler.compile(writes, "ps_pixel", "ps", defines),
+                      compiler.compile(writes, "ps_sample", "ps", defines),
+                      compiler.compile(writes, "ps_input", "ps", defines),
+                      compiler.compile(writes, "ps_window", "ps", defines)};
+  bool compiled = !vs.empty();
+  for (auto &code : ps)
+    compiled &= !code.empty();
+  if (!expect(compiled, "shaders did not compile"))
     return verdict();
   ComPtr<ID3D12Device> device;
   CHECK(make_device(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)));
@@ -349,25 +368,26 @@ main(int argc, char **argv) {
   const DXGI_FORMAT colour = DXGI_FORMAT_R8G8B8A8_UNORM;
   struct Mode {
     UINT samples;
-    bool uav_only, per_sample;
+    bool uav_only;
+    Frequency frequency;
     UINT mask = ~0u;
   };
   std::vector<Mode> modes;
   for (UINT samples : {1u, 2u, 4u, 8u})
-    for (bool per_sample : {false, true})
-      modes.push_back({samples, false, per_sample});
+    for (auto frequency : {Pixel, Index, Input, Window})
+      modes.push_back({samples, false, frequency});
   // some have no sample of a target of 2 or 4
   for (UINT samples : {2u, 4u, 8u})
-    for (bool per_sample : {false, true})
+    for (auto frequency : {Pixel, Index, Input})
       for (UINT mask : {0x6u, 0x8u, 0xcu, 0x1u, 0x10u})
-        modes.push_back({samples, false, per_sample, mask});
-  modes.push_back({1, false, false, 0x2});
+        modes.push_back({samples, false, frequency, mask});
+  modes.push_back({1, false, Pixel, 0x2});
   // sample-frequency runs are invalid without render targets (3.5.6.4)
   for (UINT samples : {0u, 4u, 8u})
-    modes.push_back({samples, true, false});
+    modes.push_back({samples, true, Pixel});
   for (auto mode : modes) {
-    step("%u samples, %s, %s-frequency, sample mask %#x", mode.samples,
-         mode.uav_only ? "UAVs alone" : "render target", mode.per_sample ? "sample" : "pixel", mode.mask);
+    step("%u samples, %s, %s, sample mask %#x", mode.samples, mode.uav_only ? "UAVs alone" : "render target",
+         frequencies[mode.frequency], mode.mask);
     D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS levels{colour, std::max(mode.samples, 1u)};
     CHECK(device->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &levels, sizeof(levels)));
     // 4x is required of every render target format, 8x is optional (format support for feature level 11_0
@@ -378,7 +398,7 @@ main(int argc, char **argv) {
       continue;
     D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
     desc.pRootSignature = rs.Get();
-    desc.VS = bytecode(vs), desc.PS = bytecode(ps[mode.per_sample]);
+    desc.VS = bytecode(vs), desc.PS = bytecode(ps[mode.frequency]);
     desc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
     desc.SampleMask = mode.mask;
     desc.RasterizerState = {D3D12_FILL_MODE_SOLID, D3D12_CULL_MODE_NONE};
@@ -435,7 +455,7 @@ main(int argc, char **argv) {
       }
       partial += all && all < coverage.size();
       left_out += all && !covered;
-      unsigned runs = mode.per_sample ? covered : covered != 0, after = p % 3 ? runs : 0;
+      unsigned runs = mode.frequency ? covered : covered != 0, after = p % 3 ? runs : 0;
       kept += after;
       if ((got[p] != runs || got[pixels + p] != after) && wrong++ < 4)
         expect(false, "pixel %u,%u: %u runs and %u after the discard, want %u and %u", p % width, p / width, got[p],

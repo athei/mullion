@@ -1,0 +1,12 @@
+# a pixel shader that only an input at the sample makes run per sample writes for its pixel's first covered one alone
+--- a/src/airconv/dxbc_converter.cpp
++++ b/src/airconv/dxbc_converter.cpp
+@@ -776,7 +776,7 @@
+   bool takes_centroids =
+       shader_info->evaluates_centroid ||
+       has_input(air::Interpolation::centroid_perspective, air::Interpolation::centroid_no_perspective);
+-  bool takes_samples = has_input(air::Interpolation::sample_perspective, air::Interpolation::sample_no_perspective);
++  bool takes_samples = false;
+   bool writes = std::any_of(shader_info->uavMap.begin(), shader_info->uavMap.end(), [](auto &uav) {
+     return uav.second.written || uav.second.with_counter;
+   });

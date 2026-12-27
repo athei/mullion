@@ -9,4 +9,4 @@
 +  if (statistics) {
      auto defined = func_signature.InputCount();
      sample = func_signature.DefineInput(air::InputSampleIndex{});
-     if (sample >= defined)
+     if (sample >= defined && !takes_samples)

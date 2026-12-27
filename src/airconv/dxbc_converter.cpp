@@ -762,17 +762,21 @@ llvm::Error convert_dxbc_pixel_shader(
   // a shader runs once for its pixel (D3D11.3 16.2), but Metal runs one that writes memory, or has a sample index
   // input, once for each covered sample, each run given the pixel's coverage, and under multisampling keeps a run's
   // writes after its discard. the run of the first covered sample is the
-  // shader's, unless the shader runs per sample itself, which its own sample index tells.
+  // shader's, unless the shader runs per sample itself, which its own sample index or an input at the sample tells.
   // where the tests come first, Metal has no run for a sample that fails them, though the pixel's coverage has it, so
   // the first is of those that pass (D3D11.3 16.12.1). SV_Coverage has the others too (16.3.2), and so has what a
   // centroid is taken from (3.5.5), the converter's and Metal's own, which moves with the coverage a function asks for:
   // a shader that reads one of these still loses the writes of a pixel whose first covered sample fails
+  auto has_input = [&](air::Interpolation perspective, air::Interpolation no_perspective) {
+    return std::ranges::any_of(func_signature.Inputs(), [=](auto &input) {
+      auto in = std::get_if<air::InputFragmentStageIn>(&input);
+      return in && (in->interpolation == perspective || in->interpolation == no_perspective);
+    });
+  };
   bool takes_centroids =
-      shader_info->evaluates_centroid || std::ranges::any_of(func_signature.Inputs(), [](auto &input) {
-        auto in = std::get_if<air::InputFragmentStageIn>(&input);
-        return in && (in->interpolation == air::Interpolation::centroid_perspective ||
-                      in->interpolation == air::Interpolation::centroid_no_perspective);
-      });
+      shader_info->evaluates_centroid ||
+      has_input(air::Interpolation::centroid_perspective, air::Interpolation::centroid_no_perspective);
+  bool takes_samples = has_input(air::Interpolation::sample_perspective, air::Interpolation::sample_no_perspective);
   bool writes = std::any_of(shader_info->uavMap.begin(), shader_info->uavMap.end(), [](auto &uav) {
     return uav.second.written || uav.second.with_counter;
   });
@@ -780,7 +784,7 @@ llvm::Error convert_dxbc_pixel_shader(
   if (statistics || writes) {
     auto defined = func_signature.InputCount();
     sample = func_signature.DefineInput(air::InputSampleIndex{});
-    if (sample >= defined)
+    if (sample >= defined && !takes_samples)
       coverage = func_signature.DefineInput(air::InputInputCoverage{});
     // one defined before the sample index is SV_Coverage's, or the centroid's of the position or of barycentrics
     // the lanes of a coarse pixel choose the one that writes in each sample's run, and two could with other samples
