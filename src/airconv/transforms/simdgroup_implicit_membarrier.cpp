@@ -4,6 +4,7 @@
 #include "llvm/Analysis/MemorySSA.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/IRBuilder.h"
+#include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instruction.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Module.h"
@@ -11,6 +12,16 @@
 #include "../nt/air_builder.hpp"
 
 namespace llvm::air {
+
+// whether it is the fence of a GroupMemoryBarrier(), which does not stand for the barriers added here
+static bool
+IsGroupFence(const Instruction &I) {
+  auto *Call = dyn_cast<CallInst>(&I);
+  auto *Callee = Call ? Call->getCalledFunction() : nullptr;
+  auto *Flags =
+      Callee && Callee->getName() == "air.atomic.fence" ? dyn_cast<ConstantInt>(Call->getArgOperand(0)) : nullptr;
+  return Flags && Flags->getZExtValue() == uint32_t(MemFlags::Threadgroup);
+}
 
 // a workgroup barrier is itself a MemoryDef. if just one branch has one, the load at
 // the join sees a MemoryPhi, even when both paths start at the same store.
@@ -49,7 +60,17 @@ SimdgroupImplicitMemBarrierPass::run(Function &F, FunctionAnalysisManager &AM) {
   if (!F.getParent()->getNamedMetadata("air.kernel"))
     return PreservedAnalyses::all();
 
-  bool Changed = false;
+  // without these fences the loads have the same stores before them, and get the same barriers, as if there were none
+  SmallVector<std::pair<Instruction *, Instruction *>, 4> Fences;
+  for (auto &I : instructions(F))
+    if (IsGroupFence(I))
+      Fences.push_back({&I, I.getNextNode()});
+  for (auto [Fence, Next] : Fences)
+    Fence->removeFromParent();
+  if (!Fences.empty())
+    AM.invalidate(F, PreservedAnalyses::allInSet<CFGAnalyses>());
+
+  bool Changed = !Fences.empty();
 
   SmallVector<LoadInst *, 4> ToCheck;
   SmallDenseSet<Instruction *, 4> Fenced;
@@ -85,6 +106,10 @@ SimdgroupImplicitMemBarrierPass::run(Function &F, FunctionAnalysisManager &AM) {
       }
     }
   }
+
+  // backwards, as the instruction behind a fence can be another one
+  for (auto [Fence, Next] : reverse(Fences))
+    Fence->insertBefore(Next->getIterator());
 
   return (Changed ? PreservedAnalyses::none() : PreservedAnalyses::all());
 }

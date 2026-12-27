@@ -298,6 +298,9 @@ public:
         air.CreateBarrier(SupportsNonExecutionBarrier() ? MemFlags::None : mem_flag);
     } else if (sync.tgsm_execution_barrier) {
       air.CreateBarrier(mem_flag);
+    } else if (sync.tgsm_memory_barrier && SupportsNonExecutionBarrier()) {
+      // GroupMemoryBarrier(): without it a load that waits for another thread's store leaves its loop
+      air.CreateAtomicFence(mem_flag, ThreadScope::Threadgroup);
     }
   }
 
