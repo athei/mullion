@@ -1,0 +1,13 @@
+# Metal does not know that a fragment function with compare-exchanges alone writes
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/count_exchanges.cpp
++++ b/src/airconv/transforms/count_exchanges.cpp
+@@ -43,7 +43,6 @@
+   Builder.SetInsertPoint(
+       SplitBlockAndInsertIfThen(Builder.CreateICmpEQ(Active, Builder.getInt64(0)), First->getIterator(), false)
+   );
+-  AIRBuilder(Builder, nulls()).CreateAtomicRMW(AtomicRMWInst::Or, First->getPointerOperand(), Builder.getInt32(0));
+   return PreservedAnalyses::none();
+ }
+ 

@@ -1,7 +1,11 @@
 #pragma once
+#include "llvm/IR/Instruction.h"
 #include "llvm/IR/PassManager.h"
 
 namespace llvm::air {
+/** the address or texture handle that the instruction writes through, or null if it writes no buffer or texture */
+Value *Written(Instruction &I);
+
 /**
  * Whether each loop of the function also ends in a run whose writes are left out: in a pixel shader's run for a sample
  * that is not the first of its pixel, or one that is discarded. Such a run sees what other runs write, and nothing of

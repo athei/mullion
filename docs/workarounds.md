@@ -175,6 +175,16 @@ These stay wrong with it:
 
 The test of the 64-bit ones is [`host_skipped_writes`](../tests/host/skipped_writes.cpp).
 
+Metal does not count LLVM's `cmpxchg` as a write of a fragment function. One that writes memory with compare-exchanges on
+buffers alone does not run where a later opaque draw to the same target or a nearer one hides the pixel: on an M5 Max,
+macOS 27.3, all 4096 exchanges of a draw were lost. `CountExchangesPass`
+([`count_exchanges.cpp`](../src/airconv/transforms/count_exchanges.cpp)) adds an atomic that Metal counts, in a branch
+that no thread takes. Metal's own `atomic_compare_exchange_weak_explicit` counts too, but beside it the compiler takes
+loads out of a loop that it leaves there beside `cmpxchg`. A loop that waits for something its pixel never gets now runs
+in a hidden pixel as well.
+
+The test is [`d3d12_hidden_exchanges`](../tests/d3d12/d3d12_hidden_exchanges.cpp).
+
 Metal drops every `texture.write()` of a fragment function with `[[early_fragment_tests]]` at more than one sample, to
 textures and texture buffers alike. In plain Metal a triangle of 1714 pixels stored 1714 texels at 1 sample and none at
 2, 4 and 8, on an M5 Max, macOS 27.3. Its stores to device memory and its texture atomics are there, and only where the
