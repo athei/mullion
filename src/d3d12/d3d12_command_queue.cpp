@@ -100,8 +100,13 @@ class MTLD3D12CommandQueueImpl
   using MetalCommandQueue = std::conditional_t<Metal4, WMT::MTL4CommandQueue, WMT::CommandQueue>;
   WMT::Reference<MetalCommandQueue> queue_;
   // Metal 4: an event that reaches a command buffer's sequence number once its work is done, where something waits for
-  // that: a Signal has the queue signal it. a signal costs the GPU some 17 us (slot_events_), so no commit does. shared
-  // with a Signal behind a closed gate, which can open after the queue is gone
+  // that: a Signal has the queue signal it, and so does the commit of a present with a drawable
+  // (_MTL4CommandBuffer_commit). a signal costs the GPU some 17 us (slot_events_), so no other commit does. a present
+  // without a drawable (an occluded window, a drawable that timed out, a frame through GDI) has none: it can keep its
+  // place in the frame latency until the next frame's work is done, and GDI draws it only then. shared with a Signal
+  // behind a closed gate, which can open after the queue is gone. a gate commits its buffers before the Signals between
+  // them, so one can be of a lower number than a present has signaled: nothing waits for a present's number before a
+  // Signal of at least that number was made
   struct Completion {
     WMT::Reference<MetalCommandQueue> queue;
     WMT::Reference<WMT::SharedEvent> event;
@@ -1296,8 +1301,8 @@ private:
       }
       Trace("waits for command buffer ", internal_seq);
       Watched(internal_seq);
-      // Metal 4: the queue's event says the work is done, where a Signal had it signaled; the buffer's feedback comes
-      // some 3 us later, and is what a buffer with no Signal after it yet is waited for by, and what reads it now: the
+      // Metal 4: the queue's event says the work is done, where a Signal had it signaled (a present's own signal is
+      // used once a later Signal exists); the feedback comes some 3 us later, for any other and what reads it: the
       // profile, for its GPU times, and a dumped frame, for its status
       // Metal 3: the slot's event likewise, unless what is read now needs Metal to have completed the buffer: the
       // profile's GPU times, its counter samples (resolveCounterRange), or a dumped frame's status
