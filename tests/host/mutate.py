@@ -665,17 +665,19 @@ void i() { if (use([](int x) { return x + 1; })) { restore(); } }
     def test_faults(self):
         # a fault is caught only when its test answers differently than on the unfaulted build, whatever known.txt holds:
         # a test that already fails, and fails the same with the fault, has not caught it. the fault is built from the
-        # faulted source alone, without the fault before it, and one that does not apply, build or run is not caught
+        # faulted source alone, without the fault before it, and one that does not apply, build or run is not caught.
+        # the build lies in a repository of something else, where git skips a patch with a `diff --git` header
         import faults
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             source, breaks = root / "src", root / "src" / "tests" / "breaks"
             breaks.mkdir(parents=True)
+            subprocess.run(["git", "init", "-q", root], check=True)
             (source / "meson.build").write_text("project('t', 'c')\nexecutable('value', 'value.c')\n")
             (source / "value.c").write_text('#include <stdio.h>\nint main(void) { puts("1"); return 0; }\n')
             (source / "other.txt").write_text("a\n")
             value = lambda said: f'--- a/value.c\n+++ b/value.c\n@@ -2 +2 @@\n-int main(void) {{ puts("1"); return 0; }}\n+{said}\n'
-            (breaks / "t.1.patch").write_text("# a value the test sees\n# family 9\n" + value('int main(void) { puts("2"); return 0; }'))
+            (breaks / "t.1.patch").write_text("# a value the test sees\n# family 9\ndiff --git a/value.c b/value.c\n" + value('int main(void) { puts("2"); return 0; }'))
             (breaks / "t.2.patch").write_text("# a change the test does not see\n# validate-api\n--- a/other.txt\n+++ b/other.txt\n@@ -1 +1 @@\n-a\n+b\n")
             (breaks / "t.3.patch").write_text("# made for another source\n" + value("x").replace('"1"', '"3"', 1))
             (breaks / "u.patch").write_text("# does not compile\n" + value("int main(void) {"))
