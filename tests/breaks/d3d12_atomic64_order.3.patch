@@ -1,0 +1,12 @@
+# a maximum is done without the lock once the word's high half is its own, and a larger low half is lost
+--- a/src/airconv/dxil_converter.cpp
++++ b/src/airconv/dxil_converter.cpp
+@@ -2913,7 +2913,7 @@
+       top.CreateStore(ir.getInt32(0), tries = top.CreateAlloca(i32));
+     auto held_last = air.CreateDeviceCoherentLoad(i32, lock);
+     auto past = !op || used                  ? CmpInst::BAD_ICMP_PREDICATE
+-                : *op == AtomicRMWInst::UMax ? CmpInst::ICMP_UGT
++                : *op == AtomicRMWInst::UMax ? CmpInst::ICMP_UGE
+                 : *op == AtomicRMWInst::UMin ? CmpInst::ICMP_ULT
+                 : *op == AtomicRMWInst::Max  ? CmpInst::ICMP_SGT
+                 : *op == AtomicRMWInst::Min  ? CmpInst::ICMP_SLT

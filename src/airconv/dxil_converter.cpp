@@ -1503,7 +1503,7 @@ read_dxil(
     for (auto &BB : F)
       for (auto &I : BB)
         if (auto rmw = dyn_cast<AtomicRMWInst>(&I); rmw && rmw->getType()->isIntegerTy(64))
-          used_ops.insert(GroupId);
+          used_ops.insert({GroupId, WaveGetLaneIndex});
         else if (auto cx = dyn_cast<AtomicCmpXchgInst>(&I); cx && cx->getCompareOperand()->getType()->isIntegerTy(64))
           used_ops.insert(GroupId);
         else if (auto call = dyn_cast<CallInst>(&I); call && is_dx_op(call) && call->getType()->isIntegerTy(64) &&
@@ -1543,6 +1543,9 @@ read_dxil(
               shader->groups_work_together |= coherent(call->getArgOperand(1));
             }
   }
+  // `locked` tells what each lane gets by its index
+  if (llvm::any_of(atomics64, [](CallInst *call) { return !call->use_empty(); }))
+    used_ops.insert(WaveGetLaneIndex);
   for (auto [op, type] : attribute_inputs)
     if (used_ops.count(op) && !mesh_stage)
       declare(D3D10_SB_OPCODE_DCL_INPUT, type, 0, 0, D3D10_SB_NAME_UNDEFINED, 0, ~0u);
@@ -2792,6 +2795,10 @@ convert_dxil(
     std::function<void(Value *)> write;
     // a buffer word's pointer, whose 32-bit halves have atomics (split64)
     Value *halves = nullptr;
+    // whether the lane does its step itself, whatever other lanes have the word (null: never)
+    Value *alone = nullptr;
+    // whether the word is there (null: always). a lane past the end of its view takes no part and gets 0
+    Value *exists = nullptr;
   };
   // the word at a buffer or groupshared pointer. groupshared words key with their threadgroup's position, so
   // threadgroups do not share locks for the same word
@@ -2819,7 +2826,7 @@ convert_dxil(
                 air.CreateDeviceCoherentStore(ir.CreateTrunc(v, i32), half(0));
                 air.CreateDeviceCoherentStore(ir.CreateTrunc(ir.CreateLShr(v, 32), i32), half(1));
               },
-              ptr};
+              ptr, nullptr, ir.CreateIsNotNull(ptr)};
     }
     for (uint32_t c = 0; c < 3; c++)
       key = ir.CreateAdd(ir.CreateMul(key, ir.getInt64(0x9e3779b97f4a7c15)), ir.CreateZExt(thread_input(GroupId, c), i64));
@@ -2854,10 +2861,17 @@ convert_dxil(
   // shader none of this arises (split_buffers, split_shared). the lanes of a SIMD group take their locks in rounds: in
   // each, the first pending lane and every pending lane whose lock word is not the first's try theirs once, and a lane
   // that takes its lock updates the word and releases it in the same round. so no lane waits across rounds on a lock
-  // its own group holds (the group's lanes do not run apart), lanes of different words do not wait for each other, and
-  // lanes of one word take turns as one lane at a time did
-  auto locked = [&](const Word64 &word, Value *locks, std::function<Value *(Value *)> update,
-                    std::optional<AtomicRMWInst::BinOp> op = std::nullopt, Value *operand = nullptr) -> Value * {
+  // its own group holds (the group's lanes do not run apart), and lanes of different words do not wait for each other.
+  // lanes of one word take one turn: the first does all their steps, and each gets the value after the lanes before it.
+  // an exchange takes a turn for each lane.
+  // a maximum or minimum whose result is unused needs no lock once the word is past it, which its lane looks for before
+  // each try. the word's halves are read apart, so only the high one decides: maxima never make it smaller, so one larger
+  // than the operand's, however old and whatever low half was read with it, means that the word is and stays larger.
+  // minima never make it larger. a step of another kind counts as after the read. with equal high halves the lane takes
+  // the lock. a lane that leaves so counts no try: it loses nothing, and its count would end the wait of others
+  Value *tries = nullptr;
+  auto locked = [&](const Word64 &word, Value *locks, std::function<Value *(Value *old, Value *operand)> update,
+                    std::optional<AtomicRMWInst::BinOp> op, Value *operand, bool used) -> Value * {
     if (air.DiscardWrites && word.memory != llvm::air::MemFlags::Threadgroup)
       return word.read();
     auto scope = word.memory == llvm::air::MemFlags::Threadgroup ? llvm::air::ThreadScope::Threadgroup
@@ -2866,6 +2880,7 @@ convert_dxil(
     auto exit = SplitBlock(head, &*ir.GetInsertPoint());
     auto block = [&](const char *name) { return llvm::BasicBlock::Create(ctx.llvm, name, ctx.function, exit); };
     auto loop = block("atomic64"), attempt = block("atomic64_attempt"), gate = block("atomic64_gate"),
+         lead = block("atomic64_lead"),
          try_lock = block("atomic64_try"), deferred = block("atomic64_deferred"), held = block("atomic64_held"),
          retry = block("atomic64_retry"), waiting = block("atomic64_waiting"), given_up = block("atomic64_given_up"),
          next = block("atomic64_next"), chosen = block("atomic64_chosen"), spin = block("atomic64_spin"),
@@ -2876,6 +2891,8 @@ convert_dxil(
     Value *lane = ctx.shader_type == D3D10_SB_PIXEL_SHADER
                       ? ir.CreateNot(is_helper())
                       : (Value *)ir.getTrue();
+    if (word.exists)
+      lane = ir.CreateAnd(lane, word.exists);
     // Fibonacci hashing of the key, the table's mask in its word 0
     auto hash =
         ir.CreateTrunc(ir.CreateLShr(ir.CreateMul(word.key, ir.getInt64(0x9e3779b97f4a7c15)), 32), ir.getInt32Ty());
@@ -2883,12 +2900,64 @@ convert_dxil(
     auto index = ir.CreateAdd(ir.CreateAnd(hash, mask), ir.getInt32(1));
     auto lock = ir.CreateGEP(ir.getInt32Ty(), locks, {index});
     head->getTerminatorOrNull()->setSuccessor(0, loop);
-    // a lock word counts its holders: even is free, odd is held, and each release makes it the next even number.
-    // the wait is bounded, well inside the GPU's watchdog, so a lock whose holder never runs again cannot hang the GPU:
-    // a lane gives up once the word has not changed for kSpins tries, and raises the table's flag, which removes the
-    // device (MTLD3D12Device::CheckAtomicLocks). a word that changes is a lock passing between other lanes: under
-    // contention (every thread of a large dispatch on one word) a lane may lose to them many times, and still waits
-    constexpr uint32_t kSpins = 1u << 24;
+    // a lock word counts its holders: even is free, odd is held, and each release makes it the next even number. a lane
+    // gives up once the word has not changed for kSpins tries, as its holder may never run again, and raises a flag of
+    // the table (MTLD3D12Device::CheckAtomicLocks). a word that changes is a lock passing between other lanes, to which
+    // a lane may lose many times. Metal ends a pixel shader after some 50 ms, and the GPU restarts: there kTurns bounds
+    // the waits of all its atomics together. a failed try counts as the turns the lock had since the last, or as one
+    const bool pixel = ctx.shader_type == D3D10_SB_PIXEL_SHADER, combines = op && *op != AtomicRMWInst::Xchg;
+    const uint32_t kSpins = pixel ? 1u << 12 : 1u << 24, kTurns = 1u << 15;
+    auto i1 = ir.getInt1Ty(), i32 = ir.getInt32Ty(), i64 = ir.getInt64Ty();
+    IRBuilder<> top(&*ctx.function->getEntryBlock().getFirstInsertionPt());
+    if (!tries)
+      top.CreateStore(ir.getInt32(0), tries = top.CreateAlloca(i32));
+    auto held_last = air.CreateDeviceCoherentLoad(i32, lock);
+    auto past = !op || used                  ? CmpInst::BAD_ICMP_PREDICATE
+                : *op == AtomicRMWInst::UMax ? CmpInst::ICMP_UGT
+                : *op == AtomicRMWInst::UMin ? CmpInst::ICMP_ULT
+                : *op == AtomicRMWInst::Max  ? CmpInst::ICMP_SGT
+                : *op == AtomicRMWInst::Min  ? CmpInst::ICMP_SLT
+                                             : CmpInst::BAD_ICMP_PREDICATE;
+    const bool extreme = past != CmpInst::BAD_ICMP_PREDICATE;
+    auto is_past = [&](Value *v) {
+      auto high = [&](Value *x) { return ir.CreateTrunc(ir.CreateLShr(x, 32), i32); };
+      air.CreateAtomicFence(word.memory, scope);
+      return ir.CreateICmp(past, high(word.read()), high(v));
+    };
+    if (extreme) {
+      auto enter = head->getTerminatorOrNull();
+      ir.SetInsertPoint(SplitBlockAndInsertIfThen(lane, enter, false));
+      auto wins = ir.CreateNot(is_past(operand));
+      auto from = ir.GetInsertBlock();
+      ir.SetInsertPoint(enter);
+      auto takes_part = ir.CreatePHI(i1, 2);
+      takes_part->addIncoming(ir.getFalse(), head);
+      takes_part->addIncoming(wins, from);
+      lane = takes_part;
+      head = enter->getParent();
+    }
+    auto failed = [&](Value *now, Value *then) -> Value * {
+      auto turns = ir.CreateSub(ir.CreateLShr(now, 1), ir.CreateLShr(then, 1));
+      turns = ir.CreateSelect(ir.CreateICmpEQ(turns, ir.getInt32(0)), ir.getInt32(1), turns);
+      ir.CreateStore(ir.CreateAdd(ir.CreateLoad(i32, tries), turns), tries);
+      return pixel ? ir.CreateICmpUGE(ir.CreateLoad(i32, tries), ir.getInt32(kTurns)) : ir.getFalse();
+    };
+    Value *writes = lane;
+    if (pixel)
+      writes = ir.CreateAnd(lane, ir.CreateCall(ctx.module.getOrInsertFunction(kLaneWrites, FunctionType::get(i1, false))));
+    // a round's lanes that have the first one's word, those of them that leave it to the first, and what they get
+    auto joined = top.CreateAlloca(i1), follows = top.CreateAlloca(i1), waits = top.CreateAlloca(i1);
+    auto done = top.CreateAlloca(i1);
+    auto step = top.CreateAlloca(i64), before = top.CreateAlloca(i64), result = top.CreateAlloca(i64);
+    // the operand that changes nothing
+    auto neutral = ir.getInt64(!combines                                                   ? 0
+                               : *op == AtomicRMWInst::And || *op == AtomicRMWInst::UMin ? ~0ull
+                               : *op == AtomicRMWInst::Max                               ? 1ull << 63
+                               : *op == AtomicRMWInst::Min                               ? ~0ull >> 1
+                                                                                         : 0);
+    auto combine = [&](Value *a, Value *b) {
+      return buildAtomicRMWValue(*op == AtomicRMWInst::Sub ? AtomicRMWInst::Add : *op, ir, a, b);
+    };
     auto takes_lock = [&](llvm::Instruction *exchange) {
       if (ctx.shader_type == D3D10_SB_PIXEL_SHADER)
         exchange->setMetadata(kTakesLock, MDNode::get(ir.getContext(), {}));
@@ -2897,17 +2966,37 @@ convert_dxil(
     auto pending = ir.CreatePHI(ir.getInt1Ty(), 2), old = ir.CreatePHI(ir.getInt64Ty(), 2);
     auto spins = ir.CreatePHI(ir.getInt32Ty(), 2), last = ir.CreatePHI(ir.getInt32Ty(), 2);
     pending->addIncoming(lane, head);
-    old->addIncoming(PoisonValue::get(ir.getInt64Ty()), head);
+    old->addIncoming(ir.getInt64(0), head);
     spins->addIncoming(ir.getInt32(0), head);
-    last->addIncoming(ir.getInt32(0), head);
+    last->addIncoming(held_last, head);
     ir.CreateCondBr(simd("simd_any", ir.getInt1Ty(), {pending}), attempt, exit);
     ir.SetInsertPoint(attempt);
+    ir.CreateStore(ir.getFalse(), joined);
+    ir.CreateStore(ir.getFalse(), follows);
+    ir.CreateStore(ir.getFalse(), done);
+    ir.CreateStore(operand, step);
     ir.CreateCondBr(pending, gate, next);
-    // the pending lanes alone: the first's lock word, which the others of it leave to the first this round
+    // a run whose writes are left out passes the lock (kTakesLock), and leads no other lane
     ir.SetInsertPoint(gate);
+    ir.CreateCondBr(writes, lead, try_lock);
+    // the pending lanes alone: the first's lock word, which the others of it leave to the first this round
+    ir.SetInsertPoint(lead);
     auto first_index = move("simd_broadcast_first", index, {});
     auto first = simd("simd_is_first", ir.getInt1Ty(), {});
-    ir.CreateCondBr(ir.CreateOr(first, ir.CreateICmpNE(index, first_index)), try_lock, deferred);
+    auto leave = ir.CreateCondBr(ir.CreateOr(first, ir.CreateICmpNE(index, first_index)), try_lock, deferred);
+    if (combines) {
+      ir.SetInsertPoint(leave);
+      auto same = ir.CreateICmpEQ(word.key, move("simd_broadcast_first", word.key, {}));
+      if (word.alone)
+        same = ir.CreateAnd(same, ir.CreateNot(word.alone));
+      ir.CreateStore(same, joined);
+      ir.CreateStore(ir.CreateAnd(same, ir.CreateNot(first)), follows);
+      ir.SetInsertPoint(SplitBlockAndInsertIfThen(same, leave, false));
+      ir.CreateStore(over_lanes(operand, neutral, [](Value *, Value *v) { return v; }, combine), step);
+      auto earlier = [&](Value *from, Value *v) { return ir.CreateSelect(ir.CreateICmpULT(from, lane_index()), v, neutral); };
+      if (used)
+        ir.CreateStore(over_lanes(operand, neutral, earlier, combine), before);
+    }
     ir.SetInsertPoint(deferred);
     ir.CreateBr(next);
     ir.SetInsertPoint(try_lock);
@@ -2918,13 +3007,20 @@ convert_dxil(
     auto seen = ir.CreateExtractValue(exchange, 0), taken = ir.CreateExtractValue(exchange, 1);
     ir.CreateCondBr(taken, held, retry);
     ir.SetInsertPoint(retry);
+    if (extreme) {
+      auto wait_on = block("atomic64_wait_on");
+      ir.CreateCondBr(is_past(ir.CreateLoad(i64, step)), next, wait_on);
+      ir.SetInsertPoint(wait_on);
+    }
     auto spun = ir.CreateSelect(ir.CreateICmpEQ(seen, last), ir.CreateAdd(spins, ir.getInt32(1)), ir.getInt32(0));
-    ir.CreateCondBr(ir.CreateICmpEQ(spun, ir.getInt32(kSpins)), given_up, waiting);
+    ir.CreateCondBr(
+        ir.CreateOr(ir.CreateICmpEQ(spun, ir.getInt32(kSpins)), failed(seen, last)), given_up, waiting
+    );
     ir.SetInsertPoint(waiting);
     ir.CreateBr(next);
     auto give_up = [&](llvm::BasicBlock *to) {
       air.CreateAtomicRMW(
-          AtomicRMWInst::Or, ir.CreateGEP(ir.getInt32Ty(), locks, {ir.CreateAdd(mask, ir.getInt32(2))}), ir.getInt32(1)
+          AtomicRMWInst::Or, ir.CreateGEP(ir.getInt32Ty(), locks, {ir.CreateAdd(mask, ir.getInt32(2))}), ir.getInt32(pixel ? 2 : 1)
       );
       ir.CreateBr(to);
     };
@@ -2935,11 +3031,24 @@ convert_dxil(
       // an exchange's write does not wait on the read for its value, so nothing else keeps them in order
       air.CreateAtomicFence(word.memory, scope);
       if (word.halves && op && split_kind(*op))
-        split64(word.halves, *op, operand);
-      else
-        word.write(update(value));
+        split64(word.halves, *op, ir.CreateLoad(i64, step));
+      else {
+        auto changed = update(value, ir.CreateLoad(i64, step));
+        auto written = extreme ? block("atomic64_written") : nullptr;
+        if (extreme) {
+          auto write = block("atomic64_write");
+          ir.CreateCondBr(ir.CreateICmpNE(changed, value), write, written);
+          ir.SetInsertPoint(write);
+        }
+        word.write(changed);
+        if (extreme) {
+          ir.CreateBr(written);
+          ir.SetInsertPoint(written);
+        }
+      }
       air.CreateAtomicFence(word.memory, scope);
       air.CreateAtomicRMW(AtomicRMWInst::Add, lock, ir.getInt32(1));
+      ir.CreateStore(ir.getTrue(), done);
       ir.CreateBr(to);
       return value;
     };
@@ -2947,27 +3056,30 @@ convert_dxil(
     give_up(next);
     ir.SetInsertPoint(held);
     auto value = hold(next);
+    held = ir.GetInsertBlock();
     ir.SetInsertPoint(next);
-    auto still = ir.CreatePHI(ir.getInt1Ty(), 5), got = ir.CreatePHI(ir.getInt64Ty(), 5);
-    auto spins_next = ir.CreatePHI(ir.getInt32Ty(), 5), last_next = ir.CreatePHI(ir.getInt32Ty(), 5);
+    auto still = ir.CreatePHI(ir.getInt1Ty(), 6), got = ir.CreatePHI(ir.getInt64Ty(), 6);
+    auto spins_next = ir.CreatePHI(ir.getInt32Ty(), 6), last_next = ir.CreatePHI(ir.getInt32Ty(), 6);
     auto incoming = [&](llvm::BasicBlock *from, Value *s, Value *g, Value *n, Value *l) {
       still->addIncoming(s, from);
       got->addIncoming(g, from);
       spins_next->addIncoming(n, from);
       last_next->addIncoming(l, from);
     };
-    // done: the lane that held its lock, and one that gave up
+    // done: the lane that held its lock, one that gave up, and one that the word is past
     incoming(held, ir.getFalse(), value, spins, last);
-    incoming(given_up, ir.getFalse(), PoisonValue::get(ir.getInt64Ty()), spins, last);
+    incoming(given_up, ir.getFalse(), ir.getInt64(0), spins, last);
+    if (extreme)
+      incoming(retry, ir.getFalse(), ir.getInt64(0), spins, last);
     // still waiting: a lane that lost this round, one that left its word to the first, and one with nothing to do
     incoming(waiting, ir.getTrue(), old, spun, seen);
     incoming(deferred, ir.getTrue(), old, spins, last);
     incoming(attempt, pending, old, spins, last);
     // then, with every lock the group took in the round released, its first lane still waiting spins on its own, as one
     // lane at a time did: with only a try a round, locks that many groups want (every pixel of a texel's primitives on
-    // one) were not taken before the GPU's watchdog (d3d12_atomic64_pixels on family 7). no lane of its group holds
-    // that lock (one of its word left it to the first, the others released theirs), and it holds none itself
-    ir.CreateCondBr(still, chosen, round_end);
+    // one) were not taken before the GPU's watchdog (d3d12_atomic64_pixels without native_extremes). no lane of its
+    // group holds that lock (one of its word left it to the first, the others released theirs), and it holds none itself
+    ir.CreateCondBr(ir.CreateAnd(still, ir.CreateNot(ir.CreateLoad(i1, follows))), chosen, round_end);
     ir.SetInsertPoint(chosen);
     ir.CreateCondBr(simd("simd_is_first", ir.getInt1Ty(), {}), spin, round_end);
     ir.SetInsertPoint(spin);
@@ -2981,18 +3093,25 @@ convert_dxil(
     auto spin_seen = ir.CreateExtractValue(spin_exchange, 0);
     ir.CreateCondBr(ir.CreateExtractValue(spin_exchange, 1), spin_held, spin_retry);
     ir.SetInsertPoint(spin_retry);
+    if (extreme) {
+      auto spin_on = block("atomic64_spin_on");
+      ir.CreateCondBr(is_past(ir.CreateLoad(i64, step)), round_end, spin_on);
+      ir.SetInsertPoint(spin_on);
+    }
     auto spin_spun = ir.CreateSelect(
         ir.CreateICmpEQ(spin_seen, spin_last), ir.CreateAdd(spin_spins, ir.getInt32(1)), ir.getInt32(0)
     );
-    spin_spins->addIncoming(spin_spun, spin_retry);
-    spin_last->addIncoming(spin_seen, spin_retry);
-    ir.CreateCondBr(ir.CreateICmpEQ(spin_spun, ir.getInt32(kSpins)), spin_given_up, spin);
+    spin_spins->addIncoming(spin_spun, ir.GetInsertBlock());
+    spin_last->addIncoming(spin_seen, ir.GetInsertBlock());
+    auto spin_over = ir.CreateOr(ir.CreateICmpEQ(spin_spun, ir.getInt32(kSpins)), failed(spin_seen, spin_last));
+    ir.CreateCondBr(spin_over, spin_given_up, spin);
     ir.SetInsertPoint(spin_given_up);
     give_up(round_end);
     ir.SetInsertPoint(spin_held);
     auto spin_value = hold(round_end);
+    spin_held = ir.GetInsertBlock();
     ir.SetInsertPoint(round_end);
-    auto still_end = ir.CreatePHI(ir.getInt1Ty(), 4), got_end = ir.CreatePHI(ir.getInt64Ty(), 4);
+    auto still_end = ir.CreatePHI(ir.getInt1Ty(), 5), got_end = ir.CreatePHI(ir.getInt64Ty(), 5);
     for (auto from : {next, chosen}) {
       still_end->addIncoming(still, from);
       got_end->addIncoming(got, from);
@@ -3000,13 +3119,42 @@ convert_dxil(
     still_end->addIncoming(ir.getFalse(), spin_held);
     got_end->addIncoming(spin_value, spin_held);
     still_end->addIncoming(ir.getFalse(), spin_given_up);
-    got_end->addIncoming(PoisonValue::get(ir.getInt64Ty()), spin_given_up);
-    pending->addIncoming(still_end, round_end);
-    old->addIncoming(got_end, round_end);
+    got_end->addIncoming(ir.getInt64(0), spin_given_up);
+    if (extreme) {
+      still_end->addIncoming(ir.getFalse(), spin_retry);
+      got_end->addIncoming(ir.getInt64(0), spin_retry);
+    }
+    ir.CreateStore(still_end, waits);
+    ir.CreateStore(got_end, result);
+    auto again = ir.CreateBr(loop);
+    ir.SetInsertPoint(again);
+    // the lanes of the first one's word are done when it is, and get 0 if it gave up
+    if (combines) {
+      ir.SetInsertPoint(SplitBlockAndInsertIfThen(ir.CreateLoad(i1, joined), again, false));
+      ir.CreateStore(move("simd_broadcast_first", still_end, {}), waits);
+      if (used) {
+        auto after = update(move("simd_broadcast_first", got_end, {}), ir.CreateLoad(i64, before));
+        auto did = move("simd_broadcast_first", ir.CreateLoad(i1, done), {});
+        ir.CreateStore(ir.CreateSelect(did, after, ir.getInt64(0)), result);
+      }
+      ir.SetInsertPoint(again);
+    }
+    Value *left = ir.CreateLoad(i1, waits);
+    // the lanes of a group wait while one of them tries
+    if (pixel) {
+      ir.CreateStore(simd("simd_max", i32, {ir.CreateLoad(i32, tries)}, i32), tries);
+      left = ir.CreateAnd(left, ir.CreateICmpULT(ir.CreateLoad(i32, tries), ir.getInt32(kTurns)));
+    }
+    round_end = again->getParent();
+    pending->addIncoming(left, round_end);
+    old->addIncoming(ir.CreateLoad(i64, result), round_end);
     spins->addIncoming(spins_next, round_end);
-    last->addIncoming(last_next, round_end);
-    ir.CreateBr(loop);
+    // the turns of this round are counted
+    last->addIncoming(air.CreateDeviceCoherentLoad(i32, lock), round_end);
     ir.SetInsertPoint(&*exit->getFirstInsertionPt());
+    // a lane that only read the word has no fence behind that, and the shader's next load must not be of an older one
+    if (extreme)
+      air.CreateAtomicFence(word.memory, scope);
     return old;
   };
   // whether the lane's writes count: in a pixel shader not a helper's, nor one's that Mullion leaves out (kLaneWrites)
@@ -4445,20 +4593,28 @@ convert_dxil(
           auto [address, array] = dxbc.TexelAddress(t, texel_coord(call, first, ir.getInt32(0)), no_offset, nullptr);
           Value *key = ir.CreateLoad(i64, t.Range);
           auto n = isa<FixedVectorType>(address->getType()) ? cast<FixedVectorType>(address->getType())->getNumElements() : 1;
+          Value *exists = ir.getTrue();
           if (t.Logical == Texture::texture_buffer) {
             // a float's, or a 64-bit one of a shader that shares_results: others work on the memory
+            exists = ir.CreateICmpNE(address, ir.getInt32(~0u));
             key = ir.CreateAdd(key, ir.CreateMul(ir.CreateZExt(address, i64), ir.getInt64(sizeof(uint64_t))));
             key = ir.CreateLShr(key, std::countr_zero(sizeof(uint64_t)));
           } else {
+            // lanes of one key do their steps together, so no two texels of an allocation have the same: x and y take
+            // 15 bits (D3D12 has at most 16384 texels a side), the layer 17 (2048 slices of 16 samples), the mip 4
             auto origin = ir.CreateLoad(i64, ir.CreateConstGEP1_32(i64, t.Range, 1));
+            Value *texel = ir.CreateShl(ir.CreateAnd(ir.CreateLShr(origin, 32), 15), 47);
             for (unsigned i = 0; i < 3; i++) {
               Value *c = i < n ? (n > 1 ? ir.CreateExtractElement(address, i) : address) : ir.getInt32(0);
+              if (i == 2 && array)
+                c = array;
+              exists = ir.CreateAnd(exists, ir.CreateICmpULT(c, ir.getInt32(i == 2 ? 0xffff : 0x7fff)));
+              c = ir.CreateZExt(c, i64);
               if (i == 2)
-                c = ir.CreateAdd(array ? array : c, ir.CreateTrunc(origin, ir.getInt32Ty()));
-              key = ir.CreateAdd(ir.CreateMul(key, ir.getInt64(0x9e3779b97f4a7c15)), ir.CreateZExt(c, i64));
+                c = ir.CreateAdd(c, ir.CreateAnd(origin, 0xffff));
+              texel = ir.CreateOr(texel, ir.CreateShl(c, 15 * i));
             }
-            key = ir.CreateAdd(ir.CreateMul(key, ir.getInt64(0x9e3779b97f4a7c15)),
-                               ir.CreateLShr(origin, ir.getInt32Ty()->getBitWidth()));
+            key = ir.CreateAdd(ir.CreateMul(key, ir.getInt64(0x9e3779b97f4a7c15)), texel);
           }
           return {key, llvm::air::MemFlags::Texture,
                   [=, &ir, &air, &t]() -> Value * {
@@ -4481,23 +4637,27 @@ convert_dxil(
                     halves = ir.CreateInsertElement(halves, ir.CreateTrunc(v, ir.getInt32Ty()), (uint64_t)0);
                     halves = ir.CreateInsertElement(halves, ir.CreateTrunc(ir.CreateLShr(v, 32), ir.getInt32Ty()), 1);
                     air.CreateWrite(t.Texture, t.Handle, address, array, nullptr, ir.getInt32(0), halves, true);
-                  }};
+                  },
+                  nullptr, nullptr, exists};
         };
         auto code = exchange ? 0 : constant(a(2));
         auto word = memory ? word_at(memory) : texel();
         if (typed)
           word.memory = both;
+        // the runs of a pixel's samples get what was read, not a value made of it and other lanes' steps
+        if (shares_results)
+          word.alone = ir.CreateICmpUGT(air.CreateGetNumSamples(), ir.getInt32(1));
         // a float's operands are its bits, so a compare is of bits (-0.0 is not 0.0)
         auto operand = [&](unsigned i) {
           return float_texel ? ir.CreateZExt(ir.CreateBitCast(a(i), ir.getInt32Ty()), ir.getInt64Ty()) : a(i);
         };
         ret = locked(
             word, locks,
-            [&](Value *old) {
-              return exchange ? ir.CreateSelect(ir.CreateICmpEQ(old, operand(5)), operand(6), old)
-                              : buildAtomicRMWValue(atomic_op(code), ir, old, operand(6));
+            [&](Value *old, Value *v) {
+              return exchange ? ir.CreateSelect(ir.CreateICmpEQ(old, operand(5)), v, old)
+                              : buildAtomicRMWValue(atomic_op(code), ir, old, v);
             },
-            exchange ? std::nullopt : std::optional(atomic_op(code)), operand(6));
+            exchange ? std::nullopt : std::optional(atomic_op(code)), operand(6), !call->use_empty());
         // the run of another sample than the pixel's first exchanges nothing: with the compared value a loop that
         // repeats the exchange ends, though not one that waits for another value. a helper lane, a discarded run and
         // a coarse pixel's other lanes take no lock they would keep, and get what the lock's loop leaves
@@ -5496,14 +5656,14 @@ convert_dxil(
       return make_error<UnsupportedFeature>("64-bit groupshared atomic without a lock table");
     Value *ret;
     if (auto rmw = dyn_cast<AtomicRMWInst>(I)) {
-      ret = locked(word_at(rmw->getPointerOperand()), locks, [&](Value *old) {
-        return buildAtomicRMWValue(rmw->getOperation(), ir, old, rmw->getValOperand());
-      });
+      ret = locked(word_at(rmw->getPointerOperand()), locks, [&](Value *old, Value *v) {
+        return buildAtomicRMWValue(rmw->getOperation(), ir, old, v);
+      }, rmw->getOperation(), rmw->getValOperand(), !rmw->use_empty());
     } else {
       auto cx = cast<AtomicCmpXchgInst>(I);
-      auto old = locked(word_at(cx->getPointerOperand()), locks, [&](Value *old) {
-        return ir.CreateSelect(ir.CreateICmpEQ(old, cx->getCompareOperand()), cx->getNewValOperand(), old);
-      });
+      auto old = locked(word_at(cx->getPointerOperand()), locks, [&](Value *old, Value *v) {
+        return ir.CreateSelect(ir.CreateICmpEQ(old, cx->getCompareOperand()), v, old);
+      }, std::nullopt, cx->getNewValOperand(), true);
       ret = ir.CreateInsertValue(
           ir.CreateInsertValue(UndefValue::get(cx->getType()), old, {0}), ir.CreateICmpEQ(old, cx->getCompareOperand()), {1}
       );

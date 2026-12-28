@@ -1,7 +1,7 @@
 # a 64-bit atomic on a typed buffer reads the texel under its lock, where Metal has one read for all samples
 --- a/src/airconv/dxil_converter.cpp
 +++ b/src/airconv/dxil_converter.cpp
-@@ -4411,7 +4411,7 @@
+@@ -4560,7 +4560,7 @@
        }
        // the memory of a buffer's 64-bit word, null for a texture's
        Value *memory = nullptr;

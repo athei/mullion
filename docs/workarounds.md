@@ -213,6 +213,75 @@ pixel shader threads read a free lock as taken for 16384 turns. Not covered are
 
 The test is [`d3d12_lock_release`](../tests/d3d12/d3d12_lock_release.cpp).
 
+Metal has no 64-bit atomic that returns the old value, so such an atomic takes a lock from a table, and so does every
+64-bit atomic on a texture that Metal's own minimum and maximum do not do. In a pixel shader the thread that holds a lock
+can stand still while threads of other SIMD groups try for it, and goes on once they stop. Metal ends a fragment
+function after about 50 ms and the GPU restarts, so three things keep waits short:
+
+- The table has 262144 locks. With 8192, pixels that work on elements of their own shared locks, and a draw of 1024x1024
+  restarted an M5 Max. In plain Metal some pixels of such a draw stood still with 65536 locks, and none of up to
+  4096x4096 with 262144.
+- The threads of a SIMD group that add to one element (or do another operation, but no exchange) take one turn at the
+  lock together.
+- A minimum or maximum whose result the shader does not use reads the element before each try, and needs no lock once the
+  element's high half is past its own. With equal high halves it takes the lock.
+
+A pixel shader gives up after 4096 tries that see no other thread take a turn, or after 32768 turns, summed over all
+atomics of its shader. A try that sees no turn counts as one, and several fit into one turn, so fewer than 32768 turns
+may have passed. Its operation is lost, and so are those of the threads that left theirs to it for this turn. No other
+is. Each gets 0, and the log has one warning for each device. A shader that repeats a compare-exchange with 0 until it
+returns 0 takes this for success. Loops of the shader around an atomic are not bounded.
+
+The limit counts tries, not time. In plain Metal a try took 1.2 to 1.5 µs, with which 32768 take 39 to 49 ms. In
+Mullion, draws of adds on elements of their own beside the load below, in which a thread had tried 32768 times, took 13
+ms at most. Draws of exchanges on one element, which lost 60 to 82%, took up to 39 ms with 256x256 pixels, 155 ms with
+512x512 and 582 ms with 1024x1024, and the GPU did not restart. These are times of whole draws: how long a single pixel
+waited was not measured. No draw was timed in which a pixel gave up on a minimum or maximum without a result, whose
+tries read the element as well. A lower limit loses more: with 16384, exchanges of 64x64 pixels on one element lost 6 to
+17%, with 32768 up to 0.1%.
+
+All other stages wait for up to 16777216 tries that see no turn, however many turns pass, and giving up removes the
+device. Compute shaders lost nothing in the cases below, of which exchanges on 1 element were run up to 256x256. Vertex,
+object and mesh functions were not measured: Metal aborts them after about 20 ms, so many of them on one element can
+still restart the GPU.
+
+Work of other programs or queues on the GPU can stop the thread that holds a lock, and then pixels on elements of their
+own lose operations too. Beside a steady compute load, 71 of 500 submissions of 4 draws lost some, in which each of
+1024x1024 pixels adds to its element of a typed buffer and uses the result, up to 7996 of 4194304 adds in one. Without
+the load none of 100 did. A higher limit of tries that see no turn does not help: with 32768 in place of 4096, 119 of
+1000 lost some, and in most of those a thread had tried 32768 times while its lock did not pass on.
+
+[`d3d12_atomic64_pixels`](../tests/d3d12/d3d12_atomic64_pixels.cpp) draws 256 rectangles over one another, whose pixels
+each do a maximum on a texel. With the lock that Apple7 takes, on an M5 Max, none of 200 runs of 48 draws had a wrong
+texel, and none of 200 beside the load, though in one of these a pixel gave up. Without the read before each try 3 of 40
+runs had some, and 2 of 40 beside a lighter load. Those runs had 16 draws, only with the largest values at random. No
+Apple7 GPU was measured.
+
+The share lost in one draw in which each pixel does one atomic, on an M5 Max, macOS 27.3, without other work on the GPU.
+The range is over a typed buffer, a structured buffer and a texture, 5 runs each, and of each run the worst of 4 draws:
+
+| Elements | Pixels | Add, and, or, xor, minimum, maximum | Exchange, compare-exchange |
+|---|---|---|---|
+| one for each pixel | up to 1024x1024 | 0 | 0 |
+| 64 | up to 128x128 | 0 | 0 |
+| 64 | 256x256 | 0 | 0 to 7.4% |
+| 64 | 512x512 | 0 to 4.9% | 0.1 to 9.2% |
+| 64 | 1024x1024 | 0 to 0.9% | 0.1 to 2.2% |
+| 1 | 64x64 | 0 | 0 to 0.1% |
+| 1 | 128x128 | 0, see below | 36 to 50% |
+| 1 | 256x256 | 0 to 2.1% | 60 to 66% |
+| 1 | 512x512 | 0 to 1.8% | 76 to 83% |
+| 1 | 1024x1024 | 1.9 to 4.3% | 76 to 83% |
+
+Draws that overlap wait for each other. With 128x128 pixels that add to one element in 4 draws of one list, 7 of 60
+submissions lost some, up to 5856 of 65536 adds.
+
+The first of the two columns was measured with adds that take the lock. On a buffer, adds, ands, ors and xors whose
+results the shader does not use take none and lose nothing at any size. The draws of 128x128 in which pixels gave up
+took 11 ms at most, so no pixel waited longer there. The tests are
+[`d3d12_atomic64_screen`](../tests/d3d12/d3d12_atomic64_screen.cpp) and, for what the threads of a group get,
+[`d3d12_atomic64_order`](../tests/d3d12/d3d12_atomic64_order.cpp).
+
 Metal drops every `texture.write()` of a fragment function with `[[early_fragment_tests]]` at more than one sample, to
 textures and texture buffers alike. In plain Metal a triangle of 1714 pixels stored 1714 texels at 1 sample and none at
 2, 4 and 8, on an M5 Max, macOS 27.3. Its stores to device memory and its texture atomics are there, and only where the

@@ -1,0 +1,12 @@
+# a signed minimum looks at the word as unsigned, and a negative one is done without the lock
+--- a/src/airconv/dxil_converter.cpp
++++ b/src/airconv/dxil_converter.cpp
+@@ -2916,7 +2916,7 @@
+                 : *op == AtomicRMWInst::UMax ? CmpInst::ICMP_UGT
+                 : *op == AtomicRMWInst::UMin ? CmpInst::ICMP_ULT
+                 : *op == AtomicRMWInst::Max  ? CmpInst::ICMP_SGT
+-                : *op == AtomicRMWInst::Min  ? CmpInst::ICMP_SLT
++                : *op == AtomicRMWInst::Min  ? CmpInst::ICMP_ULT
+                                              : CmpInst::BAD_ICMP_PREDICATE;
+     const bool extreme = past != CmpInst::BAD_ICMP_PREDICATE;
+     auto is_past = [&](Value *v) {

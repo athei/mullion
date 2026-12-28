@@ -1,0 +1,12 @@
+# each pixel of a SIMD group takes a turn of its own at one element's lock, and most give up
+--- a/src/airconv/dxil_converter.cpp
++++ b/src/airconv/dxil_converter.cpp
+@@ -2905,7 +2905,7 @@
+     // the table (MTLD3D12Device::CheckAtomicLocks). a word that changes is a lock passing between other lanes, to which
+     // a lane may lose many times. Metal ends a pixel shader after some 50 ms, and the GPU restarts: there kTurns bounds
+     // the waits of all its atomics together. a failed try counts as the turns the lock had since the last, or as one
+-    const bool pixel = ctx.shader_type == D3D10_SB_PIXEL_SHADER, combines = op && *op != AtomicRMWInst::Xchg;
++    const bool pixel = ctx.shader_type == D3D10_SB_PIXEL_SHADER, combines = false;
+     const uint32_t kSpins = pixel ? 1u << 12 : 1u << 24, kTurns = 1u << 15;
+     auto i1 = ir.getInt1Ty(), i32 = ir.getInt32Ty(), i64 = ir.getInt64Ty();
+     IRBuilder<> top(&*ctx.function->getEntryBlock().getFirstInsertionPt());

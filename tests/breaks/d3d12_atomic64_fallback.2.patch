@@ -1,9 +1,11 @@
 # a lock give-up is logged but does not remove the device
 --- a/src/d3d12/d3d12_device.cpp
 +++ b/src/d3d12/d3d12_device.cpp
-@@ -237,5 +237,4 @@
-     if (__atomic_exchange_n(atomic_locks_given_up_, 0u, __ATOMIC_RELAXED)) {
+@@ -697,7 +697,6 @@
+       WARN("A pixel shader's 64-bit atomic gave up waiting for its lock and is lost");
+     if (flags & 1) {
        ERR("A 64-bit atomic gave up waiting for its lock; removing the device");
 -      LoseDevice(DXGI_ERROR_DEVICE_HUNG);
      }
    }
+ 

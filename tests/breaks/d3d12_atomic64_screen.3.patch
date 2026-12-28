@@ -1,0 +1,12 @@
+# all atomics past the end of a view wait for one lock, and use up the time a pixel has for the others
+--- a/src/airconv/dxil_converter.cpp
++++ b/src/airconv/dxil_converter.cpp
+@@ -2892,7 +2892,7 @@
+                       ? ir.CreateNot(is_helper())
+                       : (Value *)ir.getTrue();
+     if (word.exists)
+-      lane = ir.CreateAnd(lane, word.exists);
++      ;
+     // Fibonacci hashing of the key, the table's mask in its word 0
+     auto hash =
+         ir.CreateTrunc(ir.CreateLShr(ir.CreateMul(word.key, ir.getInt64(0x9e3779b97f4a7c15)), 32), ir.getInt32Ty());

@@ -1,0 +1,12 @@
+# no fence between the word that a maximum without the lock read and the shader's next load
+--- a/src/airconv/dxil_converter.cpp
++++ b/src/airconv/dxil_converter.cpp
+@@ -3153,8 +3153,6 @@
+     last->addIncoming(air.CreateDeviceCoherentLoad(i32, lock), round_end);
+     ir.SetInsertPoint(&*exit->getFirstInsertionPt());
+     // a lane that only read the word has no fence behind that, and the shader's next load must not be of an older one
+-    if (extreme)
+-      air.CreateAtomicFence(word.memory, scope);
+     return old;
+   };
+   // whether the lane's writes count: in a pixel shader not a helper's, nor one's that Mullion leaves out (kLaneWrites)
