@@ -1,0 +1,12 @@
+# each pixel of a SIMD group takes a turn of its own at one element's lock, and most give up
+--- a/src/airconv/dxil_converter.cpp
++++ b/src/airconv/dxil_converter.cpp
+@@ -2917,7 +2917,7 @@
+     // does a run whose writes are left out (gate_writes): it would take the lock and never release it. those get
+     // `skipped`, or 0
+     ir.SetInsertPoint(head->getTerminatorOrNull());
+-    const bool pixel = ctx.shader_type == D3D10_SB_PIXEL_SHADER, combines = op && *op != AtomicRMWInst::Xchg;
++    const bool pixel = ctx.shader_type == D3D10_SB_PIXEL_SHADER, combines = false;
+     // but the runs of a pixel's samples have to go on with one result of a texel, which Metal reads once for all of them:
+     // one left out passes the lock to that read, without taking it
+     const bool passes = pixel && air.Live && op && used && word.memory == llvm::air::MemFlags::Texture;

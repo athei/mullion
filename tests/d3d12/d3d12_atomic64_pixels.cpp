@@ -9,11 +9,16 @@
 // no target, and depth and the triangle's number are one 64-bit word that the nearest pixel wins by max.
 // INSTANCES rectangles of whole pixels, two triangles each, lie over one another on a target SIDE pixels a side;
 // the pixel shader gives each of its pixels a key from the rectangle's own word and the pixel's place in the high
-// half and the rectangle's number in the low one. every texel is held to the largest value of the rectangles
-// that cover it, and is 0 where none does. the diagonals put pixels of both triangles, and pixels of neither, in
-// the 2 by 2 quads a rasterizer shades together. twice: with no render target at all, and with one the shader does
-// not write. ROUNDS times each: what takes turns takes them differently each time.
+// half and the rectangle's number in the low one. the words are random, or grow or fall with the rectangle's number,
+// so that few pixels, nearly all or only the first ones change the texel. every texel is held to the largest value of
+// the rectangles that cover it, and is 0 where none does. the diagonals put pixels of both triangles, and pixels of
+// neither, in the 2 by 2 quads a rasterizer shades together. twice: with no render target at all, and with one the
+// shader does not write. ROUNDS times each: what takes turns takes them differently each time.
+// all of it on two devices: one with the GPU's own flags, where Apple8 and later do the maximum with Metal's atomic,
+// and one with SM50_SHADER_FLAG_NO_ATOMIC_MINMAX64, which does it under a lock as every Apple7 GPU does. that shows
+// the lock's code on this GPU, not an Apple7 GPU's timing.
 #include "d3d12_test.hpp"
+#include "../../src/airconv/airconv_public.h"
 #include <algorithm>
 #include <bit>
 
@@ -37,25 +42,13 @@ void ps(V v) {
 }
 )hlsl";
 
-int
-main(int argc, char **argv) {
-  Compiler compiler;
-  if (!front_end(argc, argv, compiler)) {
-    printf("skipped: dxcompiler.dll not found\n");
-    return 77;
-  }
-  if (!compiler.dxc) {
-    printf("skipped: 64-bit typed resources are DXIL only\n");
-    return 77;
-  }
-  // a row's place in the key lies above every column's
-  const UINT side = 64, instances = 256, rounds = 8, shift = std::bit_width(side - 1);
-  const std::vector<std::string> defines = {"SIDE=" + std::to_string(side), "SHIFT=" + std::to_string(shift)};
-  auto vs = compiler.compile(hlsl, "vs", "vs_6_6", defines), ps = compiler.compile(hlsl, "ps", "ps_6_6", defines);
-  if (vs.empty() || ps.empty()) {
-    printf("failed: HLSL did not compile\n");
-    return 1;
-  }
+// a row's place in the key lies above every column's
+static constexpr UINT side = 64, instances = 256, rounds = 8, shift = std::bit_width(side - 1);
+
+// the draws on a device of their own, which reads MULLION_SHADER_FLAGS when it is made. 0, or the test's exit status
+static int
+draws(const std::string &vs, const std::string &ps, const char *how, UINT order) {
+  const char *const orders[] = {"random", "the last largest", "the first largest"};
   ComPtr<ID3D12Device> device;
   CHECK(make_device(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)));
   D3D12_FEATURE_DATA_D3D12_OPTIONS9 options{};
@@ -93,8 +86,11 @@ main(int argc, char **argv) {
   // a number below a power of two
   UINT random = 1;
   auto next = [&](UINT below) { return (random = random * 1664525 + 1013904223) >> 16 & (below - 1); };
-  for (UINT i = 0; i < instances; i++)
+  for (UINT i = 0; i < instances; i++) {
     rect[i] = {next(side / 2), next(side / 2), 1 + next(side / 2), 1 + next(side / 2), next(1u << 16) << 16};
+    if (order)
+      rect[i].key = (order == 1 ? i + 1 : instances - i) << 16;
+  }
   std::vector<UINT64> want(side * side);
   for (UINT i = 0; i < instances; i++)
     for (UINT y = rect[i].y; y < rect[i].y + rect[i].high; y++)
@@ -139,7 +135,8 @@ main(int argc, char **argv) {
       to_readback{readback.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {.PlacedFootprint = footprint}};
   for (UINT targets = 0; targets < 2; targets++)
     for (UINT round = 0; round < rounds; round++) {
-      step("%u rectangles over one another, %s, round %u", instances, targets ? "a render target bound" : "no render target", round);
+      step("%s, %u rectangles over one another, %s, %s, round %u", how, instances, orders[order],
+           targets ? "a render target bound" : "no render target", round);
       if (FAILED(forget(readback.Get())) || FAILED(allocator->Reset()) || FAILED(list->Reset(allocator.Get(), pipelines[targets].Get()))) {
         expect(false, "the list could not be begun");
         continue;
@@ -178,5 +175,33 @@ main(int argc, char **argv) {
       expect(wrong <= 4, "and %u more texels", wrong - 4);
       readback->Unmap(0, nullptr);
     }
+  return 0;
+}
+
+int
+main(int argc, char **argv) {
+  Compiler compiler;
+  if (!front_end(argc, argv, compiler)) {
+    printf("skipped: dxcompiler.dll not found\n");
+    return 77;
+  }
+  if (!compiler.dxc) {
+    printf("skipped: 64-bit typed resources are DXIL only\n");
+    return 77;
+  }
+  const std::vector<std::string> defines = {"SIDE=" + std::to_string(side), "SHIFT=" + std::to_string(shift)};
+  auto vs = compiler.compile(hlsl, "vs", "vs_6_6", defines), ps = compiler.compile(hlsl, "ps", "ps_6_6", defines);
+  if (vs.empty() || ps.empty()) {
+    printf("failed: HLSL did not compile\n");
+    return 1;
+  }
+  SetEnvironmentVariableA("MULLION_SHADER_FLAGS", nullptr);
+  for (UINT order = 0; order < 3; order++)
+    if (int status = draws(vs, ps, "the GPU's own flags", order))
+      return status;
+  SetEnvironmentVariableA("MULLION_SHADER_FLAGS", std::to_string(SM50_SHADER_FLAG_NO_ATOMIC_MINMAX64).c_str());
+  for (UINT order = 0; order < 3; order++)
+    if (int status = draws(vs, ps, "under locks", order))
+      return status;
   return verdict();
 }

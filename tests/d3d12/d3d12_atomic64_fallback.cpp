@@ -6,7 +6,7 @@
 // atomically." unsigned min/max without a returned value exercise the native-only optimization separately.
 // additions carry across both halves: all returned values must be each multiple of the step exactly once.
 // the two texture views address the same slice with different relative coordinates, at each mip, with guard
-// slices; counts cross SIMD, threadgroup and lock-table boundaries. tests/run.py supplies families 7, 8 and 9.
+// slices; counts cross SIMD and threadgroup boundaries. tests/run.py supplies families 7, 8 and 9.
 // Apple7 must use locks: Metal Feature Set Tables, feature availability note 7, provides ulong min/max only
 // starting with Apple8 on macOS. the pipeline library preserves the AIR symbols, including the lock release.
 // an injected give-up flag must remove the device: GetDeviceRemovedReason "Gets the reason that the device was
@@ -359,8 +359,8 @@ main(int argc, char **argv) {
   // one, whose lock table is seen as it is made, once this one is gone
   root.Reset();
   device.Reset();
-  lock_bytes = SM50_NULL_ACCELERATION_STRUCTURE_HEADER_SIZE +
-               sizeof(uint32_t) * (UINT64(std::bit_ceil(options.TotalLaneCount)) + 2);
+  constexpr UINT64 locks = 1 << 18;
+  lock_bytes = SM50_NULL_ACCELERATION_STRUCTURE_HEADER_SIZE + sizeof(uint32_t) * (locks + 2);
   auto module = reinterpret_cast<BYTE *>(GetModuleHandleA("d3d12core.dll"));
   if (!expect(module != nullptr, "d3d12core loaded"))
     return verdict();

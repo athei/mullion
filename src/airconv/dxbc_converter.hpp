@@ -763,7 +763,7 @@ void declare_dispatch_origin(SM50ShaderInternal *sm50_shader);
 
 // stands, in a pixel shader, for whether Mullion keeps the lane's writes: the leader of a coarse pixel that has not
 // discarded under coarse shading (CoarseShading::Finish), and every lane otherwise (FinishFeedbackLanes). sampler
-// feedback's lanes put their writes together only among such lanes
+// feedback's lanes put their writes together only among such lanes, and only they take the lock of a 64-bit atomic
 constexpr const char *kFeedbackLaneWrites = "mullion.feedback_lane_writes";
 // gives what kFeedbackLaneWrites stands for that CoarseShading did not the value true, and removes it
 void FinishFeedbackLanes(llvm::Module &module);

@@ -1,0 +1,12 @@
+# a 64-bit compare-exchange of a second sample's run returns 0 where the word is not there
+--- a/src/airconv/dxil_converter.cpp
++++ b/src/airconv/dxil_converter.cpp
+@@ -2937,7 +2937,7 @@
+     if (word.exists) {
+       // a lane that would take part gets 0 of a word that is not there. one left out gets `skipped` there too
+       if (skipped)
+-        unlocked = ir.CreateSelect(lane, ir.getInt64(0), unlocked);
++        unlocked = ir.CreateSelect(word.exists, unlocked, ir.getInt64(0));
+       lane = ir.CreateAnd(lane, word.exists);
+     }
+     // Fibonacci hashing of the key, the table's mask in its word 0

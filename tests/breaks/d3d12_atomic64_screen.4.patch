@@ -1,0 +1,12 @@
+# the lanes that leave their adds to one that gives up get a number, which other pixels got as well
+--- a/src/airconv/dxil_converter.cpp
++++ b/src/airconv/dxil_converter.cpp
+@@ -3135,7 +3135,7 @@
+       if (used) {
+         auto after = update(move("simd_broadcast_first", got_end, {}), ir.CreateLoad(i64, before));
+         auto did = move("simd_broadcast_first", ir.CreateLoad(i1, done), {});
+-        ir.CreateStore(ir.CreateSelect(did, after, ir.getInt64(0)), result);
++        ir.CreateStore(after, result);
+       }
+       ir.SetInsertPoint(again);
+     }

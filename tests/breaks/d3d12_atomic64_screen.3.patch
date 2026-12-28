@@ -1,0 +1,11 @@
+# all atomics past the end of a view wait for one lock, and use up the time a pixel has for the others
+--- a/src/airconv/dxil_converter.cpp
++++ b/src/airconv/dxil_converter.cpp
+@@ -2938,7 +2938,6 @@
+       // a lane that would take part gets 0 of a word that is not there. one left out gets `skipped` there too
+       if (skipped)
+         unlocked = ir.CreateSelect(lane, ir.getInt64(0), unlocked);
+-      lane = ir.CreateAnd(lane, word.exists);
+     }
+     // Fibonacci hashing of the key, the table's mask in its word 0
+     auto hash =

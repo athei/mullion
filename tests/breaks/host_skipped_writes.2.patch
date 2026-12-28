@@ -9,4 +9,4 @@
 -        unlocked = skipped;
      }
      if (word.exists) {
-       lane = ir.CreateAnd(lane, word.exists);
+       // a lane that would take part gets 0 of a word that is not there. one left out gets `skipped` there too

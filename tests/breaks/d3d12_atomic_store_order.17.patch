@@ -1,7 +1,7 @@
 # the fences of a typed buffer's 64-bit atomics leave out texture memory, where its loads and stores are
 --- a/src/airconv/dxil_converter.cpp
 +++ b/src/airconv/dxil_converter.cpp
-@@ -4417,7 +4417,7 @@
+@@ -4566,7 +4566,7 @@
                         : unit_ptr(*h.buffer, ir.getInt64Ty(), ir.CreateLShr(byte_address(h, a(first), a(first + 1)), 3));
        // a typed buffer's other accesses are on texels: fences of both keep a thread's own in order
        constexpr auto both =

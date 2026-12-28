@@ -1,0 +1,12 @@
+# the lanes of a SIMD group that do their 64-bit atomics at once all get what the word held before the first
+--- a/src/airconv/dxil_converter.cpp
++++ b/src/airconv/dxil_converter.cpp
+@@ -2995,7 +2995,7 @@
+       ir.CreateStore(over_lanes(operand, neutral, [](Value *, Value *v) { return v; }, combine), step);
+       auto earlier = [&](Value *from, Value *v) { return ir.CreateSelect(ir.CreateICmpULT(from, lane_index()), v, neutral); };
+       if (used)
+-        ir.CreateStore(over_lanes(operand, neutral, earlier, combine), before);
++        ir.CreateStore(neutral, before);
+     }
+     ir.SetInsertPoint(deferred);
+     ir.CreateBr(next);

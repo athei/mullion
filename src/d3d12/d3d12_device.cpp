@@ -314,6 +314,7 @@ class MTLD3D12DeviceImpl : public MTLD3D12Object<ComObject<MTLD3D12Device, ID3DD
   WMT::Reference<WMT::Buffer> atomic_locks_;
   uint64_t atomic_locks_address_ = 0;
   uint32_t *atomic_locks_given_up_ = nullptr;
+  std::atomic_bool atomics_lost_ = false;
   WMT::Reference<WMT::Buffer> null_buffer_;
   uint64_t null_buffer_address_ = 0;
   WMTSparsePageSize sparse_page_size_ = {};
@@ -613,11 +614,12 @@ public:
     simd_width_ = occlusion_sum.threadExecutionWidth();
     // each GPU core runs four SIMD groups at once; Metal reports neither, so it is an estimate, as on other drivers
     total_lanes_ = GetMTLDevice().gpuCoreCount() * 4 * simd_width_;
-    // the lock words of 64-bit atomics (dxil_converter.cpp): as many as lanes run at once, a power of two, whose mask
-    // is word 0, and after them the flag of an atomic that gave up waiting
+    // the lock words of 64-bit atomics (dxil_converter.cpp): a power of two, whose mask is word 0, and after them the
+    // flags of an atomic that gave up waiting. a pixel that holds a lock can stand still while others try for it: in
+    // plain Metal on an M5 Max some of 1024x1024 did with 65536 locks, and none of up to 4096x4096 with these.
     // before them, where every shader finds it, the header of the structure of nothing
     // (SM50_NULL_ACCELERATION_STRUCTURE_HEADER_SIZE)
-    auto locks = std::bit_ceil(total_lanes_);
+    constexpr uint32_t locks = 1u << 18;
     WMTBufferInfo locks_info{
         sizeof(AccelerationStructureHeader) + sizeof(uint32_t) * (locks + 2), WMTResourceStorageModeShared
     };
@@ -688,7 +690,10 @@ public:
 
   void
   CheckAtomicLocks() {
-    if (__atomic_exchange_n(atomic_locks_given_up_, 0u, __ATOMIC_RELAXED)) {
+    auto flags = __atomic_exchange_n(atomic_locks_given_up_, 0u, __ATOMIC_RELAXED);
+    if ((flags & 2) && !atomics_lost_.exchange(true))
+      WARN("A pixel shader's 64-bit atomic gave up waiting for its lock and is lost");
+    if (flags & 1) {
       ERR("A 64-bit atomic gave up waiting for its lock; removing the device");
       LoseDevice(DXGI_ERROR_DEVICE_HUNG);
     }
