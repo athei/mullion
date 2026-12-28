@@ -1,8 +1,7 @@
 # drops the high half written by emulated device atomics
-# family 7
 --- a/src/airconv/dxil_converter.cpp
 +++ b/src/airconv/dxil_converter.cpp
-@@ -2823,7 +2823,7 @@
+@@ -2824,7 +2824,7 @@
                },
                [=, &ir, &air](Value *v) {
                  air.CreateDeviceCoherentStore(ir.CreateTrunc(v, i32), half(0));
