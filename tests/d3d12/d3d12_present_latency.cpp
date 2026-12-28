@@ -7,8 +7,8 @@
 // before its Present, is done. each frame here is a dispatch of several milliseconds, a fence signal of the frame's
 // number and a Present at sync interval 0; a CPU that runs ahead finds the fence far behind.
 // with the object, a frame stays queued no longer than its own work and Present: the object is signaled while a much
-// longer dispatch that was submitted after the Present, with a fence signal of its own, still runs. that holds for a
-// frame the display shows: a frame of an occluded window (a locked screen) can stay queued longer, and is skipped.
+// longer dispatch that was submitted after the Present, with a fence signal of its own, still runs. a frame of an
+// occluded window (a locked screen) can stay queued longer: this part is skipped unless the display shows the window.
 #include "d3d12_test.hpp"
 #include <algorithm>
 #include <dxgi1_4.h>
@@ -139,7 +139,24 @@ main(int argc, char **argv) {
   ComPtr<IDXGISwapChain2> swapchain2;
   CHECK(swapchain.As(&swapchain2));
   auto waitable = swapchain2->GetFrameLatencyWaitableObject();
-  expect(WaitForSingleObject(waitable, 10000) == WAIT_OBJECT_0, "the object is not signaled before the first Present");
+  // a swap chain has statistics once a frame of it is shown
+  DXGI_FRAME_STATISTICS statistics{};
+  bool shown = false;
+  UINT presented = 0;
+  for (; presented < 64 && !shown; presented++) {
+    WaitForSingleObject(waitable, 10000);
+    CHECK(swapchain->Present(1, 0));
+    shown = SUCCEEDED(swapchain->GetFrameStatistics(&statistics));
+  }
+  printf("the display showed %s of the first %u frames\n", shown ? "one" : "none", presented);
+  if (!shown) {
+    if (trace::wrong)
+      return verdict();
+    // the run reads a skip from a last line that says so, and the exit status 77 (docs/TESTING.md 6.2)
+    printf("skipped: the display does not show the window (it is occluded, or the screen is locked)\n");
+    return 77;
+  }
+  expect(WaitForSingleObject(waitable, 10000) == WAIT_OBJECT_0, "the object is not signaled before the Present");
   // the frame's work lasts until the longer one is submitted
   CHECK(record(1, iterations, 4));
   CHECK(record(2, iterations, 32));
@@ -153,18 +170,8 @@ main(int argc, char **argv) {
   CHECK(fence->SetEventOnCompletion(frames + 2, event));
   expect(WaitForSingleObject(waitable, 10000) == WAIT_OBJECT_0, "the object is not signaled after the Present");
   // a wait that succeeds resets the event
-  const bool late = WaitForSingleObject(event, 20) != WAIT_TIMEOUT;
-  if (!late)
+  if (expect(WaitForSingleObject(event, 20) == WAIT_TIMEOUT, "the frame was queued until the work after it was done"))
     WaitForSingleObject(event, INFINITE);
-  // a swap chain has statistics once a frame of it is shown
-  DXGI_FRAME_STATISTICS statistics{};
-  bool shown = !late;
-  for (UINT i = 0; i < 100 && !shown; i++) {
-    shown = SUCCEEDED(swapchain->GetFrameStatistics(&statistics));
-    if (!shown)
-      Sleep(10);
-  }
-  expect(!late || !shown, "the frame was queued until the work after it was done");
   CloseHandle(waitable);
   CloseHandle(event);
   swapchain2 = nullptr;
@@ -172,10 +179,5 @@ main(int argc, char **argv) {
   DestroyWindow(second);
   queue = nullptr;
   DestroyWindow(window);
-  if (!shown && !trace::wrong) {
-    // the run reads a skip from a last line that says so, and the exit status 77 (docs/TESTING.md 6.2)
-    printf("skipped: the display did not show the frame (an occluded window, or a locked screen)\n");
-    return 77;
-  }
   return verdict();
 }
