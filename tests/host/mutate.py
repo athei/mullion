@@ -710,19 +710,22 @@ void i() { if (use([](int x) { return x + 1; })) { restore(); } }
     def test_faults(self):
         # a fault is caught only when its test answers differently than on the unfaulted build, whatever known.txt holds:
         # a test that already fails, and fails the same with the fault, has not caught it. the fault is built from the
-        # faulted source alone, without the fault before it, and one that does not apply, build or run is not caught
+        # faulted source alone, without the fault before it, and one that does not apply, build or run is not caught.
+        # the build lies in a repository of something else, where git skips a patch with a `diff --git` header
         import faults
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             source, breaks = root / "src", root / "src" / "tests" / "breaks"
             breaks.mkdir(parents=True)
+            subprocess.run(["git", "init", "-q", root], check=True)
             (source / "meson.build").write_text("project('t', 'c')\nexe = executable('value', 'value.c')\n"
                                                "test('t', exe)\ntest('t_dxil', exe, args: ['dxil'])\ntest('u', exe)\n")
             original = 'int main(void) { puts("wrong: value 1"); puts("failed: 1 wrong results"); return 1; }'
             (source / "value.c").write_text(f'#include <stdio.h>\n#include <signal.h>\n{original}\n')
             (source / "other.txt").write_text("a\n")
             value = lambda said: f'--- a/value.c\n+++ b/value.c\n@@ -3 +3 @@\n-{original}\n+{said}\n'
-            (breaks / "t.1.patch").write_text("# family native-metal3\n" + value(original.replace("value 1", "value 2")))
+            (breaks / "t.1.patch").write_text("# family native-metal3\ndiff --git a/value.c b/value.c\n" +
+                                              value(original.replace("value 1", "value 2")))
             (breaks / "t.2.patch").write_text("# a change the test does not see\n# validate-api\n--- a/other.txt\n+++ b/other.txt\n@@ -1 +1 @@\n-a\n+b\n")
             (breaks / "t.3.patch").write_text("# made for another source\n" + value("x").replace("value 1", "value 3"))
             (breaks / "t.4.patch").write_text(value('int main(void) { puts("skipped: unsupported"); return 77; }'))

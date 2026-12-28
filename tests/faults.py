@@ -16,6 +16,7 @@ import argparse
 import ast
 import configparser
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -85,6 +86,23 @@ def setup(library, faulted, source):
     return subprocess.run(["meson", "setup", faulted, source, *files, *options], capture_output=True).returncode
 
 
+def apply(patch, source):
+    """puts the fault into the source's copy: what went wrong, or None"""
+    # inside a checkout git reads the paths of a `diff --git` header from its root, and skips the patch with exit
+    # status 0. what it says of that is read below, so in English
+    apart = {**os.environ, "GIT_CEILING_DIRECTORIES": str(source.parent), "LC_ALL": "C"}
+    files = set(re.findall(r"^(?:---|\+\+\+) [^/\s]+/(\S+)", patch.read_text(), re.M))
+    read = lambda: {name: (source / name).read_bytes() if (source / name).exists() else None for name in files}
+    before = read()
+    done = subprocess.run(["git", "apply", "-v", patch.resolve()], cwd=source, env=apart, capture_output=True,
+                          text=True)
+    if done.returncode:
+        return "does not apply"
+    if "Skipped patch" in done.stderr:
+        return "git skipped it"
+    return "changes nothing" if read() == before else None
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     run.arguments(parser)
@@ -124,8 +142,8 @@ def main(argv=None):
         # of them when it is made in the tree (copying it into itself, and Wine's files a test may still be writing)
         subprocess.run(["rsync", "-rlpc", "--delete", "--exclude", ".git", "--exclude", "/build*/", f"{SOURCE}/",
                         f"{source}/"], check=True)
-        if subprocess.run(["git", "apply", patch.resolve()], cwd=source, capture_output=True).returncode:
-            said = "does not apply"
+        if wrong := apply(patch, source):
+            said = wrong
         elif setup(library, faulted, source) or subprocess.run(["ninja", "-C", faulted], capture_output=True).returncode:
             said = "does not build"
         elif not names:
