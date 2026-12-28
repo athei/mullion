@@ -1,0 +1,13 @@
+# Metal 4: a present has no signal of its own, so its frame is queued until the next Signal, behind the work before that
+# family native
+diff --git a/src/winemetal/unix/winemetal_unix.c b/src/winemetal/unix/winemetal_unix.c
+--- a/src/winemetal/unix/winemetal_unix.c
++++ b/src/winemetal/unix/winemetal_unix.c
+@@ -6833,7 +6833,6 @@ _MTL4CommandBuffer_commit(void *obj) {
+     if (state->drawable) {
+       // the next Signal is often behind the next frame's work, and the frame would count as queued until then. without
+       // this one, or with it after the present, the GPU also idles more between frames, for a reason not known
+-      [state->queue signalEvent:state->event value:state->value];
+       [state->queue signalDrawable:state->drawable];
+       state->after > 0 ? [state->drawable presentAfterMinimumDuration:state->after] : [state->drawable present];
+     }

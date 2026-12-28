@@ -6861,6 +6861,9 @@ metal4_commit(obj_handle_t buffer, obj_handle_t heaps) {
       [state->queue waitForDrawable:state->drawable];
     [state->queue commit:&state->buffer count:1 options:options];
     if (state->drawable) {
+      // the next Signal is often behind the next frame's work, and the frame would count as queued until then. without
+      // this one, or with it after the present, the GPU also idles more between frames, for a reason not known
+      [state->queue signalEvent:state->event value:state->value];
       [state->queue signalDrawable:state->drawable];
       state->after > 0 ? [state->drawable presentAfterMinimumDuration:state->after] : [state->drawable present];
     }
