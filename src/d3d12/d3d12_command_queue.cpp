@@ -102,13 +102,13 @@ class MTLD3D12CommandQueueImpl
   using MetalCommandBuffer = typename SubmissionQueue<Metal4>::Buffer;
   SubmissionQueue<Metal4> submit_;
   // Metal 4: an event that reaches a command buffer's sequence number once its work is done, where something waits for
-  // that: a Signal has the queue signal it, and so does the commit of a present with a drawable
-  // (_MTL4CommandBuffer_commit). a signal costs the GPU some 17 us (slot_events_), so no other commit does. a present
-  // without a drawable (an occluded window, a drawable that timed out, a frame through GDI) has none: it can keep its
-  // place in the frame latency until the next frame's work is done, and GDI draws it only then. shared with a Signal
-  // behind a closed gate, which can open after the queue is gone. a gate commits its buffers before the Signals between
-  // them, so one can be of a lower number than a present has signaled: nothing waits for a present's number before a
-  // Signal of at least that number was made
+  // that: a Signal has the queue signal it, and so does each present, or its frame would keep its place in the frame
+  // latency until the next frame's work is done, and GDI would draw it only then. the commit of a present with a
+  // drawable does it itself (_MTL4CommandBuffer_commit), CommitBuffer does it for one without (an occluded window, a
+  // drawable that timed out, a frame through GDI). a signal costs the GPU some 17 us (slot_events_), so no other commit
+  // has one. shared with what waits for a closed gate, which can open after the queue is gone. a gate commits its
+  // buffers before the Signals between them, so one can be of a lower number than a present has signaled: nothing waits
+  // for a present's number before a Signal of at least that number was made
   struct Completion {
     WMT::Reference<typename SubmissionQueue<Metal4>::Queue> queue;
     WMT::Reference<WMT::SharedEvent> event;
@@ -1112,9 +1112,12 @@ private:
     std::vector<std::pair<std::string, const RenderEncoderData::Most *>> most{};
     // how many encoders of each kind it has, and whether it presents: what a report of one that does not complete says
     std::array<uint16_t, kEncoderTypes> encoders{};
-    // Metal 3: the buffer signals its slot's event after its work; and whether what the completion thread
-    // reads of it needs Metal to have completed it, not only the GPU its work (a dumped frame reads its status)
-    bool signals = false, settles = false;
+    // Metal 3: the buffer signals its slot's event after its work. Metal 4: it has a drawable, so its commit signals
+    // the queue's event
+    bool signals = false;
+    // what the completion thread reads of the buffer needs Metal to have completed it, not only the GPU its work (a
+    // dumped frame reads its status)
+    bool settles = false;
     diag::DebugGroups groups{};
     std::array<uint32_t, WMTMetal4AccelerationStructure + 1> physical{};
   };
@@ -1565,6 +1568,11 @@ private:
                           : nullptr,
           inflight->mapping
       );
+      if constexpr (Metal4)
+        if (inflight->latency && !inflight->signals)
+          inflight->gate->After([completion = queue->completion_, seq = queue->inflight_cmdbuf_seq_.load()] {
+            completion->Signal(seq);
+          });
       FLIGHT_HEAVY(Gpu, "queue %p: command buffer %llu is %#llx", queue, queue->inflight_cmdbuf_seq_.load(), ended.handle);
       if (!inflight->resolves.empty())
         queue->readback_seq_ = queue->inflight_cmdbuf_seq_.load(std::memory_order_relaxed);
@@ -3494,6 +3502,7 @@ public:
           MetalCommandBuffer(cmdbuf), source, state, wait_fences, update_fences, inflight_cmdbuf_seq_.load(),
           diag::trace_encoders ? &present_encoders : nullptr, acquired
       );
+      scope.inflight->signals = bool(drawable);
       if (!drawable)
         scope.inflight->completed = [presenter = Rc(presenter), after] { presenter->drawToWindow(after); };
       else if (after > 0)

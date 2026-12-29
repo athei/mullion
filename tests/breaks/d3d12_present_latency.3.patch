@@ -1,0 +1,12 @@
+# Metal 4: a present without a drawable has no signal of its own
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -1570,7 +1570,7 @@
+           inflight->mapping
+       );
+       if constexpr (Metal4)
+-        if (inflight->latency && !inflight->signals)
++        if (false)
+           inflight->gate->After([completion = queue->completion_, seq = queue->inflight_cmdbuf_seq_.load()] {
+             completion->Signal(seq);
+           });

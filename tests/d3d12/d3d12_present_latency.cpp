@@ -7,8 +7,9 @@
 // before its Present, is done. each frame here is a dispatch of several milliseconds, a fence signal of the frame's
 // number and a Present at sync interval 0; a CPU that runs ahead finds the fence far behind.
 // with the object, a frame stays queued no longer than its own work and Present: the object is signaled while a much
-// longer dispatch that was submitted after the Present, with a fence signal of its own, still runs. a frame of an
-// occluded window (a locked screen) can stay queued longer: this part is skipped unless the display shows the window.
+// longer dispatch that was submitted after the Present, with a fence signal of its own, still runs. that holds for the
+// frame of a minimized window too, which is not shown. the part with a window that is shown is skipped unless the
+// display shows it.
 #include "d3d12_test.hpp"
 #include <algorithm>
 #include <dxgi1_4.h>
@@ -129,12 +130,49 @@ main(int argc, char **argv) {
   WaitForSingleObject(event, INFINITE);
   swapchain = nullptr;
 
+  desc.Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+  UINT64 signaled = frames;
+  auto frame_and_work = [&](IDXGISwapChain1 *chain, HANDLE waitable) -> HRESULT {
+    HRESULT hr;
+    expect(WaitForSingleObject(waitable, 10000) == WAIT_OBJECT_0, "the object is not signaled before the Present");
+    // the frame's work lasts until the longer one is submitted
+    if (FAILED(hr = record(1, iterations, 4)) || FAILED(hr = record(2, iterations, 32)))
+      return hr;
+    for (UINT i = 1; i <= 2; i++) {
+      ID3D12CommandList *list = lists[i].Get();
+      queue->ExecuteCommandLists(1, &list);
+      if (FAILED(hr = queue->Signal(fence.Get(), ++signaled)) || (i == 1 && FAILED(hr = chain->Present(0, 0))))
+        return hr;
+    }
+    if (FAILED(hr = fence->SetEventOnCompletion(signaled, event)))
+      return hr;
+    expect(WaitForSingleObject(waitable, 10000) == WAIT_OBJECT_0, "the object is not signaled after the Present");
+    // a wait that succeeds resets the event
+    if (expect(WaitForSingleObject(event, 20) == WAIT_TIMEOUT, "the frame was queued until the work after it was done"))
+      WaitForSingleObject(event, INFINITE);
+    return S_OK;
+  };
+  step("a frame of a minimized window and the work after it");
+  auto minimized = CreateWindowA(wc.lpszClassName, wc.lpszClassName, WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_MINIMIZE, 400,
+                                 0, 160, 160, nullptr, nullptr, wc.hInstance, nullptr);
+  if (!expect(minimized && IsIconic(minimized), "could not create a minimized window"))
+    return verdict();
+  {
+    ComPtr<IDXGISwapChain1> hidden;
+    ComPtr<IDXGISwapChain2> hidden2;
+    CHECK(factory->CreateSwapChainForHwnd(queue.Get(), minimized, &desc, nullptr, nullptr, &hidden));
+    CHECK(hidden.As(&hidden2));
+    auto waitable = hidden2->GetFrameLatencyWaitableObject();
+    CHECK(frame_and_work(hidden.Get(), waitable));
+    CloseHandle(waitable);
+  }
+  DestroyWindow(minimized);
+
   step("a frame and the work after it");
   auto second = CreateWindowA(wc.lpszClassName, wc.lpszClassName, WS_OVERLAPPEDWINDOW | WS_VISIBLE, 200, 0, 160, 160,
                               nullptr, nullptr, wc.hInstance, nullptr);
   if (!expect(second != nullptr, "could not create the second window"))
     return verdict();
-  desc.Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
   CHECK(factory->CreateSwapChainForHwnd(queue.Get(), second, &desc, nullptr, nullptr, &swapchain));
   ComPtr<IDXGISwapChain2> swapchain2;
   CHECK(swapchain.As(&swapchain2));
@@ -156,22 +194,7 @@ main(int argc, char **argv) {
     printf("skipped: the display does not show the window (it is occluded, or the screen is locked)\n");
     return 77;
   }
-  expect(WaitForSingleObject(waitable, 10000) == WAIT_OBJECT_0, "the object is not signaled before the Present");
-  // the frame's work lasts until the longer one is submitted
-  CHECK(record(1, iterations, 4));
-  CHECK(record(2, iterations, 32));
-  for (UINT i = 1; i <= 2; i++) {
-    ID3D12CommandList *list = lists[i].Get();
-    queue->ExecuteCommandLists(1, &list);
-    CHECK(queue->Signal(fence.Get(), frames + i));
-    if (i == 1)
-      CHECK(swapchain->Present(0, 0));
-  }
-  CHECK(fence->SetEventOnCompletion(frames + 2, event));
-  expect(WaitForSingleObject(waitable, 10000) == WAIT_OBJECT_0, "the object is not signaled after the Present");
-  // a wait that succeeds resets the event
-  if (expect(WaitForSingleObject(event, 20) == WAIT_TIMEOUT, "the frame was queued until the work after it was done"))
-    WaitForSingleObject(event, INFINITE);
+  CHECK(frame_and_work(swapchain.Get(), waitable));
   CloseHandle(waitable);
   CloseHandle(event);
   swapchain2 = nullptr;
