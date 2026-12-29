@@ -98,6 +98,11 @@ native_compiler_args += hazard_args
 
 link_args = []
 
+# a recorded command is written as its own struct and read as wmtcmd_base. by C++'s aliasing rules the compiler may move
+# such a read before the write, where it finds what the recycled memory held
+compiler_args += '-fno-strict-aliasing'
+native_compiler_args += '-fno-strict-aliasing'
+
 compiler_args += [
   '-DNOMINMAX',
   '-D_WIN32_WINNT=0xa00',
