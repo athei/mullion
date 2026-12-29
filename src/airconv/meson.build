@@ -31,6 +31,7 @@ airconv_src = files([
  'transforms/merge_sample_branches.cpp',
  'transforms/merge_minmax_branches.cpp',
  'transforms/release_in_loop.cpp',
+ 'transforms/sample_broken_quads.cpp',
  'transforms/simdgroup_implicit_membarrier.cpp',
  'transforms/waiting_loops.cpp',
 ])

@@ -1,0 +1,12 @@
+# a NaN of the gradients stays, where one of the address is read as 0
+--- a/src/airconv/transforms/sample_broken_quads.cpp
++++ b/src/airconv/transforms/sample_broken_quads.cpp
+@@ -176,7 +176,7 @@
+     Y = Builder.CreateFMul(Y, Scale);
+   }
+   // AIRBuilder::SampleCoord reads a NaN of a derivative as 0 as well as one of the address
+-  if (auto *Clean = dyn_cast<SelectInst>(Address); Clean && IsNaN(Clean->getCondition(), Clean->getFalseValue())) {
++  if (auto *Clean = dyn_cast<SelectInst>(Address); false && IsNaN(Clean->getCondition(), Clean->getFalseValue())) {
+     X = AIR.getNaNToZero(X);
+     Y = AIR.getNaNToZero(Y);
+   }

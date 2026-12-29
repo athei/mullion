@@ -48,6 +48,7 @@
 #include "transforms/merge_sample_branches.hpp"
 #include "transforms/merge_minmax_branches.hpp"
 #include "transforms/release_in_loop.hpp"
+#include "transforms/sample_broken_quads.hpp"
 #include "transforms/simdgroup_implicit_membarrier.hpp"
 #include "transforms/count_exchanges.hpp"
 #include "transforms/drop_texture_fences.hpp"
@@ -430,10 +431,10 @@ runOptimizationPasses(llvm::Module &M, llvm::raw_ostream &Error) {
     // optimizations.
     FunctionPassManager GlobalCleanupPM;
     // MULLION_AIRCONV_SKIP=sample-branch-merge leaves a branch per sample (SampleImplicit)
-    if (auto skip = (getenv("MULLION_AIRCONV_SKIP") ?: getenv("DXMT_AIRCONV_SKIP")); !skip || !strstr(skip, "sample-branch-merge"))
-      GlobalCleanupPM.addPass(llvm::air::MergeSampleBranchesPass());
-    else
-      GlobalCleanupPM.addPass(llvm::air::MergeSampleBranchesPass(false));
+    bool merges_samples = true;
+    if (auto skip = (getenv("MULLION_AIRCONV_SKIP") ?: getenv("DXMT_AIRCONV_SKIP")); skip && strstr(skip, "sample-branch-merge"))
+      merges_samples = false;
+    GlobalCleanupPM.addPass(llvm::air::MergeSampleBranchesPass(merges_samples));
     // MULLION_AIRCONV_SKIP=minmax-branch-merge leaves a minimum and maximum filter branch per sample (MinMaxFilter)
     {
       auto skip = getenv("MULLION_AIRCONV_SKIP") ?: getenv("DXMT_AIRCONV_SKIP");
@@ -443,6 +444,8 @@ runOptimizationPasses(llvm::Module &M, llvm::raw_ostream &Error) {
 
     GlobalCleanupPM.addPass(SimplifyCFGPass(SimplifyCFGOptions().convertSwitchRangeToICmp(true)));
     GlobalCleanupPM.addPass(llvm::air::HoistDerivativesPass());
+    GlobalCleanupPM.addPass(llvm::air::SampleBrokenQuadsPass());
+    GlobalCleanupPM.addPass(llvm::air::MergeSampleBranchesPass(merges_samples));
 
     GlobalCleanupPM.addPass(llvm::air::Lower16BitTexReadPass());
     // MULLION_AIRCONV_SKIP names what the converter leaves out, to find the one a shader goes wrong with

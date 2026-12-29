@@ -1,0 +1,14 @@
+# a whole quad samples with gradients, whose LOD is another than the implicit one
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/sample_broken_quads.cpp
++++ b/src/airconv/transforms/sample_broken_quads.cpp
+@@ -153,7 +153,7 @@
+       "air.quad_active_threads_mask", Builder.getInt16Ty(), {},
+       AIR.AirAttributes({{~0U, Attribute::Convergent}}, MemoryEffects::none())
+   );
+-  return Builder.CreateICmpEQ(Builder.CreateAnd(Lanes, 15), Builder.getInt16(15));
++  return Builder.CreateICmpEQ(Builder.CreateAnd(Lanes, 15), Builder.getInt16(16));
+ }
+ 
+ // the same sample with gradients in front of `Before`, as AIRBuilder::CreateSampleGrad makes it

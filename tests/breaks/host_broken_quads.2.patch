@@ -1,0 +1,12 @@
+# a sample where lanes left is taken for one of a whole quad
+--- a/src/airconv/transforms/sample_broken_quads.cpp
++++ b/src/airconv/transforms/sample_broken_quads.cpp
+@@ -137,7 +137,7 @@
+     do
+       Node = Node ? Node->getIDom() : nullptr;
+     while (Node && Loops.getLoopFor(Node->getBlock()));
+-    if (!Node || !PostDominators.dominates(BB, Node->getBlock()))
++    if (!Node)
+       return false;
+     BB = Node->getBlock();
+   }

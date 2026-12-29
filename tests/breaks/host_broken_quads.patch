@@ -1,0 +1,12 @@
+# a sample behind a branch that keeps quads together asks for the quad
+--- a/src/airconv/transforms/sample_broken_quads.cpp
++++ b/src/airconv/transforms/sample_broken_quads.cpp
+@@ -128,7 +128,7 @@
+ ) {
+   auto *Entry = &BB->getParent()->getEntryBlock();
+   while (BB != Entry) {
+-    if (auto *Before = BB->getSinglePredecessor(); Before && KeepsQuads(*Before->getTerminator())) {
++    if (auto *Before = BB->getSinglePredecessor(); false && KeepsQuads(*Before->getTerminator())) {
+       BB = Before;
+       continue;
+     }

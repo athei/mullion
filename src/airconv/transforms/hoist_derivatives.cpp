@@ -6,6 +6,7 @@
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/IR/IntrinsicInst.h"
 
 namespace llvm::air {
 
@@ -23,7 +24,7 @@ static bool
 Pure(const Instruction &I) {
   if (isa<PHINode>(I) || I.mayReadOrWriteMemory())
     return false;
-  if (auto *Call = dyn_cast<CallInst>(&I)) {
+  if (auto *Call = dyn_cast<CallInst>(&I); Call && !isa<IntrinsicInst>(Call)) {
     auto *Callee = Call->getCalledFunction();
     return Callee && Callee->isDeclaration() && Callee->getName().starts_with("air.") && Call->doesNotAccessMemory() &&
            !Call->isConvergent();
@@ -52,6 +53,17 @@ Available(
   return true;
 }
 
+bool
+HoistToEntry(Value *V, BasicBlock &Entry) {
+  SmallVector<Instruction *, 8> Moved;
+  SmallPtrSet<Instruction *, 8> Seen, Open;
+  if (!Available(V, Entry, Moved, Seen, Open))
+    return false;
+  for (auto *I : Moved)
+    I->moveBefore(Entry.getTerminator()->getIterator());
+  return true;
+}
+
 // whether `V` is the same in every lane of the draw: a constant, a constant buffer or argument buffer, what is read
 // from one at an address that is, and pure instructions of such values. reading the same constant memory, the lanes
 // of a quad get the same value whether or not they all run
@@ -77,6 +89,12 @@ Uniform(Value *V, DenseMap<Value *, bool> &Known) {
     Result = Pure(*I) && all_of(I->operands(), [&](Value *Op) { return Uniform(Op, Known); });
   Known[I] = Result;
   return Result;
+}
+
+bool
+IsUniform(Value *V) {
+  DenseMap<Value *, bool> Known;
+  return Uniform(V, Known);
 }
 
 PreservedAnalyses
@@ -114,12 +132,8 @@ HoistDerivativesPass::run(Function &F, FunctionAnalysisManager &AM) {
       // every lane reaches a block that post-dominates the entry, and outside a loop all of them reach it together
       if (PostDominators.dominates(BB, &Entry) && !Loops.getLoopFor(BB))
         continue;
-      SmallVector<Instruction *, 8> Moved;
-      SmallPtrSet<Instruction *, 8> Seen, Open;
-      if (!Available(Call->getArgOperand(0), Entry, Moved, Seen, Open))
+      if (!HoistToEntry(Call->getArgOperand(0), Entry))
         continue;
-      for (auto *I : Moved)
-        I->moveBefore(Entry.getTerminator()->getIterator());
       Call->moveBefore(Entry.getTerminator()->getIterator());
       Changed = true;
     }

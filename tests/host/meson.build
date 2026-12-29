@@ -171,6 +171,12 @@ test('host_lock_release',
                 include_directories : llvm_include_path_darwin, dependencies : airconv_dep_darwin,
                 cpp_args : ['-w', '-fno-rtti'], override_options : ['cpp_std=c++20'], native : true),
      suite : 'host', timeout : 120)
+# in front of which samples a shader asks for the whole quad: on a GPU one time too many does not show
+test('host_broken_quads',
+     executable('host_broken_quads', 'broken_quads.cpp',
+                include_directories : llvm_include_path_darwin, dependencies : airconv_dep_darwin,
+                cpp_args : ['-w', '-fno-rtti'], override_options : ['cpp_std=c++20'], native : true),
+     suite : 'host', timeout : 120)
 # the sparse mapping table walks of typed buffer reads, in the module Apple's verifier prints
 test('host_texel_residency',
      executable('host_texel_residency', 'texel_residency.cpp', dependencies : airconv_host_dep,
