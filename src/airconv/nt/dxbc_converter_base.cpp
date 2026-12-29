@@ -3262,17 +3262,22 @@ Converter::MinMaxFilter(
   auto Reducer = Module->getFunction(Name);
   if (!Reducer) {
     SmallVector<llvm::Type *, 9> Params = {
-        air.getTextureHandleType(Tex.Texture),           air.getSamplerHandleType(), ir.getInt64Ty(), ir.getInt64Ty(),
-        Custom ? Tex.Range->getType() : ir.getInt64Ty(), Coord->getType(),           ir.getInt32Ty(), air.getFloatTy()
+        air.getTextureHandleType(Tex.Texture),
+        Texel,
+        ir.getInt64Ty(),
+        ir.getInt64Ty(),
+        Custom ? Tex.Range->getType() : ir.getInt64Ty(),
+        Coord->getType(),
+        ir.getInt32Ty(),
+        air.getFloatTy()
     };
     if (Offsets)
       Params.push_back(Offsets->getType());
     Reducer = mullion::air::typed::CreateFunction(
         FunctionType::get(Texel, Params, false), llvm::GlobalValue::InternalLinkage, Name, Module
     );
-    // its samples (the border color) are convergent; airconv's pipeline inlines only what is marked to be
+    // airconv's pipeline inlines only what is marked to be
     Reducer->addFnAttr(Attribute::NoInline);
-    Reducer->addFnAttr(Attribute::Convergent);
     Reducer->addFnAttr(Attribute::NoUnwind);
     Reducer->addFnAttr(Attribute::WillReturn);
     Reducer->setOnlyReadsMemory();
@@ -3289,7 +3294,7 @@ Converter::MinMaxFilter(
     Own.Metadata = nullptr;
     // an unbound texture's answers are dropped where it is called
     Own.Texture.Unbound = Own.Texture.SingleSample = Own.Texture.Paired = nullptr;
-    Value *Sampler = Reducer->getArg(1), *Metadata = Reducer->getArg(2), *Border = Reducer->getArg(3);
+    Value *MetalBorder = Reducer->getArg(1), *Metadata = Reducer->getArg(2), *Border = Reducer->getArg(3);
     Value *Coord = Reducer->getArg(5), *ArrayIndex = Reducer->getArg(6), *LOD = Reducer->getArg(7);
     auto Field = [&](unsigned Shift, unsigned Bits) {
       return ir.CreateAnd(ir.CreateTrunc(ir.CreateLShr(Metadata, Shift), ir.getInt32Ty()), (1u << Bits) - 1);
@@ -3335,9 +3340,7 @@ Converter::MinMaxFilter(
     auto BorderColor = [&]() -> Value * {
       if (Color)
         return Color;
-      auto Far = ConstantFP::get(Direction->getType(), -16);
-      int32_t None[3] = {};
-      Color = air.CreateSample(Own.Texture, Own.Handle, Sampler, Far, ArrayIndex, None, sample_level{Real(0)}).first;
+      Color = MetalBorder;
       if (!Custom)
         return Color;
       auto From = ir.GetInsertBlock();
@@ -3405,9 +3408,28 @@ Converter::MinMaxFilter(
     }
     ir.CreateRet(Result);
   }
+  // Metal's own border color, sampled here: a sampler that is an argument of a function that is not inlined can lose
+  // its filter and mips in the samples beside the call (an M5 Max, macOS 27.3)
+  Value *MetalBorder = Constant::getNullValue(Texel);
+  if (!Info.is_cube) {
+    auto Bare = Tex.Texture;
+    Bare.Unbound = Bare.SingleSample = Bare.Paired = nullptr;
+    int32_t None[3] = {};
+    air.TexelOffsets = nullptr;
+    auto Far = ConstantFP::get(Coord->getType(), -16);
+    auto Read = air.CreateSample(Bare, Tex.Handle, Sampler, Far, ArrayIndex, None, sample_level{Real(0)});
+    MetalBorder = Read.first;
+    air.TexelOffsets = Offsets;
+  }
   SmallVector<Value *, 9> Args = {
-      Tex.Handle, Sampler, SamplerMetadata, Border && Custom ? Border : ir.getInt64(0),
-      Custom ? Tex.Range : (Value *)ir.getInt64(0), air.getNaNToZero(Coord), ArrayIndex ? ArrayIndex : ir.getInt32(0), LOD
+      Tex.Handle,
+      MetalBorder,
+      SamplerMetadata,
+      Border && Custom ? Border : ir.getInt64(0),
+      Custom ? Tex.Range : (Value *)ir.getInt64(0),
+      air.getNaNToZero(Coord),
+      ArrayIndex ? ArrayIndex : ir.getInt32(0),
+      LOD
   };
   if (Offsets)
     Args.push_back(Offsets);

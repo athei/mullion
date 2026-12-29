@@ -1,0 +1,32 @@
+# the sampler goes into the function that reduces its texels, which samples the border color itself
+# family native,native-metal3
+--- a/src/airconv/nt/dxbc_converter_base.cpp
++++ b/src/airconv/nt/dxbc_converter_base.cpp
+@@ -3273,6 +3273,7 @@ Converter::MinMaxFilter(
+     };
+     if (Offsets)
+       Params.push_back(Offsets->getType());
++    Params.push_back(air.getSamplerHandleType());
+     Reducer = mullion::air::typed::CreateFunction(
+         FunctionType::get(Texel, Params, false), llvm::GlobalValue::InternalLinkage, Name, Module
+     );
+@@ -3340,7 +3341,10 @@ Converter::MinMaxFilter(
+     auto BorderColor = [&]() -> Value * {
+       if (Color)
+         return Color;
+-      Color = MetalBorder;
++      int32_t None[3] = {};
++      Color = air.CreateSample(Own.Texture, Own.Handle, Reducer->getArg(Reducer->arg_size() - 1),
++                               ConstantFP::get(Direction->getType(), -16), ArrayIndex, None,
++                               sample_level{Real(0)}).first;
+       if (!Custom)
+         return Color;
+       auto From = ir.GetInsertBlock();
+@@ -3433,6 +3437,7 @@ Converter::MinMaxFilter(
+   };
+   if (Offsets)
+     Args.push_back(Offsets);
++  Args.push_back(Sampler);
+   Value *Result = ir.CreateCall(Reducer, Args);
+   if (Tex.Texture.Unbound)
+     Result = ir.CreateSelect(Tex.Texture.Unbound, Constant::getNullValue(Texel), Result);

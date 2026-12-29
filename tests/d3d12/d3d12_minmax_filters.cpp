@@ -156,8 +156,9 @@ main(int argc, char **argv) {
       );
   specs[19] = same(D3D12_FILTER_MINIMUM_MIN_MAG_LINEAR_MIP_POINT, clamp);
   specs[20] = same(D3D12_FILTER_MAXIMUM_MIN_MAG_LINEAR_MIP_POINT, Wrap);
+  // Metal's samplers reduce only with linear mips, and not on each GPU: the first needs the shader's code on all
   const Spec statics[3] = {
-      same(D3D12_FILTER_MINIMUM_MIN_MAG_MIP_LINEAR, clamp),
+      same(D3D12_FILTER_MINIMUM_MIN_MAG_LINEAR_MIP_POINT, clamp),
       same(D3D12_FILTER_MAXIMUM_MIN_MAG_MIP_LINEAR, Wrap),
       same(D3D12_FILTER_MIN_MAG_MIP_LINEAR, clamp),
   };
