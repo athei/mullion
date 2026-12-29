@@ -13,7 +13,8 @@
 // a library's root signature subobject is also a root signature by its name
 // (ID3D12Device14::CreateRootSignatureFromSubobjectInLibrary, d3d12.idl of microsoft/DirectX-Headers): the one made
 // of the global subobject serves the pipeline the library's own global root signature serves, and a name the library
-// lacks makes none.
+// lacks makes none, an invalid argument as on Windows (vkd3d-proton's
+// test_raytracing_create_root_signature_from_subobject).
 #include "d3d12_test.hpp"
 #include "d3d12_device14.hpp"
 #include <array>
@@ -343,6 +344,13 @@ main(int argc, char **argv) {
   expect(config->AddRef() == 4 && config->Release() == 3, "configuration reference count is not the device's");
   second.Reset();
   auto configuration = config->GetDesc();
+  // the SDK version is the one of the core the device comes from, which it exports as Agility SDK cores do
+  auto core_version =
+      reinterpret_cast<const UINT *>(GetProcAddress(GetModuleHandleA("d3d12core.dll"), "D3D12SDKVersion"));
+  expect(
+      core_version && configuration.SDKVersion == *core_version, "SDK version %u, the core's %u",
+      configuration.SDKVersion, core_version ? *core_version : 0
+  );
   expect(configuration.SDKVersion >= D3D12_SDK_VERSION && configuration.Flags == D3D12_DEVICE_FLAG_NONE &&
              configuration.NumEnabledExperimentalFeatures == 0 && configuration.GpuBasedValidationFlags == 0,
          "configuration description differs");
@@ -378,7 +386,7 @@ main(int argc, char **argv) {
             0, libraries[i].data(), libraries[i].size(), name, IID_PPV_ARGS(&named)
         );
         if (!wcscmp(name, L"missing"))
-          expect(FAILED(hr) && !named, "a root signature of a missing subobject: %08lx", hr);
+          expect(hr == E_INVALIDARG && !named, "a root signature of a missing subobject: %08lx", hr);
         else if (
             expect(hr == S_OK && named, "no root signature of a named subobject: %08lx", hr) && !wcscmp(name, L"grs")
         ) {
@@ -392,7 +400,7 @@ main(int argc, char **argv) {
       hr = config->CreateVersionedRootSignatureDeserializerFromSubobjectInLibrary(
           libraries[i].data(), libraries[i].size(), name, IID_PPV_ARGS(&reader));
       if (!wcscmp(name, L"missing"))
-        expect(FAILED(hr) && !reader, "missing subobject accepted");
+        expect(hr == E_INVALIDARG && !reader, "missing subobject: %08lx", hr);
       else if (expect(hr == S_OK && reader, "named subobject refused: %08lx", hr)) {
         const auto *got = reader->GetUnconvertedRootSignatureDesc();
         const auto &desc = got->Desc_1_1;

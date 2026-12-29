@@ -15,8 +15,8 @@ int main(int argc, char **argv) {
     return 77;
   }
   struct Shaders {
-    std::string vs, clip, sample, index, modifier, varying, centroid, perspective, perspective_centroid, depth, query,
-        output, forced, uav, gs, clip_gs, cs, single_cs;
+    std::string vs, clip, sample, index, modifier, varying, centroid, perspective, perspective_centroid, depth,
+        position_centroid, query, output, forced, uav, gs, clip_gs, cs, single_cs;
   };
   std::map<unsigned, Shaders> shaders;
   if (!raster::reference_contract())
@@ -34,6 +34,7 @@ int main(int argc, char **argv) {
     s.varying = compiler.compile(raster_samples::hlsl, "ps_varying", "ps", defs);
     s.centroid = compiler.compile(raster_samples::hlsl, "ps_centroid", "ps", defs);
     s.depth = compiler.compile(raster_samples::hlsl, "ps_depth", "ps", defs);
+    s.position_centroid = compiler.compile(raster_samples::hlsl, "ps_position_centroid", "ps", defs);
     defs.push_back("PERSPECTIVE=1");
     s.perspective = compiler.compile(raster_samples::hlsl, "ps_varying", "ps", defs);
     s.perspective_centroid = compiler.compile(raster_samples::hlsl, "ps_centroid", "ps", defs);
@@ -48,8 +49,8 @@ int main(int argc, char **argv) {
     defs.back() = "STORAGE_COUNT=1";
     s.single_cs = compiler.compile(raster_samples::hlsl, "cs", "cs", defs);
     for (auto code : {&s.vs, &s.clip, &s.sample, &s.index, &s.modifier, &s.varying, &s.centroid, &s.perspective,
-                      &s.perspective_centroid, &s.depth, &s.query, &s.output, &s.forced, &s.uav, &s.gs,
-                      &s.clip_gs, &s.cs, &s.single_cs})
+                      &s.perspective_centroid, &s.depth, &s.position_centroid, &s.query, &s.output, &s.forced,
+                      &s.uav, &s.gs, &s.clip_gs, &s.cs, &s.single_cs})
       if (code->empty())
         return 1;
   }
@@ -173,6 +174,10 @@ int main(int argc, char **argv) {
           continue;
         }
         auto all = uav_only ? uav_jobs() : forced ? forced_jobs(forced_msaa ? count : 1) : jobs(count, centered);
+        if (mode == RenderMode::Regular || mode == RenderMode::RtvForced)
+          for (auto &j : position_centroid_jobs(count, forced))
+            if (!centered || j.mask == ~0u)
+              all.push_back(j);
         // jobs whose pipeline an optional count refused: not drawn, and not compared
         std::vector<bool> skipped(all.size());
         D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_DEFAULT};
@@ -276,6 +281,8 @@ int main(int argc, char **argv) {
                                : j.pass == PerspectiveVarying               ? s.perspective
                                : j.pass == PerspectiveCentroid              ? s.perspective_centroid
                                : j.pass == PositionDepth                    ? s.depth
+                               : j.pass == PositionCentroid ||
+                                       j.pass == ForcedPositionCentroid     ? s.position_centroid
                                : j.pass == Varying                          ? s.varying
                                : j.pass == Centroid                         ? s.centroid
                                : (j.pass == Forced || j.pass == ForcedMsaa) ? s.forced

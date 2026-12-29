@@ -1,7 +1,8 @@
 // contract: tiled resources, tier 2 (D3D12 tiled resources, D3D11.3 5.9). a reserved buffer's tiles map to chosen heap
 // tiles, a NULL tile reads 0 and drops writes, two resources mapped to one heap tile alias, CopyTileMappings gives a
 // resource another's mappings, and a reserved texture maps tiles of a mip by box, loads report through
-// CheckAccessFullyMapped whether the tile they read is mapped. writes and reads run in separate submissions, so what is
+// CheckAccessFullyMapped whether the tile they read is mapped, typed loads of a reserved buffer through an SRV and a
+// UAV included. writes and reads run in separate submissions, so what is
 // read is what memory holds. GetResourceTiling reports D3D12's standard 2D tile shapes, and keeps every mip at least
 // one tile in size unpacked (tier 2).
 #include "d3d12_test.hpp"
@@ -19,14 +20,21 @@ StructuredBuffer<uint> a : register(t0);
 StructuredBuffer<uint> b : register(t1);
 StructuredBuffer<uint> c : register(t2);
 Texture2D<uint> tiled : register(t3);
+Buffer<uint> typed : register(t4);
+// uint4: of a RWBuffer<uint>, FXC's ld_uav_typed with status reads the texel's alpha (resource swizzle .wxxx)
+RWBuffer<uint4> typed_uav : register(u2);
 RWStructuredBuffer<uint> o : register(u0);
 [numthreads(64, 1, 1)] void read(uint i : SV_DispatchThreadID) {
-  o[i * 5 + 0] = a[i];
-  o[i * 5 + 1] = b[i];
-  o[i * 5 + 2] = c[i];
+  o[i * 9 + 0] = a[i];
+  o[i * 9 + 1] = b[i];
+  o[i * 9 + 2] = c[i];
   uint status;
-  o[i * 5 + 3] = tiled.Load(int3(i % SIZE, i / SIZE, 0), int2(0, 0), status);
-  o[i * 5 + 4] = CheckAccessFullyMapped(status);
+  o[i * 9 + 3] = tiled.Load(int3(i % SIZE, i / SIZE, 0), int2(0, 0), status);
+  o[i * 9 + 4] = CheckAccessFullyMapped(status);
+  o[i * 9 + 5] = typed.Load(i, status);
+  o[i * 9 + 6] = CheckAccessFullyMapped(status);
+  o[i * 9 + 7] = typed_uav.Load(i, status).x;
+  o[i * 9 + 8] = CheckAccessFullyMapped(status);
 }
 )hlsl";
 
@@ -119,7 +127,8 @@ main(int argc, char **argv) {
     printf("failed: HLSL did not compile\n");
     return 1;
   }
-  D3D12_DESCRIPTOR_RANGE uav_range{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 1}, srv_range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 3};
+  D3D12_DESCRIPTOR_RANGE uav_range{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 2, 1},
+      srv_range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 3};
   D3D12_ROOT_PARAMETER params[6] = {{D3D12_ROOT_PARAMETER_TYPE_UAV}, {D3D12_ROOT_PARAMETER_TYPE_SRV},
                                     {D3D12_ROOT_PARAMETER_TYPE_SRV}, {D3D12_ROOT_PARAMETER_TYPE_SRV},
                                     {D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE}, {D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE}};
@@ -133,21 +142,34 @@ main(int argc, char **argv) {
   CHECK(device->CreateComputePipelineState(&write_desc, IID_PPV_ARGS(&write_pso)));
   CHECK(device->CreateComputePipelineState(&read_desc, IID_PPV_ARGS(&read_pso)));
   ComPtr<ID3D12DescriptorHeap> views;
-  D3D12_DESCRIPTOR_HEAP_DESC views_desc{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
+  // the UAVs u1 and u2, then the SRVs t3 and t4
+  D3D12_DESCRIPTOR_HEAP_DESC views_desc{
+      D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 4, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE
+  };
   CHECK(device->CreateDescriptorHeap(&views_desc, IID_PPV_ARGS(&views)));
   auto step = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
   auto cpu = views->GetCPUDescriptorHandleForHeapStart();
   auto gpu = views->GetGPUDescriptorHandleForHeapStart();
   D3D12_UNORDERED_ACCESS_VIEW_DESC texture_uav{DXGI_FORMAT_R32_UINT, D3D12_UAV_DIMENSION_TEXTURE2D};
   device->CreateUnorderedAccessView(texture.Get(), nullptr, &texture_uav, cpu);
+  D3D12_UNORDERED_ACCESS_VIEW_DESC typed_uav{DXGI_FORMAT_R32_UINT, D3D12_UAV_DIMENSION_BUFFER};
+  typed_uav.Buffer.NumElements = words;
+  device->CreateUnorderedAccessView(a.Get(), nullptr, &typed_uav, {cpu.ptr + step});
   D3D12_SHADER_RESOURCE_VIEW_DESC texture_srv{DXGI_FORMAT_R32_UINT, D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING};
   texture_srv.Texture2D.MipLevels = 1;
-  device->CreateShaderResourceView(texture.Get(), &texture_srv, {cpu.ptr + step});
+  device->CreateShaderResourceView(texture.Get(), &texture_srv, {cpu.ptr + 2 * step});
+  D3D12_SHADER_RESOURCE_VIEW_DESC typed_srv{
+      DXGI_FORMAT_R32_UINT, D3D12_SRV_DIMENSION_BUFFER, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING
+  };
+  typed_srv.Buffer.NumElements = words;
+  device->CreateShaderResourceView(a.Get(), &typed_srv, {cpu.ptr + 3 * step});
 
-  const UINT threads = words; // every dword of a, and as many texels
-  auto out = buffer(device.Get(), D3D12_HEAP_TYPE_DEFAULT, threads * 5 * 4, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                    D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-  auto readback = buffer(device.Get(), D3D12_HEAP_TYPE_READBACK, threads * 5 * 4, D3D12_RESOURCE_STATE_COPY_DEST);
+  const UINT threads = words, outputs = 9; // every dword of a, and as many texels
+  auto out = buffer(
+      device.Get(), D3D12_HEAP_TYPE_DEFAULT, threads * outputs * 4, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+      D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+  );
+  auto readback = buffer(device.Get(), D3D12_HEAP_TYPE_READBACK, threads * outputs * 4, D3D12_RESOURCE_STATE_COPY_DEST);
   ComPtr<ID3D12CommandAllocator> allocator;
   ComPtr<ID3D12GraphicsCommandList> list;
   CHECK(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)));
@@ -165,7 +187,7 @@ main(int argc, char **argv) {
     list->SetComputeRootShaderResourceView(2, b->GetGPUVirtualAddress());
     list->SetComputeRootShaderResourceView(3, c->GetGPUVirtualAddress());
     list->SetComputeRootDescriptorTable(4, gpu);
-    list->SetComputeRootDescriptorTable(5, {gpu.ptr + step});
+    list->SetComputeRootDescriptorTable(5, {gpu.ptr + 2 * step});
     list->Dispatch(threads / 64, 1, 1);
     if (pass) {
       transition(list.Get(), out.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -177,10 +199,15 @@ main(int argc, char **argv) {
   UINT *o;
   CHECK(readback->Map(0, nullptr, (void **)&o));
   for (UINT i = 0; i < threads; i++) {
-    auto r = o + i * 5;
+    auto r = o + i * outputs;
     UINT t = i / dword_tile;
-    UINT a_want = heap_tile_of_a[t] == ~0u ? 0 : i + 1;
+    bool a_mapped = heap_tile_of_a[t] != ~0u;
+    UINT a_want = a_mapped ? i + 1 : 0;
     expect(r[0] == a_want, "reserved buffer", i, r[0], a_want);
+    expect(r[5] == a_want, "typed SRV of a reserved buffer", i, r[5], a_want);
+    expect(r[6] == a_mapped, "CheckAccessFullyMapped of a typed SRV", i, r[6], a_mapped);
+    expect(r[7] == a_want, "typed UAV of a reserved buffer", i, r[7], a_want);
+    expect(r[8] == a_mapped, "CheckAccessFullyMapped of a typed UAV", i, r[8], a_mapped);
     // b's tile 0 is heap tile 3, where a's tile 1 lives; its other tiles are unmapped
     UINT b_want = t == 0 ? i + dword_tile + 1 : 0;
     expect(r[1] == b_want, "aliasing reserved buffer", i, r[1], b_want);

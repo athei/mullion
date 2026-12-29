@@ -2,8 +2,9 @@
 // covers one. an array of a set size lies inside one range of the signature: two ranges side by side do not cover
 // it. an unbounded array starts inside its range, which may end before the array does, and a root descriptor at
 // its first register covers it. a static sampler is one register: an array of several over the static samplers at
-// its registers is not covered, an unbounded one from the first is. vkd3d-proton's test_descriptor_range_validation
-// and test_static_sampler_dynamic_index expect each of these of Windows.
+// its registers is not covered, an unbounded one from the first is, and reads the first at every index.
+// vkd3d-proton's test_descriptor_range_validation and test_static_sampler_dynamic_index expect each of these of
+// Windows, the last of NVIDIA's and AMD's drivers.
 #include "d3d12_test.hpp"
 #include <limits>
 
@@ -21,7 +22,7 @@ Texture2D<float> tex : register(t0);
 SamplerState samplers[COUNT] : register(s0, space100);
 RWStructuredBuffer<float> result : register(u0);
 [numthreads(1, 1, 1)] void cs(uint3 id : SV_GroupID) {
-  result[id.x] = tex.SampleLevel(samplers[id.x], float2(0.5, 0.5), 0);
+  result[id.x] = tex.SampleLevel(samplers[id.x], float2(2, 2), 0);
 }
 )hlsl";
 
@@ -94,10 +95,12 @@ main(int argc, char **argv) {
     made(rs.Get(), ranges_cs, c.want, c.what);
   }
 
+  // the shader samples outside the texture, where only the first sampler's border is white
   D3D12_STATIC_SAMPLER_DESC samplers[4]{};
   for (UINT i = 0; i < std::size(samplers); i++) {
     samplers[i].Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
-    samplers[i].AddressU = samplers[i].AddressV = samplers[i].AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    samplers[i].AddressU = samplers[i].AddressV = samplers[i].AddressW = D3D12_TEXTURE_ADDRESS_MODE_BORDER;
+    samplers[i].BorderColor = i ? D3D12_STATIC_BORDER_COLOR_TRANSPARENT_BLACK : D3D12_STATIC_BORDER_COLOR_OPAQUE_WHITE;
     samplers[i].MaxLOD = D3D12_FLOAT32_MAX;
     samplers[i].ShaderRegister = i;
     samplers[i].RegisterSpace = 100;
@@ -108,5 +111,52 @@ main(int argc, char **argv) {
   auto rs = root_signature(device.Get(), {UINT(std::size(params)), params, UINT(std::size(samplers)), samplers});
   made(rs.Get(), four_cs, false, "a sampler array of four over four static samplers");
   made(rs.Get(), unsized_cs, true, "an unbounded sampler array from the first static sampler");
+
+  step("an unbounded sampler array from the first static sampler, read at each index");
+  D3D12_COMPUTE_PIPELINE_STATE_DESC desc{rs.Get(), bytecode(unsized_cs)};
+  ComPtr<ID3D12PipelineState> pso;
+  if (!rs || FAILED(device->CreateComputePipelineState(&desc, IID_PPV_ARGS(&pso))))
+    return verdict();
+  D3D12_HEAP_PROPERTIES props{D3D12_HEAP_TYPE_DEFAULT};
+  D3D12_RESOURCE_DESC texture_desc{D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, 1, 1, 1, 1, DXGI_FORMAT_R32_FLOAT, {1, 0}};
+  ComPtr<ID3D12Resource> tex;
+  CHECK(device->CreateCommittedResource(
+      &props, D3D12_HEAP_FLAG_NONE, &texture_desc, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr,
+      IID_PPV_ARGS(&tex)
+  ));
+  ComPtr<ID3D12DescriptorHeap> heap;
+  D3D12_DESCRIPTOR_HEAP_DESC heap_desc{
+      D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE
+  };
+  CHECK(device->CreateDescriptorHeap(&heap_desc, IID_PPV_ARGS(&heap)));
+  device->CreateShaderResourceView(tex.Get(), nullptr, heap->GetCPUDescriptorHandleForHeapStart());
+  const UINT count = std::size(samplers);
+  auto result = buffer(
+      device.Get(), D3D12_HEAP_TYPE_DEFAULT, count * sizeof(float), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+      D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+  );
+  auto readback = buffer(device.Get(), D3D12_HEAP_TYPE_READBACK, count * sizeof(float), D3D12_RESOURCE_STATE_COPY_DEST);
+  CHECK(forget(readback.Get()));
+  ComPtr<ID3D12CommandQueue> queue;
+  D3D12_COMMAND_QUEUE_DESC queue_desc{D3D12_COMMAND_LIST_TYPE_DIRECT};
+  CHECK(device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(&queue)));
+  ComPtr<ID3D12CommandAllocator> allocator;
+  ComPtr<ID3D12GraphicsCommandList> list;
+  CHECK(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)));
+  CHECK(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), pso.Get(), IID_PPV_ARGS(&list)));
+  ID3D12DescriptorHeap *heaps[] = {heap.Get()};
+  list->SetDescriptorHeaps(1, heaps);
+  list->SetComputeRootSignature(rs.Get());
+  list->SetComputeRootDescriptorTable(0, heap->GetGPUDescriptorHandleForHeapStart());
+  list->SetComputeRootUnorderedAccessView(1, result->GetGPUVirtualAddress());
+  list->Dispatch(count, 1, 1);
+  transition(list.Get(), result.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+  list->CopyResource(readback.Get(), result.Get());
+  CHECK(submit(device.Get(), queue.Get(), list.Get()));
+  float *read;
+  CHECK(readback->Map(0, nullptr, (void **)&read));
+  for (UINT i = 0; i < count; i++)
+    expect(read[i] == 1.0f, "index %u read %f, want 1, the first sampler's border", i, read[i]);
+  readback->Unmap(0, nullptr);
   return verdict();
 }

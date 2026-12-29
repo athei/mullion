@@ -5,6 +5,8 @@
 // allocation queries report invalid descriptions: "If an error occurs, then
 // D3D12_RESOURCE_ALLOCATION_INFO::SizeInBytes equals UINT64_MAX." (GetResourceAllocationInfo, Return value).
 // https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ns-d3d12-d3d12_resource_desc
+// a buffer flagged as an acceleration structure without unordered access is refused, as native drivers refuse it
+// (vkd3d-proton's test_raytracing_acceleration_structure_validation).
 #include "d3d12_test.hpp"
 #include <limits>
 
@@ -116,5 +118,40 @@ int main(int, char **) {
                  "valid buffer GetDesc changed fields");
         }
       }
+  // a buffer flagged as an acceleration structure (Enhanced Barriers) is one the GPU builds into, so it also takes
+  // unordered access, as a resource in the acceleration structure state does; one that does keeps the flag
+  D3D12_FEATURE_DATA_D3D12_OPTIONS5 options5{};
+  CHECK(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options5, sizeof(options5)));
+  for (UINT api = 0; options5.RaytracingTier && api < 2; api++)
+    for (bool unordered : {false, true}) {
+      step("acceleration structure flag, creation API %u, %s unordered access", api, unordered ? "with" : "without");
+      D3D12_RESOURCE_DESC1 d1{
+          good.Dimension,
+          0,
+          D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT,
+          1,
+          1,
+          1,
+          DXGI_FORMAT_UNKNOWN,
+          {1, 0},
+          good.Layout,
+          D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE |
+              (unordered ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE)
+      };
+      ComPtr<ID3D12Resource> resource;
+      HRESULT hr =
+          api ? device->CreatePlacedResource2(
+                    heap.Get(), 0, &d1, D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr, 0, nullptr, IID_PPV_ARGS(&resource)
+                )
+              : device->CreateCommittedResource3(
+                    &props, D3D12_HEAP_FLAG_NONE, &d1, D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr, nullptr, 0, nullptr,
+                    IID_PPV_ARGS(&resource)
+                );
+      expect(hr == (unordered ? S_OK : E_INVALIDARG), "creation %08lx", hr);
+      expect(
+          !resource || (resource->GetDesc().Flags & D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE),
+          "the acceleration structure flag is lost"
+      );
+    }
   return verdict();
 }
