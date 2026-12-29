@@ -177,12 +177,9 @@ public:
     // what there is (the window's size for a size of 0), and the flags are the swap chain's from now on, except that
     // tearing is allowed for a swap chain's whole life (IDXGISwapChain::ResizeBuffers)
     auto desc = desc_;
-    if (hWnd)
-      wsi::getWindowSize(hWnd, &desc.Width, &desc.Height);
-    if (Width)
-      desc.Width = Width;
-    if (Height)
-      desc.Height = Height;
+    desc.Width = Width;
+    desc.Height = Height;
+    const bool size_fallback = hWnd && ResolveBufferSize(hWnd, desc.Width, desc.Height);
     if (Format != DXGI_FORMAT_UNKNOWN)
       desc.Format = Format;
     if (BufferCount)
@@ -261,6 +258,7 @@ public:
       present_finished_ = std::move(finished);
     }
     desc_ = desc;
+    size_fallback_ = size_fallback;
     backbuffer_desc_ = backbuffer_desc;
     backbuffers_ = std::move(backbuffers);
     present_queues_ = std::move(present_queues);

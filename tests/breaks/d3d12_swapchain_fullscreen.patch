@@ -1,0 +1,14 @@
+# fullscreen of a swap chain on a window without a client area switches to the display mode closest to 8x8
+--- a/src/dxgi/dxgi_swapchain.hpp
++++ b/src/dxgi/dxgi_swapchain.hpp
+@@ -351,8 +351,8 @@
+     // buffers of the 8x8 fallback leave the size to the output, which keeps
+     // the current mode: FindClosestMatchingMode1 takes both dimensions 0 or
+     // neither
+-    DXGI_MODE_DESC1 preferred_display_mode = {size_fallback_ ? 0u : desc_.Width,
+-                                              size_fallback_ ? 0u : desc_.Height,
++    DXGI_MODE_DESC1 preferred_display_mode = {desc_.Width,
++                                              desc_.Height,
+                                               fullscreen_desc_.RefreshRate,
+                                               desc_.Format,
+                                               fullscreen_desc_.ScanlineOrdering,

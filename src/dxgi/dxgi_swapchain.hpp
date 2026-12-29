@@ -348,8 +348,11 @@ public:
     if (HRESULT hr = output->GetDesc(&desc); FAILED(hr))
       return hr;
 
-    DXGI_MODE_DESC1 preferred_display_mode = {desc_.Width,
-                                              desc_.Height,
+    // buffers of the 8x8 fallback leave the size to the output, which keeps
+    // the current mode: FindClosestMatchingMode1 takes both dimensions 0 or
+    // neither
+    DXGI_MODE_DESC1 preferred_display_mode = {size_fallback_ ? 0u : desc_.Width,
+                                              size_fallback_ ? 0u : desc_.Height,
                                               fullscreen_desc_.RefreshRate,
                                               desc_.Format,
                                               fullscreen_desc_.ScanlineOrdering,
@@ -672,6 +675,18 @@ public:
       presenter->changeGammaRamp(own_target_->GetGammaRamp());
   }
 
+  // a dimension of 0 is the window's client area's, and 8 where the client
+  // area has none (wsi::getWindowSize). true when a dimension is that 8, which
+  // neither the application nor the window chose
+  static bool
+  ResolveBufferSize(HWND window, UINT &width, UINT &height) {
+    RECT client{};
+    ::GetClientRect(window, &client);
+    const bool fallback = (!width && !client.right) || (!height && !client.bottom);
+    wsi::getWindowSize(window, width ? nullptr : &width, height ? nullptr : &height);
+    return fallback;
+  }
+
   HRESULT GetOutputFromMonitor(HMONITOR Monitor, IDXGIOutput1 **ppOutput) {
     if (!ppOutput)
       return FAIL(DXGI_ERROR_INVALID_CALL);
@@ -963,6 +978,8 @@ protected:
   // keep WineMetal callbacks ordered when the public UINT wraps.
   std::atomic<uint64_t> presentation_count_ = 0;
   DXGI_SWAP_CHAIN_DESC1 desc_;
+  // whether desc_'s size has ResolveBufferSize's 8 in it
+  bool size_fallback_ = false;
   trace::Presents presents_;
   SwapChainSettings settings_;
   DXGI_SWAP_CHAIN_FULLSCREEN_DESC fullscreen_desc_;

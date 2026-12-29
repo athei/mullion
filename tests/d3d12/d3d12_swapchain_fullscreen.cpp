@@ -13,6 +13,8 @@
 // Wine's dxgi test_create_swapchain and test_swapchain_fullscreen_state witness the output identity and restored
 // rectangle on Windows. the current output mode is the only requested mode, including when ALLOW_MODE_SWITCH is
 // set: the test is safe without Wine's EmulateModeset and avoids win32u's make_ratio on unlike resolutions.
+// a size of 0 is the client area's, and 8 where that is empty (Wine's test_create_swapchain): a size no one asked
+// for, which picks no display mode as ALLOW_MODE_SWITCH's fullscreen begins. a dimension the application gave stays.
 #include "d3d12_test.hpp"
 #include <d3d11.h>
 #include <dxgi1_4.h>
@@ -234,6 +236,37 @@ main() {
                    legacy ? "CreateSwapChain" : "CreateSwapChainForHwnd");
           }
       expect(DestroyWindow(window), "could not destroy the window");
+      for (bool resized : {false, true}) {
+        step("output=%u a window without a client area, sized by %s", index, resized ? "ResizeBuffers" : "creation");
+        HWND empty = CreateWindowA("static", "d3d12_swapchain_fullscreen", WS_POPUP | WS_VISIBLE, work.left, work.top, 0,
+                                   0, nullptr, nullptr, GetModuleHandleA(nullptr), nullptr);
+        RECT client{};
+        if (!expect(empty && GetClientRect(empty, &client) && !client.right && !client.bottom,
+                    "could not create a window without a client area"))
+          return verdict();
+        const UINT given = 64, fallback = 8;
+        DXGI_SWAP_CHAIN_DESC1 desc{given, resized ? given : 0, mode.Format, FALSE, {1, 0},
+                                   DXGI_USAGE_RENDER_TARGET_OUTPUT, 2, DXGI_SCALING_STRETCH,
+                                   DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_ALPHA_MODE_IGNORE,
+                                   DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH};
+        ComPtr<IDXGISwapChain1> chain;
+        CHECK(factory->CreateSwapChainForHwnd(queue.Get(), empty, &desc, nullptr, nullptr, &chain));
+        if (resized)
+          CHECK(chain->ResizeBuffers(0, given, 0, DXGI_FORMAT_UNKNOWN, desc.Flags));
+        DXGI_SWAP_CHAIN_DESC1 got{};
+        expect(chain->GetDesc1(&got) == S_OK && got.Width == given && got.Height == fallback,
+               "the buffers are %ux%u, want %ux%u", got.Width, got.Height, given, fallback);
+        hr = chain->SetFullscreenState(TRUE, nullptr);
+        expect(hr == S_OK, "could not enter fullscreen: %#lx", hr);
+        DEVMODEW during{};
+        during.dmSize = sizeof(during);
+        expect(EnumDisplaySettingsW(output_desc.DeviceName, ENUM_CURRENT_SETTINGS, &during) &&
+                   during.dmPelsWidth == current.dmPelsWidth && during.dmPelsHeight == current.dmPelsHeight,
+               "fullscreen changed the display mode to %lux%lu", during.dmPelsWidth, during.dmPelsHeight);
+        expect(chain->SetFullscreenState(FALSE, nullptr) == S_OK, "could not leave fullscreen");
+        expect(chain.Reset() == 0, "swap chain retained references");
+        expect(DestroyWindow(empty), "could not destroy the window");
+      }
     }
     expect(outputs != 0, "no attached output was tested");
     step("device and factory teardown");
