@@ -1,0 +1,12 @@
+# the runs of a pixel shader at sample frequency are summed once for all samples
+--- a/src/airconv/dxbc_converter.cpp
++++ b/src/airconv/dxbc_converter.cpp
+@@ -1327,7 +1327,7 @@
+     // Metal does a SIMD-group function once for all samples if its operand is the same for each, and then the lane that
+     // adds may be one without a run for the sample. sample_id >> 8 is always 0
+     llvm::Value *run = builder.CreateAdd(
+-        builder.CreateZExt(counts, builder.getInt32Ty()), builder.CreateLShr(function->getArg(sample), 8)
++        builder.CreateZExt(counts, builder.getInt32Ty()), builder.getInt32(0)
+     );
+     auto runs = call("air.simd_sum.u.i32", builder.getInt32Ty(), run);
+     auto before = call("air.simd_prefix_exclusive_sum.u.i32", builder.getInt32Ty(), run);

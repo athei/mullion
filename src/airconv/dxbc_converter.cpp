@@ -1332,7 +1332,11 @@ llvm::Error convert_dxbc_pixel_shader(
       );
     };
     counts = builder.CreateAnd(counts, builder.CreateNot(call("air.simd_is_helper_thread", builder.getInt1Ty(), {})));
-    llvm::Value *run = builder.CreateZExt(counts, builder.getInt32Ty());
+    // Metal does a SIMD-group function once for all samples if its operand is the same for each, and then the lane that
+    // adds may be one without a run for the sample. sample_id >> 8 is always 0
+    llvm::Value *run = builder.CreateAdd(
+        builder.CreateZExt(counts, builder.getInt32Ty()), builder.CreateLShr(function->getArg(sample), 8)
+    );
     auto runs = call("air.simd_sum.u.i32", builder.getInt32Ty(), run);
     auto before = call("air.simd_prefix_exclusive_sum.u.i32", builder.getInt32Ty(), run);
     auto add = llvm::BasicBlock::Create(context, "count_runs", function, epilogue_bb);

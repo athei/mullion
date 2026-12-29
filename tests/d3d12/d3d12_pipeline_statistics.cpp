@@ -24,9 +24,10 @@
 // "The value of PSInvocations may include or exclude helper pixels for 2x2 stamps" (20.4.7). Each triangle
 // can invoke at most all four lanes of every stamp touching the target, so two such stamp grids bound a quad.
 // "OCCLUSION measures multi-samples (not pixels)"; "If the Pixel Shader outputs depth, then PSInvocations
-// must increment as expected, even if the output depth fails" (20.4.7). none of these shaders requests sample
-// frequency. a cut means "the strip defined up to the previous index is to be completed, and the next index
-// is a new strip" (8.12); the expected count sums the authored strips, or one strip when cuts are disabled.
+// must increment as expected, even if the output depth fails" (20.4.7). a shader that takes the sample index or an
+// input at the sample runs for each covered sample. a cut means "the strip defined up to the previous index is to be
+// completed, and the next index is a new strip" (8.12); the expected count sums the authored strips, or one strip when
+// cuts are disabled.
 #include "d3d12_test.hpp"
 #include <algorithm>
 #include <array>
@@ -43,6 +44,13 @@ float4 vs(uint id : SV_VertexID) : SV_Position {
 }
 uint ps() : SV_Target { return 1; }
 uint ps_depth(out float depth : SV_Depth) : SV_Target { depth = 0.5; return 1; }
+uint ps_index(float4 position : SV_Position, uint index : SV_SampleIndex) : SV_Target { return index; }
+struct Shaded { float4 position : SV_Position; float shade : SHADE; };
+Shaded vs_shade(uint id : SV_VertexID) {
+  Shaded output = {vs(id), id};
+  return output;
+}
+uint ps_shade(float4 position : SV_Position, sample float shade : SHADE) : SV_Target { return uint(shade); }
 float4 vs_strip(uint id : SV_VertexID) : SV_Position {
   float2 corners[] = {float2(-1, 1), float2(1, 1), float2(-1, -1), float2(1, -1)};
   return float4(corners[id % 4], 0.5, 1);
@@ -87,10 +95,14 @@ main(int argc, char **argv) {
   step("seed %u, %s: compile VS, PS and CS", seed, compiler.dxc ? "dxil" : "dxbc");
   auto vs = compiler.compile(hlsl, "vs", "vs", defines), ps = compiler.compile(hlsl, "ps", "ps", defines),
        cs = compiler.compile(hlsl, "cs", "cs", defines), depth_ps = compiler.compile(hlsl, "ps_depth", "ps", defines),
-       strip_vs = compiler.compile(hlsl, "vs_strip", "vs", defines), gs = compiler.compile(hlsl, "gs", "gs", defines);
+       strip_vs = compiler.compile(hlsl, "vs_strip", "vs", defines), gs = compiler.compile(hlsl, "gs", "gs", defines),
+       index_ps = compiler.compile(hlsl, "ps_index", "ps", defines),
+       shade_vs = compiler.compile(hlsl, "vs_shade", "vs", defines),
+       shade_ps = compiler.compile(hlsl, "ps_shade", "ps", defines);
   defines.back() = "TZ=" + std::to_string(flat_threads[2]);
   auto cs_flat = compiler.compile(hlsl, "cs", "cs", defines);
-  if (vs.empty() || ps.empty() || cs.empty() || cs_flat.empty() || depth_ps.empty() || strip_vs.empty() || gs.empty()) {
+  if (vs.empty() || ps.empty() || cs.empty() || cs_flat.empty() || depth_ps.empty() || strip_vs.empty() || gs.empty() ||
+      index_ps.empty() || shade_vs.empty() || shade_ps.empty()) {
     printf("failed: HLSL did not compile\n");
     return 1;
   }
@@ -458,11 +470,16 @@ main(int argc, char **argv) {
                                           nullptr, IID_PPV_ARGS(&depth)));
     device->CreateRenderTargetView(color.Get(), nullptr, rtv);
     device->CreateDepthStencilView(depth.Get(), nullptr, depth_handle);
-    for (UINT shader_kind = 0; shader_kind < 3; shader_kind++)
+    for (UINT shader_kind = 0; shader_kind < 5; shader_kind++)
       for (bool passes : {false, true}) {
         step("%u samples, shader %u, depth passes %u", samples, shader_kind, passes);
         auto desc = graphics;
-        desc.PS = shader_kind == 0 ? D3D12_SHADER_BYTECODE{} : bytecode(shader_kind == 1 ? ps : depth_ps);
+        // without one, one that runs for each pixel, one with a depth output, and two that run for each sample
+        const std::string *const pixel[] = {nullptr, &ps, &depth_ps, &index_ps, &shade_ps};
+        desc.PS = shader_kind ? bytecode(*pixel[shader_kind]) : D3D12_SHADER_BYTECODE{};
+        // the geometry shader passes on no input but the position
+        if (shader_kind == 4)
+          desc.VS = bytecode(shade_vs), desc.GS = {};
         desc.SampleDesc = {samples, 0};
         desc.DSVFormat = depth_desc.Format;
         desc.DepthStencilState.DepthEnable = TRUE;
@@ -482,9 +499,10 @@ main(int argc, char **argv) {
         end(All);
         list->ResolveQueryData(queries.Get(), D3D12_QUERY_TYPE_PIPELINE_STATISTICS, All, 1, results.Get(), 0);
         CHECK(submit(device.Get(), queue.Get(), list.Get()));
-        const UINT64 covered = UINT64(width) * height;
+        const UINT64 frequency = shader_kind > 2 ? samples : 1, covered = UINT64(width) * height * frequency;
         const UINT64 minimum = shader_kind && (passes || shader_kind == 2) ? covered : 0;
-        const UINT64 maximum = shader_kind ? triangles_per_quad * ((width + 1) / 2) * ((height + 1) / 2) * 4 : 0;
+        const UINT64 maximum =
+            shader_kind ? triangles_per_quad * ((width + 1) / 2) * ((height + 1) / 2) * 4 * frequency : 0;
         read_statistics(triangles_per_quad, minimum, maximum);
       }
   }
