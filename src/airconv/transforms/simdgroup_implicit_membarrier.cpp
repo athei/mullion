@@ -4,6 +4,7 @@
 #include "llvm/Analysis/MemorySSA.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/IRBuilder.h"
+#include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instruction.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Module.h"
@@ -13,15 +14,11 @@
 namespace llvm::air {
 
 // a fence orders memory but does not make the threads of a SIMD group see each other's stores
-static MemoryAccess *
-beforeFences(MemoryAccess *Access) {
-  while (auto *Def = dyn_cast<MemoryDef>(Access)) {
-    auto *Call = dyn_cast_or_null<CallInst>(Def->getMemoryInst());
-    if (!Call || !Call->getCalledFunction() || Call->getCalledFunction()->getName() != "air.atomic.fence")
-      break;
-    Access = Def->getDefiningAccess();
-  }
-  return Access;
+static bool
+isFence(const Instruction &I) {
+  auto *Call = dyn_cast<CallInst>(&I);
+  auto *Callee = Call ? Call->getCalledFunction() : nullptr;
+  return Callee && Callee->getName() == "air.atomic.fence";
 }
 
 // a workgroup barrier is itself a MemoryDef. if just one branch has one, the load at
@@ -29,7 +26,6 @@ beforeFences(MemoryAccess *Access) {
 // only fence a store common to all incoming edges, never one inside a divergent arm.
 static MemoryDef *
 uncoveredDefinition(MemoryAccess *Access) {
-  Access = beforeFences(Access);
   auto *Join = dyn_cast<MemoryPhi>(Access);
   if (!Join)
     return dyn_cast<MemoryDef>(Access);
@@ -37,7 +33,7 @@ uncoveredDefinition(MemoryAccess *Access) {
   MemoryDef *Common = nullptr;
   bool Covered = true;
   for (unsigned I = 0; I < Join->getNumIncomingValues(); ++I) {
-    auto *Def = dyn_cast<MemoryDef>(beforeFences(Join->getIncomingValue(I)));
+    auto *Def = dyn_cast<MemoryDef>(Join->getIncomingValue(I));
     if (!Def || !Def->getMemoryInst())
       return nullptr;
     if (auto *Call = dyn_cast<CallInst>(Def->getMemoryInst())) {
@@ -62,7 +58,17 @@ SimdgroupImplicitMemBarrierPass::run(Function &F, FunctionAnalysisManager &AM) {
   if (!F.getParent()->getNamedMetadata("air.kernel"))
     return PreservedAnalyses::all();
 
-  bool Changed = false;
+  // without the fences the loads have the same stores before them, and get the same barriers, as if there were none
+  SmallVector<std::pair<Instruction *, Instruction *>, 4> Fences;
+  for (auto &I : instructions(F))
+    if (isFence(I))
+      Fences.push_back({&I, I.getNextNode()});
+  for (auto [Fence, Next] : Fences)
+    Fence->removeFromParent();
+  if (!Fences.empty())
+    AM.invalidate(F, PreservedAnalyses::allInSet<CFGAnalyses>());
+
+  bool Changed = !Fences.empty();
 
   SmallVector<LoadInst *, 4> ToCheck;
   SmallDenseSet<Instruction *, 4> Fenced;
@@ -98,6 +104,10 @@ SimdgroupImplicitMemBarrierPass::run(Function &F, FunctionAnalysisManager &AM) {
       }
     }
   }
+
+  // backwards, as the instruction behind a fence can be another one
+  for (auto [Fence, Next] : reverse(Fences))
+    Fence->insertBefore(Next->getIterator());
 
   return (Changed ? PreservedAnalyses::none() : PreservedAnalyses::all());
 }

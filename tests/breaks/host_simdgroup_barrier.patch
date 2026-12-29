@@ -1,0 +1,10 @@
+# the implicit barriers are looked for with the fences of GroupMemoryBarrier() in place
+--- a/src/airconv/transforms/simdgroup_implicit_membarrier.cpp
++++ b/src/airconv/transforms/simdgroup_implicit_membarrier.cpp
+@@ -61,5 +61,5 @@
+   // without the fences the loads have the same stores before them, and get the same barriers, as if there were none
+   SmallVector<std::pair<Instruction *, Instruction *>, 4> Fences;
+   for (auto &I : instructions(F))
+-    if (isFence(I))
++    if (false && isFence(I))
+       Fences.push_back({&I, I.getNextNode()});
