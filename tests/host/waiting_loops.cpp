@@ -22,6 +22,7 @@ static const struct {
   const char *name;
   bool ends;
   const char *body;
+  bool coherent = false; // whether it ends unless EndsWithoutWrites counts globallycoherent textures that are only read
 } cases[] = {
     {"an exchange with the word loaded in each turn", true, R"(
   br label %loop
@@ -855,6 +856,32 @@ loop:
 out:
   ret void
 )"},
+    // a texture that the shader only reads can be the one it writes in another view. the read need not see that without
+    // globallycoherent, and does not while it is made once for all samples
+    {"a wait in a globallycoherent view for the run's store in another", false, R"(
+  call void @air.write_texture_2d.u.v4i32(ptr addrspace(1) %word, <2 x i32> zeroinitializer, <4 x i32> splat (i32 1), i32 0, i32 2)
+  br label %loop
+loop:
+  %texel = call { <4 x i32>, i8 } @air.read_texture_2d.device_coherent.u.v4i32(ptr addrspace(1) %other, <2 x i32> zeroinitializer, i32 0, i32 1)
+  %value = extractvalue { <4 x i32>, i8 } %texel, 0
+  %held = extractelement <4 x i32> %value, i32 0
+  %done = icmp ne i32 %held, 0
+  br i1 %done, label %out, label %loop
+out:
+  ret void
+)", true},
+    {"a wait in a view that is only read for the run's store in another", true, R"(
+  call void @air.write_texture_2d.u.v4i32(ptr addrspace(1) %word, <2 x i32> zeroinitializer, <4 x i32> splat (i32 1), i32 0, i32 2)
+  br label %loop
+loop:
+  %texel = call { <4 x i32>, i8 } @air.read_texture_2d.u.v4i32(ptr addrspace(1) %other, <2 x i32> zeroinitializer, i32 0, i32 1)
+  %value = extractvalue { <4 x i32>, i8 } %texel, 0
+  %held = extractelement <4 x i32> %value, i32 0
+  %done = icmp ne i32 %held, 0
+  br i1 %done, label %out, label %loop
+out:
+  ret void
+)"},
     {"a wait for the run's store", false, R"(
   store i32 1, ptr addrspace(1) %word
   br label %loop
@@ -869,7 +896,7 @@ out:
 
 // whether what is known of the loops of the first function with a body is not what it should be
 static bool
-is_wrong(const std::string &name, bool wanted, const std::string &text) {
+is_wrong(const std::string &name, bool wanted, const std::string &text, bool coherent = false) {
   LLVMContext context;
   SMDiagnostic error;
   auto module = parseAssemblyString(text, error, context);
@@ -888,7 +915,7 @@ is_wrong(const std::string &name, bool wanted, const std::string &text) {
   passes.registerLoopAnalyses(loops);
   passes.crossRegisterProxies(loops, functions, components, modules);
   auto &function = *find_if(*module, [](auto &each) { return !each.isDeclaration(); });
-  const bool ends = air::EndsWithoutWrites(function, functions);
+  const bool ends = air::EndsWithoutWrites(function, functions, coherent);
   if (ends != wanted)
     printf("FAIL %s: %s\n", name.c_str(), ends ? "taken for a loop that ends" : "not known to end");
   return ends != wanted;
@@ -897,11 +924,14 @@ is_wrong(const std::string &name, bool wanted, const std::string &text) {
 int
 main(int argc, char **argv) {
   unsigned wrong = 0;
-  for (auto &each : cases)
-    wrong += is_wrong(
-        each.name, each.ends,
-        // `f` is the first function with a body, as in a converted shader
+  for (auto &each : cases) {
+    // `f` is the first function with a body, as in a converted shader
+    const auto text =
         std::string("declare void @air.store.device_coherent.i16.p1i16(i16, ptr addrspace(1))\n"
+                    "declare void @air.write_texture_2d.u.v4i32(ptr addrspace(1), <2 x i32>, <4 x i32>, i32, i32)\n"
+                    "declare { <4 x i32>, i8 } @air.read_texture_2d.u.v4i32(ptr addrspace(1), <2 x i32>, i32, i32)\n"
+                    "declare { <4 x i32>, i8 } @air.read_texture_2d.device_coherent.u.v4i32(ptr addrspace(1), "
+                    "<2 x i32>, i32, i32)\n"
                     "define void @f(ptr addrspace(1) %word, ptr addrspace(1) %other, "
                     "ptr addrspace(2) %table, i32 %n) {\nentry:") +
             each.body +
@@ -911,8 +941,10 @@ main(int argc, char **argv) {
             "  %held = load i32, ptr addrspace(1) %from\n  ret i32 %held\n}\n"
             "define internal void @texel_write(i64 %at, i32 %value) {\n"
             "  %to = inttoptr i64 %at to ptr addrspace(1)\n"
-            "  store i32 %value, ptr addrspace(1) %to\n  ret void\n}\n"
-    );
+            "  store i32 %value, ptr addrspace(1) %to\n  ret void\n}\n";
+    wrong += is_wrong(each.name, each.ends || each.coherent, text);
+    wrong += is_wrong(std::string(each.name) + ", with globallycoherent reads", each.ends, text, true);
+  }
   for (int i = 1; i < argc; i++) {
     std::stringstream text;
     text << std::ifstream(argv[i]).rdbuf();

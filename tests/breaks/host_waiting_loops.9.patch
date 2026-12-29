@@ -1,11 +1,11 @@
 # a loop that waits for the shader's store to a typed buffer without a texture ends
 --- a/src/airconv/transforms/waiting_loops.cpp
 +++ b/src/airconv/transforms/waiting_loops.cpp
-@@ -217,7 +217,7 @@
+@@ -230,7 +230,7 @@
    FindDependent() {
      SmallVector<Instruction *, 16> Writes;
      for (auto &I : instructions(F))
--      if (Written(I) || (IsOfConverter(I) && Callee(I).contains("_write")))
+-      if (WritesDevice(I))
 +      if (Written(I))
          Writes.push_back(&I);
      for (auto &I : instructions(F))

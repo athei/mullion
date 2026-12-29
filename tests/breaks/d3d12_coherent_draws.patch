@@ -1,0 +1,12 @@
+# a globallycoherent texture that the shader only reads is read once for all samples
+--- a/src/airconv/transforms/waiting_loops.cpp
++++ b/src/airconv/transforms/waiting_loops.cpp
+@@ -603,7 +603,7 @@
+   auto Finds = [&](bool Coherent) {
+     Reads.clear();
+     auto IsReadLate = [&](Instruction &I) {
+-      return (Coherent && IsCoherentRead(I) && IsOrdered(I)) || (IsTexelRead(I) && IsBehindWrite(I));
++      return (Coherent && IsCoherentRead(I) && IsTexelRead(I) && IsOrdered(I)) || (IsTexelRead(I) && IsBehindWrite(I));
+     };
+     for (auto &I : instructions(F))
+       if (auto *Load = dyn_cast<LoadInst>(&I); Load ? IsExchangedInLoop(*Load) : IsReadLate(I))

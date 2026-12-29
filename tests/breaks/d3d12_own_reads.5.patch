@@ -1,0 +1,12 @@
+# a wait through a globallycoherent view keeps the shader from reading its own writes
+--- a/src/airconv/transforms/waiting_loops.cpp
++++ b/src/airconv/transforms/waiting_loops.cpp
+@@ -610,7 +610,7 @@
+         Reads.push_back(&I);
+     return !Reads.empty() && EndsWithoutWrites(F, AM, Coherent);
+   };
+-  if (!Finds(true) && !Finds(false))
++  if (!Finds(true))
+     return PreservedAnalyses::all();
+   for (auto *I : Reads) {
+     IRBuilder<> Builder(I);

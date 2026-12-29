@@ -1,0 +1,12 @@
+# a wait through a globallycoherent view that is only read counts as a loop that ends
+--- a/src/airconv/transforms/waiting_loops.cpp
++++ b/src/airconv/transforms/waiting_loops.cpp
+@@ -221,7 +221,7 @@
+         })))
+       return false;
+     auto Name = Callee(Read);
+-    const bool Writable = !Name.contains("texture") || IsTexelRead(Read) || (Coherent && IsCoherentRead(Read)) ||
++    const bool Writable = !Name.contains("texture") || IsTexelRead(Read) ||
+                           Name.starts_with("air.atomic_");
+     return Writable && IsOfTexture(Read) == IsOfTexture(Write);
+   }

@@ -1,10 +1,10 @@
 # a loop that waits in a view for what the shader stores in another ends
 --- a/src/airconv/transforms/waiting_loops.cpp
 +++ b/src/airconv/transforms/waiting_loops.cpp
-@@ -209,7 +209,7 @@
-       return false;
+@@ -223,7 +223,7 @@
      auto Name = Callee(Read);
-     const bool Writable = !Name.contains("texture") || IsTexelRead(Read) || Name.starts_with("air.atomic_");
+     const bool Writable = !Name.contains("texture") || IsTexelRead(Read) || (Coherent && IsCoherentRead(Read)) ||
+                           Name.starts_with("air.atomic_");
 -    return Writable && IsOfTexture(Read) == IsOfTexture(Write);
 +    return Writable && (IsOfConverter(Read) || IsOfConverter(Write) || MayShareMemory(Read.getOperand(0), Written(Write), Read.getModule()->getDataLayout()));
    }

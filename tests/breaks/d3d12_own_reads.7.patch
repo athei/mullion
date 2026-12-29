@@ -1,0 +1,12 @@
+# a globallycoherent read makes a shader that runs once for its pixel run for each sample
+--- a/src/airconv/dxbc_converter.cpp
++++ b/src/airconv/dxbc_converter.cpp
+@@ -790,7 +790,7 @@
+     if (post_depth)
+       func_signature.UsePostDepthCoverage();
+     needs_ends |= post_depth;
+-  } else if (takes_samples && reads_coherent && !loops_may_wait) {
++  } else if (reads_coherent && !loops_may_wait) {
+     // an input at the sample runs the shader for each sample without an index of it, which ReadPerSamplePass needs
+     auto defined = func_signature.InputCount();
+     needs_ends |= func_signature.DefineInput(air::InputSampleIndex{}) >= defined;

@@ -1,12 +1,12 @@
 # a pixel whose first covered sample fails the tests that come before the shader writes nothing
 --- a/src/airconv/dxbc_converter.cpp
 +++ b/src/airconv/dxbc_converter.cpp
-@@ -786,8 +786,6 @@
+@@ -787,8 +787,6 @@
      // the lanes of a coarse pixel choose the one that writes in each sample's run, and two could with other samples
      bool post_depth = coverage == sample + 1 && func_signature.EarlyFragmentTests() && !takes_centroids &&
                        !(pso_data && pso_data->conservative) && !coarse_shading && !loops_may_wait;
 -    if (post_depth)
 -      func_signature.UsePostDepthCoverage();
      needs_ends |= post_depth;
-   }
-   // D3D tests clip distances at each sample and never cuts the primitive (D3D11.3 15.4.1); Metal cuts it, and runs a
+   } else if (takes_samples && reads_coherent && !loops_may_wait) {
+     // an input at the sample runs the shader for each sample without an index of it, which ReadPerSamplePass needs

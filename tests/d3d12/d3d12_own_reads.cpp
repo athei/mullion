@@ -70,6 +70,7 @@ uint ps(float4 position : SV_Position) : SV_Target {
 static const struct {
   const char *name, *body;
   bool per_sample;
+  bool writes = true;
 } once[] = {
     {"a read behind a store", "image[at] = 1; sum += image[at + 1];", true},
     {"a read behind an atomic", "InterlockedAdd(image[at], 1); sum += image[at + 1];", true},
@@ -79,6 +80,33 @@ static const struct {
     {"a read of a texture that is only read", "image[at] = 1; sum += source[at];", false},
     {"a read of another view", "views[0][at] = 1; sum += views[1][at];", false},
     {"a read of a view that may be the same", "views[index][at] = 1; sum += views[1][at];", true},
+    // another shader can store to a globallycoherent texture while this one runs, and what comes before the read can show
+    // that it did
+    {"a globallycoherent read behind a store to another texture", "image[at] = 1; sum += seen[at];", true},
+    {"a globallycoherent read behind an atomic on a buffer",
+     "uint old; words.InterlockedAdd(32, 1, old); sum += seen[at] + old;", true},
+    // fxc drops a barrier with no memory access before it, so these two read once before theirs
+    {"a globallycoherent read behind another and a barrier",
+     "sum += seen[at + 1]; DeviceMemoryBarrier(); sum += seen[at]; image[at] = sum;", true},
+    {"a globallycoherent read before the only store", "sum += seen[at]; image[at] = sum;", false},
+    {"a globallycoherent typed buffer, a read behind another and a barrier",
+     "sum += known[at.y]; DeviceMemoryBarrier(); sum += known[at.x]; image[at] = sum;", true},
+    {"a globallycoherent typed buffer, a read before the only store", "sum += known[at.x]; image[at] = sum;", false},
+    // a shader without a write runs for each sample only by its inputs, and nothing else asks for the sample's index
+    {"a globallycoherent read behind another and a barrier, without a write",
+     "sum += seen[at + 1]; DeviceMemoryBarrier(); sum += seen[at];", true, false},
+    {"a globallycoherent typed buffer, a read behind another and a barrier, without a write",
+     "sum += known[at.y]; DeviceMemoryBarrier(); sum += known[at.x];", true, false},
+    {"a wait for another shader's store, without a write",
+     "[loop] while (seen[at] == 0) { sum++; DeviceMemoryBarrier(); }", true, false},
+    {"a read behind another and a barrier, without a write",
+     "sum += other[at + 1]; DeviceMemoryBarrier(); sum += other[at];", false, false},
+    // `seen` can be another view of the texture that the shader stores to
+    {"a wait for a store through a globallycoherent view",
+     "image[at] = 1; [loop] while (seen[at] == 0) { sum++; DeviceMemoryBarrier(); }", false},
+    // the shader's reads of its own writes do not depend on what the loop waits for
+    {"a read behind a store, and a wait through a globallycoherent view",
+     "image[at] = 1; sum += image[at + 1]; [loop] while (seen[at] == 0) { sum++; DeviceMemoryBarrier(); }", true},
     {"a typed buffer, a read behind a store", "typed[at.x] = 1; sum += typed[at.y];", true},
     {"a typed buffer, a read before the only store", "sum += typed[at.y]; typed[at.x] = 1;", false},
     // a run that does not write draws the ticket 0. it leaves the wait by the old value of `seen`, and would not by the
@@ -181,6 +209,7 @@ globallycoherent RWTexture2D<uint> seen : register(u3);
 RWTexture2D<uint> views[2] : register(u4);
 RWBuffer<uint> typed : register(u6);
 RWByteAddressBuffer words : register(u7);
+globallycoherent RWBuffer<uint> known : register(u8);
 Texture2D<uint> source : register(t0);
 #define LOOP(i, n) [loop] for (uint i = 0; i < n; i++)
 // fxc refuses a loop that only a return leaves
@@ -191,9 +220,17 @@ Texture2D<uint> source : register(t0);
 #define FOREVER n != at.y
 #endif
 void wait(uint2 at) { [loop] while (image[at] == 0) other[at] = 1; }
-float4 vs(uint id : SV_VertexID) : SV_Position { return float4(float2(id & 1, id >> 1) * 4 - 1, 0.5, 1); }
-#if PER_SAMPLE
+struct Shaded { float4 position : SV_Position; float shade : SHADE; };
+Shaded vs(uint id : SV_VertexID) {
+  Shaded output = {float4(float2(id & 1, id >> 1) * 4 - 1, 0.5, 1), id};
+  return output;
+}
+ATTRIBUTE
+#if RUNS == 1
 uint ps(float4 position : SV_Position, uint index : SV_SampleIndex) : SV_Target {
+#elif RUNS == 2
+uint ps(float4 position : SV_Position, sample float shade : SHADE) : SV_Target {
+  const uint index = uint(shade) & 1;
 #else
 uint ps(float4 position : SV_Position) : SV_Target {
   const uint index = uint(position.x) & 1;
@@ -216,38 +253,60 @@ pipeline_desc(ID3D12RootSignature *rs, const std::string &vs, const std::string 
   return desc;
 }
 
+// the converted code of a pixel shader at 4 samples. with `early` the depth test comes before it
+static std::string
+code_of(ID3D12Device *device, Compiler &compiler, ID3D12RootSignature *rs, const char *body, UINT runs,
+        bool early = false) {
+  const std::vector<std::string> defines{"BODY=" + std::string(body), "RUNS=" + std::to_string(runs),
+                                         "ATTRIBUTE=" + std::string(early ? "[earlydepthstencil]" : "")};
+  const auto vs = compiler.compile(once_hlsl, "vs", "vs", defines), ps = compiler.compile(once_hlsl, "ps", "ps", defines);
+  if (!expect(!vs.empty() && !ps.empty(), "shaders did not compile"))
+    return {};
+  auto desc = pipeline_desc(rs, vs, ps, 4);
+  if (early) {
+    desc.DepthStencilState = {TRUE, D3D12_DEPTH_WRITE_MASK_ALL, D3D12_COMPARISON_FUNC_LESS};
+    desc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+  }
+  converted.clear();
+  ComPtr<ID3D12PipelineState> pipeline;
+  if (!expect(SUCCEEDED(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&pipeline))), "pipeline"))
+    return {};
+  return converted_calls(converted);
+}
+
 static void
 count_reads(ID3D12Device *device, Compiler &compiler) {
-  const D3D12_DESCRIPTOR_RANGE ranges[] = {{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 7, 1, 0, 0},
-                                           {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 7}};
+  const D3D12_DESCRIPTOR_RANGE ranges[] = {{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 8, 1, 0, 0},
+                                           {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 8}};
   D3D12_ROOT_PARAMETER table{D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE};
   table.DescriptorTable = {UINT(std::size(ranges)), ranges};
   auto rs = root_signature(device, {1, &table});
   if (!expect(rs, "root signature"))
     return;
+  enum Runs { Pixel, SampleIndex, SampleInput };
+  static const char *const names[] = {"once a pixel", "once a sample", "once a sample for an input"};
   for (auto &each : once)
-    for (bool per_sample : {false, true}) {
-      step("the code of %s, once a %s", each.name, per_sample ? "sample" : "pixel");
-      const std::vector<std::string> defines{"BODY=" + std::string(each.body),
-                                             "PER_SAMPLE=" + std::to_string(per_sample)};
-      const auto vs = compiler.compile(once_hlsl, "vs", "vs", defines),
-                 ps = compiler.compile(once_hlsl, "ps", "ps", defines);
-      if (!expect(!vs.empty() && !ps.empty(), "shaders did not compile"))
-        return;
-      const auto desc = pipeline_desc(rs.Get(), vs, ps, 4);
-      converted.clear();
-      ComPtr<ID3D12PipelineState> pipeline;
-      if (!expect(SUCCEEDED(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&pipeline))), "pipeline"))
-        return;
-      const auto code = converted_calls(converted);
+    for (UINT runs : {Pixel, SampleIndex, SampleInput}) {
+      step("the code of %s, %s", each.name, names[runs]);
+      const auto code = code_of(device, compiler, rs.Get(), each.body, runs);
+      const bool per_sample = each.per_sample && (each.writes || runs != Pixel);
+      // Metal runs a shader that has the sample's index for each sample
+      if (!each.writes && runs == Pixel)
+        expect(code.find("air.sample_id") == code.npos, "%s has the shader run for each sample", each.name);
       // the converter adds sample_id >> 8, which is 0, to the coordinate of a read made for each sample
       bool shifted = false;
       std::istringstream lines(code);
       for (std::string line; std::getline(lines, line);)
         shifted |= line.find(" = lshr i32 ") != line.npos && line.ends_with(", 8");
-      expect(!code.empty() && shifted == each.per_sample, "%s is made once for each %s",
+      expect(!code.empty() && shifted == per_sample, "%s is made once for each %s",
              each.name, shifted ? "sample" : "pixel");
     }
+  // the pixel's writes are made in the run of its first sample that passes the tests, which only this coverage tells
+  step("the code of a wait through a globallycoherent view, with early tests");
+  const auto code = code_of(device, compiler, rs.Get(),
+                            "image[at] = 1; [loop] while (seen[at] == 0) { sum++; DeviceMemoryBarrier(); }", Pixel,
+                            true);
+  expect(code.find("air.post_depth_coverage") != code.npos, "the shader has the coverage from before the tests");
 }
 
 int

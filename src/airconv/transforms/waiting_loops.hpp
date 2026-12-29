@@ -18,8 +18,11 @@ Value *Written(Instruction &I, unsigned AddressSpace = 1);
  * A loop ends if none of its branches depends on memory that the shader writes, if it has a fixed number of turns, or
  * if it leaves in its first three turns once its compare-exchanges return the value they compare with. What cannot
  * be followed counts as a loop that does not end.
+ *
+ * With `Coherent`, a globallycoherent texture that the function only reads counts as one it writes: it can be another
+ * view of one, and once such a read is made anew in each turn, the loop sees what is stored through the other.
  */
-bool EndsWithoutWrites(Function &F, FunctionAnalysisManager &AM);
+bool EndsWithoutWrites(Function &F, FunctionAnalysisManager &AM, bool Coherent = false);
 
 /**
  * On a function that the converter made in a way that is only right if EndsWithoutWrites. CheckLoopsPass takes it off
@@ -39,7 +42,12 @@ public:
  * place (docs/workarounds.md). So its first coordinate has sample_id >> 8 added, which is always 0. A buffer's load has
  * it added to its address in a loop that does a compare-exchange on the same buffer.
  *
+ * A read of a globallycoherent texture is made anew behind any store, atomic or barrier of the function, also where the
+ * function does not write the texture: what comes before it can show that another shader's store to the texel is done.
+ *
  * A loop can end today by the old value alone. So nothing changes in a function for which EndsWithoutWrites is false.
+ * If it is false only with `Coherent`, a globallycoherent read counts as any other: it is made anew only behind the
+ * function's own write to the same texture.
  */
 class ReadPerSamplePass : public PassInfoMixin<ReadPerSamplePass> {
 public:

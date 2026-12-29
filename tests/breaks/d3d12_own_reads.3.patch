@@ -1,0 +1,12 @@
+# a barrier does not keep a globallycoherent read behind it
+--- a/src/airconv/transforms/waiting_loops.cpp
++++ b/src/airconv/transforms/waiting_loops.cpp
+@@ -576,7 +576,7 @@
+       Writes.push_back(&I);
+     else if (isa<AtomicCmpXchgInst>(I) && Written(I))
+       Exchanges.push_back(&I);
+-    if (WritesDevice(I) || Callee(I) == "air.atomic.fence")
++    if (WritesDevice(I))
+       Orders.push_back(&I);
+   }
+   if (Orders.empty())

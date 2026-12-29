@@ -62,6 +62,25 @@ IsTexelRead(const Instruction &I) {
   return !Access || Access->equalsInt(Texture::acesss_readwrite);
 }
 
+// whether it reads a texel of a globallycoherent texture, which another shader can write while this one runs
+static bool
+IsCoherentRead(const Instruction &I) {
+  return Callee(I).starts_with("air.read_texture") && Callee(I).contains(".device_coherent");
+}
+
+// whether it calls one of the converter's own functions, which take the address of a typed buffer as a number. their
+// names say which of them write: those that read have no such attribute, or LLVM could move one out of a waiting loop
+static bool
+IsOfConverter(const Instruction &I) {
+  auto *Call = dyn_cast<CallInst>(&I);
+  return Call && Call->getCalledFunction() && !Call->getCalledFunction()->isDeclaration();
+}
+
+static bool
+WritesDevice(Instruction &I) {
+  return Written(I) || (IsOfConverter(I) && Callee(I).contains("_write"));
+}
+
 static bool
 MayShareMemory(Value *A, Value *B, const DataLayout &DL) {
   SmallVector<const Value *, 4> OfA, OfB;
@@ -109,8 +128,9 @@ Origin(Element Of) {
 
 class Loops {
 public:
-  Loops(Function &F, FunctionAnalysisManager &AM) :
+  Loops(Function &F, FunctionAnalysisManager &AM, bool Coherent) :
       F(F),
+      Coherent(Coherent),
       LI(AM.getResult<LoopAnalysis>(F)),
       PDT(AM.getResult<PostDominatorTreeAnalysis>(F)),
       SE(AM.getResult<ScalarEvolutionAnalysis>(F)) {}
@@ -126,6 +146,7 @@ public:
 
 private:
   Function &F;
+  const bool Coherent; // whether a globallycoherent texture that is only read can be one that the function writes
   const LoopInfo &LI;
   const PostDominatorTree &PDT;
   ScalarEvolution &SE;
@@ -191,24 +212,17 @@ private:
     return Callee(I).contains("texture") && !Callee(I).contains("texture_buffer");
   }
 
-  // whether it calls one of the converter's own functions, which take the address of a typed buffer as a number. their
-  // names say which of them write: those that read have no such attribute, or LLVM could move one out of a waiting loop
-  static bool
-  IsOfConverter(const Instruction &I) {
-    auto *Call = dyn_cast<CallInst>(&I);
-    return Call && Call->getCalledFunction() && !Call->getCalledFunction()->isDeclaration();
-  }
-
   // whether the instruction can read what the other one writes. two views can be of one buffer or texture, and a loop
   // that waits through one of them sees what other runs store through the other
-  static bool
+  bool
   MaySee(Instruction &Read, Instruction &Write) {
     if (!Read.mayReadFromMemory() || (!IsOfConverter(Read) && none_of(Read.operands(), [](Value *Of) {
           return Of->getType()->isPointerTy() && Of->getType()->getPointerAddressSpace() == Device;
         })))
       return false;
     auto Name = Callee(Read);
-    const bool Writable = !Name.contains("texture") || IsTexelRead(Read) || Name.starts_with("air.atomic_");
+    const bool Writable = !Name.contains("texture") || IsTexelRead(Read) || (Coherent && IsCoherentRead(Read)) ||
+                          Name.starts_with("air.atomic_");
     return Writable && IsOfTexture(Read) == IsOfTexture(Write);
   }
 
@@ -216,7 +230,7 @@ private:
   FindDependent() {
     SmallVector<Instruction *, 16> Writes;
     for (auto &I : instructions(F))
-      if (Written(I) || (IsOfConverter(I) && Callee(I).contains("_write")))
+      if (WritesDevice(I))
         Writes.push_back(&I);
     for (auto &I : instructions(F))
       if (any_of(Writes, [&](Instruction *Write) { return MaySee(I, *Write); }))
@@ -517,13 +531,13 @@ private:
 } // namespace
 
 bool
-EndsWithoutWrites(Function &F, FunctionAnalysisManager &AM) {
+EndsWithoutWrites(Function &F, FunctionAnalysisManager &AM, bool Coherent) {
   // the shader's own functions are inlined, and those of the converter end
   auto &LI = AM.getResult<LoopAnalysis>(F);
   ReversePostOrderTraversal<Function *> Order(&F);
   if (containsIrreducibleCFG<BasicBlock *>(Order, LI)) // a cycle that is no loop
     return false;
-  return LI.empty() || Loops(F, AM).End();
+  return LI.empty() || Loops(F, AM, Coherent).End();
 }
 
 PreservedAnalyses
@@ -555,13 +569,17 @@ ReadPerSamplePass::run(Function &F, FunctionAnalysisManager &AM) {
   auto *Sample = SampleIndex(F);
   if (!Sample)
     return PreservedAnalyses::all();
-  SmallVector<Instruction *, 8> Writes, Exchanges, Reads;
-  for (auto &I : instructions(F))
+  // Orders has what a coherent read stays behind: every write, whatever its memory, and the barriers
+  SmallVector<Instruction *, 8> Writes, Exchanges, Orders, Reads;
+  for (auto &I : instructions(F)) {
     if (Callee(I).starts_with("air.write_texture") || Callee(I).starts_with("air.atomic_"))
       Writes.push_back(&I);
     else if (isa<AtomicCmpXchgInst>(I) && Written(I))
       Exchanges.push_back(&I);
-  if (Writes.empty() && Exchanges.empty())
+    if (WritesDevice(I) || Callee(I) == "air.atomic.fence")
+      Orders.push_back(&I);
+  }
+  if (Orders.empty())
     return PreservedAnalyses::all();
   auto &DL = F.getParent()->getDataLayout();
   auto &LI = AM.getResult<LoopAnalysis>(F);
@@ -571,16 +589,28 @@ ReadPerSamplePass::run(Function &F, FunctionAnalysisManager &AM) {
              isPotentiallyReachable(Write, &Read, nullptr, nullptr, &LI);
     });
   };
+  auto IsOrdered = [&](Instruction &Read) {
+    return any_of(Orders, [&](Instruction *Before) {
+      return isPotentiallyReachable(Before, &Read, nullptr, nullptr, &LI);
+    });
+  };
   auto IsExchangedInLoop = [&](LoadInst &Load) {
     auto *L = Load.getPointerAddressSpace() == Device ? LI.getLoopFor(Load.getParent()) : nullptr;
     return L && any_of(Exchanges, [&](Instruction *Exchange) {
              return L->contains(Exchange) && MayShareMemory(Exchange->getOperand(0), Load.getPointerOperand(), DL);
            });
   };
-  for (auto &I : instructions(F))
-    if (auto *Load = dyn_cast<LoadInst>(&I); Load ? IsExchangedInLoop(*Load) : IsTexelRead(I) && IsBehindWrite(I))
-      Reads.push_back(&I);
-  if (Reads.empty() || !EndsWithoutWrites(F, AM))
+  auto Finds = [&](bool Coherent) {
+    Reads.clear();
+    auto IsReadLate = [&](Instruction &I) {
+      return (Coherent && IsCoherentRead(I) && IsOrdered(I)) || (IsTexelRead(I) && IsBehindWrite(I));
+    };
+    for (auto &I : instructions(F))
+      if (auto *Load = dyn_cast<LoadInst>(&I); Load ? IsExchangedInLoop(*Load) : IsReadLate(I))
+        Reads.push_back(&I);
+    return !Reads.empty() && EndsWithoutWrites(F, AM, Coherent);
+  };
+  if (!Finds(true) && !Finds(false))
     return PreservedAnalyses::all();
   for (auto *I : Reads) {
     IRBuilder<> Builder(I);

@@ -1,0 +1,12 @@
+# a wait through a globallycoherent view takes the coverage behind the early tests from the shader
+--- a/src/airconv/transforms/waiting_loops.cpp
++++ b/src/airconv/transforms/waiting_loops.cpp
+@@ -542,7 +542,7 @@
+ 
+ PreservedAnalyses
+ CheckLoopsPass::run(Function &F, FunctionAnalysisManager &AM) {
+-  if (F.hasFnAttribute(kIfLoopsEnd) && EndsWithoutWrites(F, AM))
++  if (F.hasFnAttribute(kIfLoopsEnd) && EndsWithoutWrites(F, AM, true))
+     F.removeFnAttr(kIfLoopsEnd);
+   return PreservedAnalyses::all();
+ }

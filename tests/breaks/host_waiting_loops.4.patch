@@ -1,12 +1,12 @@
 # a cycle with two entries counts as none
 --- a/src/airconv/transforms/waiting_loops.cpp
 +++ b/src/airconv/transforms/waiting_loops.cpp
-@@ -521,8 +521,6 @@
+@@ -535,8 +535,6 @@
    // the shader's own functions are inlined, and those of the converter end
    auto &LI = AM.getResult<LoopAnalysis>(F);
    ReversePostOrderTraversal<Function *> Order(&F);
 -  if (containsIrreducibleCFG<BasicBlock *>(Order, LI)) // a cycle that is no loop
 -    return false;
-   return LI.empty() || Loops(F, AM).End();
+   return LI.empty() || Loops(F, AM, Coherent).End();
  }
  

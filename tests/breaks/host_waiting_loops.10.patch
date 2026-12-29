@@ -1,11 +1,11 @@
 # a read of a typed buffer without a texture counts as a store, and a loop by it as one that waits
 --- a/src/airconv/transforms/waiting_loops.cpp
 +++ b/src/airconv/transforms/waiting_loops.cpp
-@@ -217,7 +217,7 @@
+@@ -230,7 +230,7 @@
    FindDependent() {
      SmallVector<Instruction *, 16> Writes;
      for (auto &I : instructions(F))
--      if (Written(I) || (IsOfConverter(I) && Callee(I).contains("_write")))
+-      if (WritesDevice(I))
 +      if (Written(I) || (IsOfConverter(I) && I.mayWriteToMemory()))
          Writes.push_back(&I);
      for (auto &I : instructions(F))

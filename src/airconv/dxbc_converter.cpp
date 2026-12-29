@@ -766,6 +766,10 @@ llvm::Error convert_dxbc_pixel_shader(
       return in && (in->interpolation == perspective || in->interpolation == no_perspective);
     });
   };
+  bool reads_coherent = std::any_of(shader_info->uavMap.begin(), shader_info->uavMap.end(), [](auto &uav) {
+    return uav.second.global_coherent && uav.second.read &&
+           uav.second.resource_type != shader::common::ResourceType::NonApplicable;
+  });
   bool takes_centroids =
       shader_info->evaluates_centroid ||
       has_input(air::Interpolation::centroid_perspective, air::Interpolation::centroid_no_perspective);
@@ -786,6 +790,10 @@ llvm::Error convert_dxbc_pixel_shader(
     if (post_depth)
       func_signature.UsePostDepthCoverage();
     needs_ends |= post_depth;
+  } else if (takes_samples && reads_coherent && !loops_may_wait) {
+    // an input at the sample runs the shader for each sample without an index of it, which ReadPerSamplePass needs
+    auto defined = func_signature.InputCount();
+    needs_ends |= func_signature.DefineInput(air::InputSampleIndex{}) >= defined;
   }
   // D3D tests clip distances at each sample and never cuts the primitive (D3D11.3 15.4.1); Metal cuts it, and runs a
   // pixel on the cut once for each piece. a pipeline whose runs are seen gives the distances here as varyings

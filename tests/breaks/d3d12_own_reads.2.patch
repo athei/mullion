@@ -1,12 +1,12 @@
 # a loop that waits for its own ticket also reads anew in the runs that draw none
 --- a/src/airconv/transforms/waiting_loops.cpp
 +++ b/src/airconv/transforms/waiting_loops.cpp
-@@ -580,7 +580,7 @@
-   for (auto &I : instructions(F))
-     if (auto *Load = dyn_cast<LoadInst>(&I); Load ? IsExchangedInLoop(*Load) : IsTexelRead(I) && IsBehindWrite(I))
-       Reads.push_back(&I);
--  if (Reads.empty() || !EndsWithoutWrites(F, AM))
-+  if (Reads.empty())
+@@ -608,7 +608,7 @@
+     for (auto &I : instructions(F))
+       if (auto *Load = dyn_cast<LoadInst>(&I); Load ? IsExchangedInLoop(*Load) : IsReadLate(I))
+         Reads.push_back(&I);
+-    return !Reads.empty() && EndsWithoutWrites(F, AM, Coherent);
++    return !Reads.empty();
+   };
+   if (!Finds(true) && !Finds(false))
      return PreservedAnalyses::all();
-   for (auto *I : Reads) {
-     IRBuilder<> Builder(I);
