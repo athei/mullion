@@ -30,6 +30,10 @@ struct Shape {
   // what the first way back has to be behind, and ahead of
   const char *behind, *ahead;
   const char *stage, *body;
+  // what the first way back asks as well
+  const char *asks = nullptr;
+  // what the pass does not leave in the function
+  const char *lacks = nullptr;
 };
 
 static const char declarations[] = R"(
@@ -44,6 +48,9 @@ declare <4 x i32> @air.atomic_exchange_explicit_texture_2d.u.v4i32(ptr addrspace
 declare void @air.atomic_store_explicit_texture_2d.u.v4i32(ptr addrspace(1), <4 x i32>, <2 x i32>, i32, i32)
 declare void @air.wg.barrier(i32, i32) convergent
 declare i64 @air.simd_active_threads_mask.i64() convergent
+declare i1 @air.simd_any(i1) convergent
+declare i1 @air.simd_is_first() convergent
+declare i32 @air.atomic.global.or.u.i32(ptr addrspace(1), i32, i32, i32, i1)
 declare void @air.discard_fragment()
 declare void @air.write_texture_buffer_1d.u.v4i32(ptr addrspace(1), i32, <4 x i32>, i32)
 )";
@@ -167,6 +174,51 @@ entry:
   "  br label %work\nwork:\n  %i = phi i32 [ 0, %held ], [ %j, %work ]\n"                                             \
   "  %p = getelementptr i32, ptr addrspace(1) %other, i32 %i\n  store i32 7, ptr addrspace(1) %p\n"                   \
   "  %j = add i32 %i, 1\n  %more = icmp ult i32 %j, %n\n  br i1 %more, label %work, label %done\ndone:\n"
+
+// the converter's lock of a 64-bit atomic (locked in dxil_converter.cpp) on the word %other, in a pixel shader that can
+// discard before it. entered from the block `from`. each thread that waits tries once a round, and then the first of
+// them alone until it has the lock. a thread that has discarded takes no part, and %old is for it what a
+// compare-exchange compares with
+#define DISCARD                                                                                                        \
+  "  %some = icmp eq i32 %n, 0\n  br i1 %some, label %drop, label %start\ndrop:\n"                                    \
+  "  call void @air.discard_fragment()\n  br label %start\nstart:\n"                                                  \
+  "  %live = phi i1 [ true, %entry ], [ false, %drop ]\n"
+#define TRY(name, last)                                                                                                \
+  "  %" name ".even = and i32 " last ", -2\n  %" name ".odd = or i32 " last ", 1\n"                                   \
+  "  %" name ".x = cmpxchg ptr addrspace(1) %lock, i32 %" name ".even, i32 %" name ".odd monotonic monotonic\n"       \
+  "  %" name ".seen = extractvalue { i32, i1 } %" name ".x, 0\n"                                                      \
+  "  %" name ".ok = extractvalue { i32, i1 } %" name ".x, 1\n"
+#define STEP(name)                                                                                                     \
+  "  %" name ".word = call i32 @air.atomic.global.or.u.i32(ptr addrspace(1) %other, i32 0, i32 0, i32 2, i1 true)\n"  \
+  "  store i32 1, ptr addrspace(1) %other\n"                                                                          \
+  "  %" name ".free = call i32 @air.atomic.global.add.u.i32(ptr addrspace(1) %lock, i32 1, i32 0, i32 2, i1 true)\n"
+#define ATOMIC64(from)                                                                                                 \
+  "  br label %atomic64\natomic64:\n  %pending = phi i1 [ %live, " from " ], [ %left, %round.end ]\n"                 \
+  "  %old = phi i32 [ 0, " from " ], [ %got.end, %round.end ]\n"                                                      \
+  "  %last = phi i32 [ 0, " from " ], [ %last.next, %round.end ]\n"                                                   \
+  "  %tries = phi i32 [ 0, " from " ], [ %tries.end, %round.end ]\n"                                                  \
+  "  %any = call i1 @air.simd_any(i1 %pending)\n  br i1 %any, label %attempt, label %done\n"                          \
+  "attempt:\n  br i1 %pending, label %try, label %next\n"                                                             \
+  "try:\n" TRY("one", "%last") "  %failed = add i32 %tries, %one.seen\n  br i1 %one.ok, label %held, label %next\n"   \
+  "held:\n" STEP("one") "  br label %next\n"                                                                          \
+  "next:\n  %waits = phi i1 [ false, %attempt ], [ true, %try ], [ false, %held ]\n"                                  \
+  "  %got = phi i32 [ %old, %attempt ], [ %old, %try ], [ %one.word, %held ]\n"                                       \
+  "  %last.next = phi i32 [ %last, %attempt ], [ %one.seen, %try ], [ %last, %held ]\n"                               \
+  "  %tries.next = phi i32 [ %tries, %attempt ], [ %failed, %try ], [ %tries, %held ]\n"                              \
+  "  br i1 %waits, label %chosen, label %round.end\n"                                                                 \
+  "chosen:\n  %is.first = call i1 @air.simd_is_first()\n  br i1 %is.first, label %spin, label %round.end\n"           \
+  "spin:\n  %spin.last = phi i32 [ %last.next, %chosen ], [ %two.seen, %spin.retry ]\n"                               \
+  "  %spin.tries = phi i32 [ %tries.next, %chosen ], [ %spin.failed, %spin.retry ]\n" TRY("two", "%spin.last")        \
+  "  br i1 %two.ok, label %spin.held, label %spin.retry\n"                                                            \
+  "spin.retry:\n  %spin.failed = add i32 %spin.tries, %two.seen\n  %over = icmp ugt i32 %spin.failed, 32767\n"        \
+  "  br i1 %over, label %round.end, label %spin\n"                                                                    \
+  "spin.held:\n" STEP("two") "  br label %round.end\n"                                                                \
+  "round.end:\n"                                                                                                      \
+  "  %still = phi i1 [ false, %next ], [ true, %chosen ], [ false, %spin.retry ], [ false, %spin.held ]\n"            \
+  "  %got.end = phi i32 [ %got, %next ], [ %got, %chosen ], [ 0, %spin.retry ], [ %two.word, %spin.held ]\n"          \
+  "  %tries.end = phi i32 [ %tries.next, %next ], [ %tries.next, %chosen ], [ %spin.failed, %spin.retry ],\n"         \
+  "       [ %spin.tries, %spin.held ]\n"                                                                              \
+  "  %in.time = icmp ult i32 %tries.end, 32768\n  %left = and i1 %still, %in.time\n  br label %atomic64\ndone:\n"
 
 static const Shape shapes[] = {
     {"no limit of turns, a barrier and another write behind the loop", 1, RELEASE, SYNC, "kernel",
@@ -321,14 +373,35 @@ free:
   br label %end
 end:
   ret void)"},
-    {"a discard before the loop", 0, nullptr, nullptr, "fragment", R"(
+    {"a discard before the loop", 1, RELEASE, nullptr, "fragment", R"(
   %some = icmp eq i32 %n, 0
   br i1 %some, label %drop, label %loop
 drop:
   call void @air.discard_fragment()
   br label %loop
 loop:
-)" TAKE "  br i1 %ok, label %held, label %loop\nheld:\n" FREE "  ret void"},
+)" TAKE "  br i1 %ok, label %held, label %loop\nheld:\n" FREE "  ret void",
+     "xor i1 ", "%lock, i32 0, i32 1 monotonic"},
+    {"a discard before a loop that releases nothing", 0, nullptr, nullptr, "fragment", R"(
+  %some = icmp eq i32 %n, 0
+  br i1 %some, label %drop, label %loop
+drop:
+  call void @air.discard_fragment()
+  br label %loop
+loop:
+)" TAKE "  br i1 %ok, label %held, label %loop\nheld:\n  store i32 0, ptr addrspace(1) %other\n  ret void"},
+    {"a discard between the loop and the release", 0, nullptr, nullptr, "fragment",
+     ENDLESS "  call void @air.discard_fragment()\n" FREE "  ret void"},
+    // one thread of a SIMD group is in the loop behind simd_is_first, so none waits there for another of its group
+    {"the lock of a 64-bit atomic behind a discard", 0, nullptr, nullptr, "fragment",
+     DISCARD ATOMIC64("%start") "  ret void"},
+    // a thread that has discarded leaves the loop with the value compared with, and has to get past the way back
+    {"a lock taken with a 64-bit compare-exchange behind a discard", 1, "store i32 0, ptr addrspace(1) %other", nullptr,
+     "fragment",
+     DISCARD "  br label %user\nuser:\n" ATOMIC64("%user")
+             "  %free = icmp eq i32 %old, 0\n  br i1 %free, label %mine, label %user\nmine:\n"
+             "  store i32 0, ptr addrspace(1) %other\n  ret void",
+     "xor i1 "},
     {"a typed buffer, the release one of three writes", 1, "done:", nullptr, "kernel", TYPED("%lock", "%raw", "%sparse")},
     {"a write to the typed buffer of the next descriptor", 0, nullptr, nullptr, "kernel",
      TYPED("%next.lock", "%next.raw", "%next.sparse")},
@@ -456,7 +529,8 @@ main() {
       {"a loop that counts its turns", false, views, "%leaves = icmp eq i32 %turn, 8", release},
   };
   unsigned wrong = 0;
-  auto check = [&](const char *name, const std::string &source, unsigned wanted, const char *behind, const char *ahead) {
+  auto check = [&](const char *name, const std::string &source, unsigned wanted, const char *behind, const char *ahead,
+                   const char *asks, const char *lacks) {
     auto say = [&](const std::string &what) {
       printf("wrong: %s: %s\n", name, what.c_str());
       wrong++;
@@ -501,11 +575,15 @@ main() {
       say("the function does not have what the way back is to be between");
     else if (ways && way > to)
       say("the way back is not between the release and what needs the others");
+    else if (asks && after.find(asks, way) == after.npos)
+      say("the way back does not let a thread leave that has discarded");
+    if (lacks && after.find(lacks) != after.npos)
+      say("a thread that has discarded takes the lock");
   };
   for (auto &c : cases)
-    check(c.name, kernel(c), c.wanted, nullptr, nullptr);
+    check(c.name, kernel(c), c.wanted, nullptr, nullptr, nullptr, nullptr);
   for (auto &shape : shapes)
-    check(shape.name, function(shape), shape.ways, shape.behind, shape.ahead);
+    check(shape.name, function(shape), shape.ways, shape.behind, shape.ahead, shape.asks, shape.lacks);
   printf("%s: %u wrong results\n", wrong ? "failed" : "passed", wrong);
   return wrong ? 1 : 0;
 }

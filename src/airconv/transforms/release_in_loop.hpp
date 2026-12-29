@@ -17,7 +17,9 @@ namespace llvm::air {
  *
  * Metal runs a block that only leads out of a loop once every thread of the SIMD-group has left the loop. The threads
  * that wait for the lock never do, as the one that has it does not get to the release. The pass gives the block a way
- * back into the loop behind the release, which no thread takes.
+ * back into the loop behind the release, which no thread takes. One that has discarded its pixel is not always known as
+ * a helper, so the pass keeps track of that in a shader with a discard. Such a thread does not take the lock either: the
+ * converter leaves out its release, but not a 32-bit compare-exchange of a buffer.
  *
  * It does so where the result of an atomic, a coherent load or a load of groupshared memory in the loop decides the
  * branch out of it, and a block behind that branch writes to the same buffer, texture or groupshared variable, before
@@ -32,7 +34,7 @@ namespace llvm::air {
  *   released with a store it never is, as the converter makes the two positions from different fields of the descriptor
  *
  * If it does not count, another write to the lock's resource before that loop still gets a way back, before the loop.
- * Vertex, object and mesh functions are not covered.
+ * Vertex, object and mesh functions are not covered, nor is a release behind a discard that comes after the loop.
  */
 class ReleaseInLoopPass : public PassInfoMixin<ReleaseInLoopPass> {
 public:

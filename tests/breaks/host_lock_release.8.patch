@@ -1,0 +1,12 @@
+# a thread that has discarded its pixel stays in the loop
+--- a/src/airconv/transforms/release_in_loop.cpp
++++ b/src/airconv/transforms/release_in_loop.cpp
+@@ -330,7 +330,7 @@
+       Builder.CreateICmpNE(Ask("air.simd_active_threads_mask.i64", Builder.getInt64Ty()), Builder.getInt64(0));
+   if (Module.getNamedMetadata("air.fragment"))
+     Leaves = Builder.CreateOr(Leaves, Ask("air.simd_is_helper_thread", Builder.getInt1Ty()));
+-  if (Live)
++  if (false && Live)
+     Leaves = Builder.CreateOr(Leaves, Builder.CreateNot(Builder.CreateLoad(Builder.getInt1Ty(), Live)));
+   for (auto &Phi : Stay->phis())
+     Phi.addIncoming(Phi.getIncomingValueForBlock(Branch->getParent()), Last);

@@ -159,7 +159,8 @@ every run. Of any other the converter lets the run of the first covered sample w
 - a store is left out, and an atomic is too and returns 0
 - a compare-exchange on a typed buffer or a texture is left out and returns the value it compares with
 - a 64-bit atomic takes no lock and changes nothing. Its compare-exchange returns the value it compares with
-- a 32-bit compare-exchange on a buffer, and a 16-bit store to a `globallycoherent` one, are done, after a discard too
+- a 32-bit compare-exchange on a buffer, and a 16-bit store to a `globallycoherent` one, are done, after a discard too.
+  One that takes a lock whose release is kept in its loop (below) leaves the word as it is after a discard
 
 These stay wrong with it:
 
@@ -207,7 +208,9 @@ into the loop. `ReleaseInLoopPass` ([`release_in_loop.cpp`](../src/airconv/trans
 condition where the result of an atomic or of a load that can wait decides the branch, and the block behind it writes to
 the same resource. The way back is before the first call that needs the threads still in the loop, such as a barrier. It
 is behind the `texture.fence()` of a store to a texture as well: with the fence outside of the loop, up to 22 of 8192
-pixel shader threads read a free lock as taken for 16384 turns. Not covered are
+pixel shader threads read a free lock as taken for 16384 turns. A thread that has discarded its pixel is not always
+known as a helper, so in a shader with a discard the condition also lets those threads leave. Its release is left out
+(above), so it does not take the lock either: its compare-exchange stores the value it compares with. Not covered are
 
 - vertex, object and mesh functions
 - a release behind the loop
@@ -215,7 +218,7 @@ pixel shader threads read a free lock as taken for 16384 turns. Not covered are
   comes to the release, and it is known to write to the lock's own address or texel. So a lock that is held while the
   thread takes a second one or waits for others stays as it is, as does a typed buffer that is taken with an atomic and
   released with a store. Where another write to the lock's resource comes before that loop, the way back is there
-- a loop that a discard can come before: a thread that has discarded is not always known as a helper, and would stay
+- a release behind a discard that comes after the loop
 
 The test is [`d3d12_lock_release`](../tests/d3d12/d3d12_lock_release.cpp).
 

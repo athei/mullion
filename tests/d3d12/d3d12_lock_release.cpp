@@ -9,23 +9,25 @@
 // - only way out: a loop that is left with the lock alone, as shaders have it, so that all behind it is behind the
 //   release: a barrier of the group and another write to the lock's resource. DXBC has only one of the two, as fxc
 //   drops the other. a thread at the limit of turns leaves the same way, and stores to a word that nothing reads instead
+// - discard: a store, in pixels of which every other one is discarded before the loop. those take no lock
 // a lock is for the 64 threads of a group, for 32 pixels, or for 8 pixels of 4 samples in a shader that runs per
 // sample, so that the threads of one SIMD group wait for each other. one gives up after a number of turns, which is a
-// wrong result: 4096, and 1024 where the shader runs per sample. two loops on a texture in pixels are a run of their own
-// (`texture`), with 16384. a thread that gives up writes down what it read of the lock last and how often that changed. if it
-// read a lock as taken that is free after the run, and the value had stopped changing, the release was lost or the read
-// is an old one. if the value changed until the end, others were only faster
+// wrong result: 4096, and 1024 where the shader runs per sample. the loops on a texture in pixels are a run of their
+// own (`texture`), with 16384. a thread that gives up writes down what it read of the lock last and how often that
+// changed. if it read a lock as taken that is free after the run, and the value had stopped changing, the release was
+// lost or the read is an old one. if the value changed until the end, others were only faster
 #include "d3d12_test.hpp"
 
 enum Stage { Compute, Pixels, Samples, Stages };
 enum Kind { Texture, Typed, Structured, Raw, Groupshared, Kinds };
-enum Shape { Store, Exchange, Nested, Tickets, TicketAtomics, OnlyWayOut, Shapes };
+enum Shape { Store, Exchange, Nested, Tickets, TicketAtomics, OnlyWayOut, Discard, Shapes };
 static constexpr UINT locks = 64, width = locks, height = 3;
 static constexpr UINT turns[] = {4096, 4096, 1024}, texture_turns = 16384;
 static constexpr UINT threads[] = {64, 32, 32}, samples[] = {1, 1, 4}, columns[] = {1, 64, 32}, rows[] = {1, 32, 16};
 static const char *const stages[] = {"compute", "pixels", "samples"};
 static const char *const kinds[] = {"texture", "typed buffer", "structured buffer", "raw buffer", "groupshared"};
-static const char *const shapes[] = {"store", "exchange", "nested", "tickets", "ticket atomics", "only way out"};
+static const char *const shapes[] = {"store", "exchange", "nested", "tickets", "ticket atomics", "only way out",
+                                      "discard"};
 // times the lock was taken, threads that gave up, the most turns one took, the sum of what they counted with it, and
 // how often it was tried, once in each run of the shader or four times: a pixel shader that does not run per sample
 // tries less often. then a record of each of the first threads that gave up
@@ -104,7 +106,7 @@ void run(uint at, uint lane) {
     lost = true;
     tried++;
     changes = changed = 0;
-#if SHAPE > 2
+#if SHAPE == 3 || SHAPE == 4
     const uint ticket = draw(128 + at);
 #endif
     for (turn = 0; turn < TURNS; turn++) {
@@ -130,7 +132,7 @@ void run(uint at, uint lane) {
         BARRIER();
 #if SHAPE == 1
         exchange(at, 0);
-#elif SHAPE > 2
+#elif SHAPE == 3 || SHAPE == 4
         store(at, ticket + 1);
 #else
         store(at, 0);
@@ -182,12 +184,20 @@ float4 vs(uint id : SV_VertexID) : SV_Position {
 #if STAGE == 1
 float4 main(float4 position : SV_Position) : SV_Target {
   uint2 at = uint2(position.xy);
+#if SHAPE == 6
+  if (at.x & 1)
+    discard;
+#endif
   run(at.y / 4 * 8 + at.x / 8, at.y % 4 * 8 + at.x % 8);
   return 1;
 }
 #else
 float4 main(float4 position : SV_Position, uint index : SV_SampleIndex) : SV_Target {
   uint2 at = uint2(position.xy);
+#if SHAPE == 6
+  if (at.x & 1)
+    discard;
+#endif
   run(at.y / 2 * 8 + at.x / 4, (at.y % 2 * 4 + at.x % 4) * 4 + index);
   // the ticket locks do not use the lane, and a shader that does not read the index runs once for the pixel
   return index;
@@ -226,7 +236,8 @@ main(int argc, char **argv) {
     for (int kind = 0; kind < Kinds; kind++)
       for (int shape = 0; shape < Shapes; shape++) {
         if (((kind == Groupshared || shape == OnlyWayOut) && stage != Compute) ||
-            texture != (stage == Pixels && kind == Texture && (shape == Nested || shape == Store)))
+            (shape == Discard && stage == Compute) ||
+            texture != (stage == Pixels && kind == Texture && (shape == Nested || shape == Store || shape == Discard)))
           continue;
         const UINT limit = texture ? texture_turns : turns[stage];
         step("%s, %s, %s", stages[stage], kinds[kind], shapes[shape]);
@@ -326,7 +337,7 @@ main(int argc, char **argv) {
         if (!expect(ran == S_OK, "the device after the run: %08lx", ran) ||
             FAILED(readback->Map(0, nullptr, (void **)&got)) || FAILED(end->Map(0, nullptr, (void **)&left)))
           return verdict();
-        const UINT each = threads[stage] * (shape == Nested ? 4 : 1);
+        const UINT each = shape == Nested ? threads[stage] * 4 : shape == Discard ? threads[stage] / 2 : threads[stage];
         expect(
             got[Taken] == locks * each && !got[GaveUp] && got[Sum] == locks * each * (each + 1) / 2,
             "lock taken %u of %u times, %u threads gave up, most turns %u, sum %u of %u", got[Taken], locks * each,

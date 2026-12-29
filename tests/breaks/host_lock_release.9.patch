@@ -1,0 +1,12 @@
+# a loop that one thread of a SIMD group runs gets a way back, as the converter's lock of a 64-bit atomic
+--- a/src/airconv/transforms/release_in_loop.cpp
++++ b/src/airconv/transforms/release_in_loop.cpp
+@@ -395,7 +395,7 @@
+   auto Keep = [&] {
+     auto &LI = AM.getResult<LoopAnalysis>(F);
+     return any_of(LI.getLoopsInPreorder(), [&](Loop *L) {
+-      return !IsForOne(*L, AM.getResult<DominatorTreeAnalysis>(F)) && KeepRelease(F, *L, Live, AM);
++      return KeepRelease(F, *L, Live, AM);
+     });
+   };
+   while (Keep()) {

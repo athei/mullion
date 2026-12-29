@@ -1,0 +1,14 @@
+# in a shader that discards pixels a block that releases a lock is behind the loop
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/release_in_loop.cpp
++++ b/src/airconv/transforms/release_in_loop.cpp
+@@ -398,7 +398,7 @@
+       return !IsForOne(*L, AM.getResult<DominatorTreeAnalysis>(F)) && KeepRelease(F, *L, Live, AM);
+     });
+   };
+-  while (Keep()) {
++  while (!Live && Keep()) {
+     Changed = true;
+     AM.invalidate(F, PreservedAnalyses::none());
+   }

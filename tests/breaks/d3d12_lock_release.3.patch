@@ -1,0 +1,14 @@
+# a thread that has discarded its pixel takes a lock in a buffer and never releases it
+# family native
+# family native-metal3
+--- a/src/airconv/transforms/release_in_loop.cpp
++++ b/src/airconv/transforms/release_in_loop.cpp
+@@ -375,7 +375,7 @@
+       auto &DT = AM.getResult<DominatorTreeAnalysis>(F);
+       auto &PDT = AM.getResult<PostDominatorTreeAnalysis>(F);
+       auto Found = AfterRelease(Exit, *Attempt, DT, PDT, LI, AM.getResult<ScalarEvolutionAnalysis>(F));
+-      if (Live && !Found.empty())
++      if (false && Live && !Found.empty())
+         TakeOnlyIfLive(Attempts, Branch, L, Live);
+       for (auto *After : Found)
+         StayInLoop(Branch, Exit, After, Live, DT, LI);
