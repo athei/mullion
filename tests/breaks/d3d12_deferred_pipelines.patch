@@ -2,21 +2,23 @@
 # family native
 --- a/src/d3d12/d3d12_command_list.cpp
 +++ b/src/d3d12/d3d12_command_list.cpp
-@@ -2216,17 +2216,4 @@
-     if (pso_graphics_->geometry_shader && Strip(topology_))
-       return RenderTargets(pso_graphics_->GeometryPipeline(true, counting));
--    if (pso_graphics_->deferred) {
+@@ -2520,19 +2520,6 @@
+     // a geometry strip uses neither of the deferred job's list pipelines
+     if (pso->geometry_shader && Strip(choice.topology))
+       return RenderTargets(pso->GeometryPipeline(true, choice.counting));
+-    if (pso->deferred) {
 -      // mesh dispatch needs the compiled grid limit. counting and statistics can rebind the pipeline here.
--      if (pso_graphics_->mesh_shader || pso_graphics_->stream_output || !active_statistics_.empty())
+-      if (pso->mesh_shader || pso->stream_output || choice.statistics)
 -        use = DeferredPipeline::Use::Immediate;
--      HRESULT hr = DeferredPipeline::Resolve(pso_graphics_->deferred, use);
+-      HRESULT hr = DeferredPipeline::Resolve(pso->deferred, use);
 -      if (hr == S_FALSE)
 -        return RenderTargets(std::nullopt);
 -      if (FAILED(hr)) {
--        if (SUCCEEDED(recording_error_))
--          recording_error_ = hr;
+-        if (SUCCEEDED(error))
+-          error = hr;
 -        return WMT::RenderPipelineState{};
 -      }
 -    }
-     if (counting && pso_graphics_->threads_per_patch)
-       return RenderTargets(pso_graphics_->tessellation_counting);
+     if (choice.counting && pso->threads_per_patch)
+       return RenderTargets(pso->tessellation_counting);
+     if (pso->geometry_shader && choice.counting)

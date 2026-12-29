@@ -1,0 +1,12 @@
+# a list whose pipelines a queue renewed once is not renewed for a sampler written after that
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -8275,7 +8275,7 @@
+       return FAILED(hr) ? hr : E_FAIL;
+     }
+   }
+-  left_out = rest;
++  left_out = 0;
+   return S_OK;
+ }
+ 

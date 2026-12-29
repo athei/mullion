@@ -14,6 +14,6 @@
  
      ResetState(pInitialPipelineState);
 +    std::fill(std::begin(so_views_), std::end(so_views_), D3D12_STREAM_OUTPUT_BUFFER_VIEW{});
+     late_bindings = nullptr;
      in_render_pass_ = false;
      bundle_.clear();
-     clears_.clear();

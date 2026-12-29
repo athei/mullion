@@ -12,5 +12,5 @@
 -      cmd.vertex_count = std::size(so_views_);
 -      cmd.instance_count = 1;
        barrier(WMTRenderStageVertex, WMTRenderStagePreRaster);
-       set_pso(Pipeline());
+       set_own();
        draw();

@@ -1,0 +1,11 @@
+# a queue does not renew the pipelines of dispatches
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -2909,7 +2909,6 @@
+         binding->pso = pso_compute_->pso;
+       else if (!RecordPendingPipeline({pso_compute_, &binding->pso}))
+         return false;
+-      KeepLateBinding(pso_compute_.ptr(), binding->pso);
+       binding->threadgroup_size = pso_compute_->threadgroup_size;
+       dirty_state_.clr(DirtyState::ComputePipelineState);
+       if (Logger::logLevel() == LogLevel::Trace)

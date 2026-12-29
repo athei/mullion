@@ -1,4 +1,4 @@
-# a directly indexed sampler heap does not keep a pipeline's emulations for samplers written after recording (d3d12_anisotropy_bias)
+# a queue does not renew the pipelines of a directly indexed sampler heap for samplers written after recording
 --- a/src/d3d12/d3d12_root_signature.cpp
 +++ b/src/d3d12/d3d12_root_signature.cpp
 @@ -703,7 +703,7 @@

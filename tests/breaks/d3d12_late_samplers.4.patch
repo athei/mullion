@@ -1,0 +1,12 @@
+# a queue does not renew the pipelines of draws with stream output
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -2683,7 +2683,7 @@
+       return cmd.pso;
+     };
+     auto set_own = [&](bool counting = false) {
+-      KeepLateBinding(pso_graphics_, set_pso(Pipeline(counting)), counting);
++      set_pso(Pipeline(counting));
+     };
+     auto barrier = [&](WMTRenderStages after, WMTRenderStages before) {
+       auto &cmd = RecordCommand<wmtcmd_render_memory_barrier>(*allocator_.ptr(), WMTRenderCommandMemoryBarrier);

@@ -1,0 +1,12 @@
+# a pipeline whose samplers may be written after recording emulates what no sampler needs
+--- a/src/d3d12/d3d12_pipeline_graphics.cpp
++++ b/src/d3d12/d3d12_pipeline_graphics.cpp
+@@ -2718,7 +2718,7 @@
+ void
+ Lean(MTLD3D12PipelineState &pso, const Sha1Digest &metal, MTLD3D12Device *device, const PipelineStateStream &stream,
+      const MTLD3D12RootSignature &signature) {
+-  pso.left_out = device->UnusedSamplerEmulations();
++  pso.left_out = signature.LateSamplers ? 0 : device->UnusedSamplerEmulations();
+   pso.late_samplers = pso.left_out && signature.LateSamplers;
+   pso.archive_key = metal;
+   if (!pso.left_out && !pso.specialize_signature)

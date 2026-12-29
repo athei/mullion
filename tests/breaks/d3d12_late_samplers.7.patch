@@ -1,0 +1,15 @@
+# a strip of a geometry pipeline renews its pipeline as a list
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -8264,7 +8264,10 @@
+     } else {
+       auto graphics = static_cast<MTLD3D12GraphicsPipelineState *>(pipeline.ptr());
+       using List = MTLD3D12GraphicsCommandListImpl;
+-      renewed = *List::SelectPipeline(graphics, choice, DeferredPipeline::Use::Immediate, hr);
++      auto list = choice;
++      if (List::Strip(list.topology))
++        list.topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
++      renewed = *List::SelectPipeline(graphics, list, DeferredPipeline::Use::Immediate, hr);
+     }
+     if (renewed) {
+       // another queue may encode the list meanwhile

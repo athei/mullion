@@ -1,10 +1,12 @@
 # the counting pass runs the writing pass's pipeline
 --- a/src/d3d12/d3d12_command_list.cpp
 +++ b/src/d3d12/d3d12_command_list.cpp
-@@ -2082,5 +2082,5 @@
+@@ -2534,7 +2534,7 @@
+       }
      }
-     if (counting && pso_graphics_->threads_per_patch)
--      return RenderTargets(pso_graphics_->tessellation_counting);
-+      return RenderTargets(pso_graphics_->pso);
-     if (pso_graphics_->geometry_shader && counting)
-       return RenderTargets(pso_graphics_->GeometryPipeline(false, true));
+     if (choice.counting && pso->threads_per_patch)
+-      return RenderTargets(pso->tessellation_counting);
++      return RenderTargets(pso->pso);
+     if (pso->geometry_shader && choice.counting)
+       return RenderTargets(pso->GeometryPipeline(false, true));
+     return RenderTargets(pso->pso);

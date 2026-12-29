@@ -1,0 +1,11 @@
+# a queue does not renew the pipeline a strip's statistics draw binds again
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -762,7 +762,6 @@
+           allocator_->gpu_heap_buffer_, result_offset,
+           draw.threads ? device_->GetLib().PipelineStatistics(true) : WMT::RenderPipelineState{}, draw.threads
+       );
+-      KeepLateBinding(pso_graphics_, restored.pso);
+       // it binds a fragment buffer of its own
+       ForgetBuffers();
+     }

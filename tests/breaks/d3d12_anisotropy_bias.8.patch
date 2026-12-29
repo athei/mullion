@@ -1,4 +1,4 @@
-# a version 1.0 or volatile sampler range does not keep a pipeline's emulations for samplers written after recording
+# a queue does not renew the pipelines of a version 1.0 or volatile sampler range for samplers written after recording
 --- a/src/d3d12/d3d12_root_signature.cpp
 +++ b/src/d3d12/d3d12_root_signature.cpp
 @@ -596,7 +596,7 @@

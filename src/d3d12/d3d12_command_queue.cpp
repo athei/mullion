@@ -301,9 +301,13 @@ class MTLD3D12CommandQueueImpl
   struct RecordedList {
     EncoderData *entry;
     Com<MTLD3D12CommandAllocator> allocator;
+    std::shared_ptr<LateBindings> late_bindings;
     bool boundary = false;
 
-    explicit RecordedList(MTLD3D12GraphicsCommandList *list) : entry(list->entry), allocator(list->recorded_on) {
+    explicit RecordedList(MTLD3D12GraphicsCommandList *list) :
+        entry(list->entry),
+        allocator(list->recorded_on),
+        late_bindings(list->late_bindings) {
       if (allocator)
         allocator->pending++;
     }
@@ -1977,6 +1981,11 @@ public:
     } keeps{scope, recorded};
     if (!scope.PrepareTargets(targets))
       return;
+    for (auto &list : recorded)
+      if (HRESULT hr = list.late_bindings ? list.late_bindings->Renew(device_) : S_OK; FAILED(hr)) {
+        device_->LoseDevice(hr == E_OUTOFMEMORY ? hr : DXGI_ERROR_INVALID_CALL);
+        return;
+      }
     WMT::Reference<WMT::Buffer> sparse_mappings;
     if (device_->HasSparseBuffers()) {
       // another queue's mappings change the table, and a Wait may be for them: it is read past the Wait's fence

@@ -1,0 +1,12 @@
+# a queue encodes a list with the pipelines it was recorded with, whatever its samplers became since
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -1982,7 +1982,7 @@
+     if (!scope.PrepareTargets(targets))
+       return;
+     for (auto &list : recorded)
+-      if (HRESULT hr = list.late_bindings ? list.late_bindings->Renew(device_) : S_OK; FAILED(hr)) {
++      if (HRESULT hr = S_OK; FAILED(hr)) {
+         device_->LoseDevice(hr == E_OUTOFMEMORY ? hr : DXGI_ERROR_INVALID_CALL);
+         return;
+       }

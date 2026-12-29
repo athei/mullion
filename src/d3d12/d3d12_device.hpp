@@ -158,12 +158,16 @@ using BufferAliases = std::vector<Rc<BufferAllocation>>;
 struct AccelerationStructure;
 using AccelerationStructures = std::map<D3D12_GPU_VIRTUAL_ADDRESS, std::shared_ptr<AccelerationStructure>>;
 
+struct LateBindings;
+
 class MTLD3D12GraphicsCommandList : public ID3D12GraphicsCommandList9 {
 public:
   EncoderData *entry;
   size_t encoder_count;
   // the allocator the closed list recorded into, which a queue keeps until the list has run
   MTLD3D12CommandAllocator *recorded_on = nullptr;
+  // null without any
+  std::shared_ptr<LateBindings> late_bindings;
   // only the queue's list has this table. it resolves deferred commands immediately, but a failed
   // recording must leave the device's earlier structures in place for the retry.
   std::optional<AccelerationStructures> staged_structures;
@@ -512,7 +516,7 @@ public:
   uint32_t SamplerHeapQword = ~0u;
   // a sampler its shaders read may be written after a command list is recorded (a version 1.0 sampler table, a range
   // with D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE, a directly indexed sampler heap), later than a draw can
-  // check what the device's samplers need (MTLD3D12PipelineState::left_out)
+  // check what the device's samplers need: the queue checks again (LateBindings)
   bool LateSamplers = false;
   // the root argument holding the lock table of 64-bit atomics (MTLD3D12Device::GetAtomicLocks), in every one
   uint32_t AtomicLocksQword;
@@ -726,6 +730,9 @@ public:
   // (MTLD3D12Device::sampler_emulations), and what it is made of, to make it again with them once a draw or dispatch
   // can read a sampler that does
   unsigned left_out = 0;
+  // it leaves some out and its samplers may be written after a draw or dispatch is recorded
+  // (MTLD3D12RootSignature::LateSamplers)
+  bool late_samplers = false;
   // what names its Metal pipelines in the program's archive: the description without embedded debug data and
   // the sampler emulations it leaves out (Lean)
   Sha1Digest archive_key;
@@ -934,6 +941,18 @@ public:
   // an empty binding awaits the base pipeline. a null Metal handle means compilation failed.
   using Binding = std::optional<WMT::RenderPipelineState>;
   using ColorFormats = std::array<WMTPixelFormat, D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT>;
+  // how a draw reads its indices: as Metal does, through the index buffer view, or through it with strip cuts
+  enum class Indices : uint8_t { Native, View, Cuts };
+  // what a draw chooses the pipeline's Metal pipeline by: its topology and indices, whether it only counts stream
+  // output, and what RenderTargets takes
+  struct Choice {
+    D3D12_PRIMITIVE_TOPOLOGY topology;
+    Indices indices;
+    bool counting, mapping, statistics, occluded, coarse;
+    uint32_t targets, planes;
+    WMTPixelFormat depth_format;
+    ColorFormats colors;
+  };
   // `Pipeline` for the pass's attachments: the render targets of `Mask`, whose views' formats are `Colors`, and the
   // planes `DSVPlanar` of a depth stencil view of `DSVFormat`. `Mapping`: the pass has color_attachment_mapping
   virtual Binding RenderTargets(
@@ -960,6 +979,29 @@ public:
   bool groups_work_together = false;
   // a part of such a dispatch, in threadgroups (MTLD3D12Device::GroupsAtOnce)
   uint64_t groups_at_once = 1;
+};
+
+// where a recorded list binds pipelines with late_samplers. a sampler it reads may be written until a queue is given
+// the list, so the queue renews the bindings before it encodes them: any whose pipeline leaves out what a sampler has
+// needed since gets the same Metal pipeline of the fuller one, which draws what the leaner one does for every other
+// sampler, so a list that runs again, or on another queue meanwhile, takes either
+struct LateBindings {
+  struct Binding {
+    Com<MTLD3D12PipelineState, false> pipeline;
+    obj_handle_t *metal;
+    // of a graphics pipeline
+    MTLD3D12GraphicsPipelineState::Choice choice;
+    // whose names the pipeline is one of, null when passes have none (MTLD3D12Device::NamesPasses)
+    const EncoderData *pass;
+    // `metal` is still a leaner pipeline's
+    bool stale = false;
+  };
+  std::vector<Binding> bindings;
+  // what any of the pipelines leaves out
+  std::atomic<unsigned> left_out{0};
+  mullion::mutex mutex;
+
+  HRESULT Renew(MTLD3D12Device *device);
 };
 
 // timestamp queries sample the GPU's clock into counter sample buffers. Metal makes few of them, with few samples
