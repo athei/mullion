@@ -6024,6 +6024,8 @@ API_AVAILABLE(macos(26.0)) @interface MullionMetal4Encoder : NSObject {
   MTLSize threadgroup;
   struct WMTSampleBufferAttachmentInfo samples;
   bool render;
+  // the render encoder has a draw, whose pixels its last timestamp waits for
+  bool drawn;
   // a compute encoder that updates a fence of its own overlaps other passes: its end leaves the buffer's fence
   bool overlaps;
 }
@@ -6635,6 +6637,7 @@ _MTL4CommandBuffer_encoder(void *obj) {
     }
     state->owner = owner;
     state->render = p->kind == WMTMetal4Render;
+    state->drawn = false;
     p->ret = (obj_handle_t)state;
     if (state->render) {
       const struct WMTRenderPassInfo *info = p->render.ptr;
@@ -6784,12 +6787,16 @@ _MTL4CommandEncoder_endEncoding(void *obj) {
       return STATUS_SUCCESS;
     id<MTL4CounterHeap> heap = (id<MTL4CounterHeap>)state->samples.sample_buffer;
     if (state->render) {
-      if (heap && SamplesVertexStage(&state->samples)) {
+      // a pass with draws may read its clock before a resolve at its end, or before its clear when all its draws are
+      // empty
+      const bool stages = SamplesVertexStage(&state->samples);
+      if (heap && (stages || state->drawn)) {
         id<MTL4RenderCommandEncoder> encoder = (id<MTL4RenderCommandEncoder>)state->encoder;
-        [encoder writeTimestampWithGranularity:MTL4TimestampGranularityPrecise
-                                    afterStage:MTLRenderStageVertex
-                                      intoHeap:heap
-                                       atIndex:state->samples.start_of_encoder_sample_index + 1];
+        if (stages)
+          [encoder writeTimestampWithGranularity:MTL4TimestampGranularityPrecise
+                                      afterStage:MTLRenderStageVertex
+                                        intoHeap:heap
+                                         atIndex:state->samples.start_of_encoder_sample_index + 1];
         [encoder writeTimestampWithGranularity:MTL4TimestampGranularityPrecise
                                     afterStage:MTLRenderStageFragment
                                       intoHeap:heap
@@ -6798,7 +6805,9 @@ _MTL4CommandEncoder_endEncoding(void *obj) {
       }
       [state->owner clearBindings:Metal4ComputeBinding];
       [state finish];
-      // with no draws both encoder timestamps precede the stage. the clear or resolve ends with the pass.
+      // with no draws an encoder's timestamp precedes the stage, and so the clear or resolve. the command buffer's
+      // follows them, but work after it may have run by then (MTL4CommandBuffer.h, writeTimestampIntoHeap): after a
+      // draw it can read as late as the next pass's end
       if (heap)
         [state->owner->buffer writeTimestampIntoHeap:heap atIndex:state->samples.end_of_encoder_sample_index];
     } else if (heap) {
@@ -7286,15 +7295,17 @@ API_AVAILABLE(macos(26.0)) metal4_render(MullionMetal4Encoder *state, const stru
   struct wmtcmd_render_setrasterizerstate last_rs = {0};
   while (next && !state->owner->feedback.error) {
     enum WMTRenderCommandType type = next->type;
-    if (!pipeline &&
-        ((type >= WMTRenderCommandDraw && type <= WMTRenderCommandDrawMeshThreadgroupsIndirect) ||
-         (type >= WMTRenderCommandMullionGeometryDraw && type <= WMTRenderCommandMullionGeometryDrawIndexedIndirect) ||
-         type == WMTRenderCommandMullionMeshDraw ||
-         (type >= WMTRenderCommandMullionTessellationMeshDraw && type <= WMTRenderCommandExecuteCommandsInBuffer) ||
-         type == WMTRenderCommandExecuteCommandsInBufferIndirect)) {
+    const bool draws =
+        (type >= WMTRenderCommandDraw && type <= WMTRenderCommandDrawMeshThreadgroupsIndirect) ||
+        (type >= WMTRenderCommandMullionGeometryDraw && type <= WMTRenderCommandMullionGeometryDrawIndexedIndirect) ||
+        type == WMTRenderCommandMullionMeshDraw ||
+        (type >= WMTRenderCommandMullionTessellationMeshDraw && type <= WMTRenderCommandExecuteCommandsInBuffer) ||
+        type == WMTRenderCommandExecuteCommandsInBufferIndirect;
+    if (!pipeline && draws) {
       next = next->next.ptr;
       continue;
     }
+    state->drawn |= draws || (pipeline && type == WMTRenderCommandDrawWithOffsets);
     switch (type) {
     default:
       assert(!next->type && "unhandled render command type");

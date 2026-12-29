@@ -1,0 +1,13 @@
+# Metal 4: the command buffer writes the timestamp after a pass with draws, which may be read when later passes ran
+# family native
+--- a/src/winemetal/unix/winemetal_unix.c
++++ b/src/winemetal/unix/winemetal_unix.c
+@@ -6790,7 +6790,7 @@
+       // a pass with draws may read its clock before a resolve at its end, or before its clear when all its draws are
+       // empty
+       const bool stages = SamplesVertexStage(&state->samples);
+-      if (heap && (stages || state->drawn)) {
++      if (heap && stages) {
+         id<MTL4RenderCommandEncoder> encoder = (id<MTL4RenderCommandEncoder>)state->encoder;
+         if (stages)
+           [encoder writeTimestampWithGranularity:MTL4TimestampGranularityPrecise
